@@ -367,8 +367,11 @@ function desenhar() {
   $("rodada").value = sel; $("ant").disabled = sel === 0; $("seg").disabled = ult; $("recente").hidden = ult;
   $("prox").textContent = ult && Dd.proxima ? "Próxima medição prevista: " + HM(Dd.proxima) : (ult ? "" : "Você está vendo uma rodada anterior.");
   const emp = ((Dd.operacao || {}).empresa || "relatorio").replace(/\s+/g, "-");
-  for (const id of ["verPdf", "baixarPdf"]) { const a = $(id); a.hidden = !r.pdf; if (r.pdf) a.href = r.pdf; }
-  if (r.pdf) $("baixarPdf").setAttribute("download", emp + "-rodada-" + String(r.n).padStart(2, "0") + "-" + HM(r.hora) + ".pdf");
+  const noClaude = self !== top;                       // dentro do Claude não há impressão nem download
+  for (const id of ["verPdf", "baixarPdf"]) { const a = $(id); a.hidden = !r.pdf || noClaude; if (r.pdf && !noClaude) a.href = r.pdf; else a.removeAttribute("href"); }
+  $("imprimir").hidden = noClaude;
+  if (noClaude) $("prox").textContent += (($("prox").textContent ? " · " : "") + "Para imprimir ou baixar o PDF, abra o painel pelo link direto.");
+  if (r.pdf && !noClaude) $("baixarPdf").setAttribute("download", emp + "-rodada-" + String(r.n).padStart(2, "0") + "-" + HM(r.hora) + ".pdf");
   heroi(r); alertas(r); quadras(r); mapa(r); curva(); historico(); tabelaQuadrantes(r); fotos(r); operacao();
   $("nSelo").textContent = r.selo;
 }
