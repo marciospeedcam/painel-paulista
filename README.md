@@ -1,6 +1,6 @@
-# Painel de público da Av. Paulista
+# Análise de público em tempo real
 
-Página do painel de acompanhamento de público do Réveillon na Paulista 2026-2027.
+Painel da MKAS Drone para o acompanhamento de público do Réveillon na Paulista 2026-2027.
 
 **Situação em 21/12/2026: demonstração. Os números mostrados são simulados e não são medição real.**
 
@@ -17,5 +17,7 @@ Página do painel de acompanhamento de público do Réveillon na Paulista 2026-2
 - Mapa de calor por quadrantes de 10 m × 10 m.
 - Alertas de atenção e crítico.
 - Curva do público ao longo do evento e histórico das rodadas.
+- Fotos de cada rodada, equipe técnica e aeronaves.
+- Botão para imprimir o relatório da rodada.
 
 O número é o público presente ao mesmo tempo no momento de cada medição. Não é o total de pessoas que passaram pelo evento.

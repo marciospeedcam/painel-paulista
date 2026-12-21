@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Painel de público da Paulista</title>
-<meta name="claude:search" content="Painel de acompanhamento de público do Réveillon na Paulista. Mostra o total estimado com faixa mínima e máxima, a ocupação das 18 quadras, o mapa de calor por quadrantes de 10 metros, os alertas e a curva ao longo da noite. Protótipo com números simulados. Dashboard de contagem de multidão pelo método de Jacobs.">
+<title>Análise de público em tempo real</title>
+<meta name="claude:search" content="Análise de público em tempo real do Réveillon na Paulista, da MKAS Drone. Mostra o total estimado com faixa mínima e máxima, a ocupação das 18 quadras, o mapa de calor por quadrantes de 10 metros, os alertas, a curva da noite, as fotos de cada rodada, a equipe técnica e as aeronaves. Tem botão de imprimir. Protótipo com números simulados. Painel de contagem de multidão pelo método de Jacobs.">
 <meta name="robots" content="noindex, nofollow">
 <style>
 /* Plano: painel de operação, denso e calmo. Azul só para densidade; amarelo e vermelho só para alerta. Fonte do sistema, para abrir sem internet. */
 :root{color-scheme:light;--bg:#f4f6f8;--sup:#fff;--sup2:#eef1f4;--tinta:#171b21;--tinta2:#5b6470;--fio:#e2e6ea;--eixo:#c2c8cf;--acento:#257de0;
---d0:#cce3fd;--d1:#84b9f3;--d2:#519ced;--d3:#257de0;--d4:#1b64be;--d5:#0e3d7e;--aten:#fbb315;--crit:#dc3c3d;--bom:#0aac23;--sombra:0 1px 2px rgba(15,25,40,.06)}
+--d0:#cce3fd;--d1:#84b9f3;--d2:#519ced;--d3:#257de0;--d4:#1b64be;--d5:#0e3d7e;--aten:#fbb315;--crit:#dc3c3d;--bom:#0aac23;--faixa:#0d2f5e;--faixa2:#cfe0f7;--sombra:0 1px 2px rgba(15,25,40,.06)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0b0d0f;--sup:#17191c;--sup2:#20242a;--tinta:#eef0f2;--tinta2:#9aa2ad;--fio:#2b3037;--eixo:#474e57;--acento:#338ced;
 --d0:#0e3d7e;--d1:#1757ac;--d2:#2370cd;--d3:#338ced;--d4:#6aabf1;--d5:#cce3fd;--sombra:none}}
 :root[data-theme="dark"]{color-scheme:dark;--bg:#0b0d0f;--sup:#17191c;--sup2:#20242a;--tinta:#eef0f2;--tinta2:#9aa2ad;--fio:#2b3037;--eixo:#474e57;--acento:#338ced;
@@ -28,14 +28,23 @@ button,select{font:inherit;color:inherit}button:focus-visible,select:focus-visib
 <body>
 
 <style>
-.topo{background:var(--sup);border-bottom:1px solid var(--fio);margin-bottom:16px}
-.topo div.in{max-width:1180px;margin:0 auto;padding:14px 16px;display:flex;flex-wrap:wrap;gap:6px 20px;align-items:baseline;justify-content:space-between}
-.topo h1{font-size:18px;font-weight:700}.topo .ev{color:var(--tinta2);font-size:13px}
-.estado{font-size:13px;color:var(--tinta2);display:flex;align-items:center;gap:7px}
-.estado i{width:8px;height:8px;border-radius:50%;background:var(--bom);flex:none}.estado.falha i{background:var(--crit)}
+.topo{background:var(--faixa);color:#fff;margin-bottom:16px}
+.topo div.in{max-width:1180px;margin:0 auto;padding:16px 16px 18px;display:flex;flex-wrap:wrap;gap:10px 24px;align-items:flex-end;justify-content:space-between}
+.marca{display:flex;align-items:center;gap:9px;font-size:12.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--faixa2)}
+.marca svg{width:22px;height:22px;flex:none}
+.topo h1{font-size:clamp(21px,3.4vw,28px);font-weight:700;line-height:1.15;margin-top:7px;color:#fff}
+.topo .ev{color:var(--faixa2);font-size:14px;margin-top:4px}
+.estado{font-size:13px;color:var(--faixa2);display:flex;align-items:center;gap:7px}
+.estado i{width:8px;height:8px;border-radius:50%;background:#35d05a;flex:none}.estado.falha i{background:#ff7a7a}
+.so-impr{display:none}
 </style>
 <header class="topo"><div class="in">
-  <div><h1>Público na Avenida Paulista</h1><div class="ev" id="evento">Réveillon na Paulista 2026-2027</div></div>
+  <div>
+    <div class="marca"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="5" r="3"/><circle cx="19" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/><path d="M7.2 7.2 10 10M16.8 7.2 14 10M7.2 16.8 10 14M16.8 16.8 14 14"/><rect x="9.5" y="9.5" width="5" height="5" rx="1.2" fill="currentColor" stroke="none"/></svg><span id="empresa">MKAS Drone</span></div>
+    <h1 id="titulo">Análise de público em tempo real</h1>
+    <div class="ev" id="evento">Réveillon na Paulista 2026-2027 · Av. Paulista, São Paulo</div>
+    <div class="ev so-impr" id="impLinha"></div>
+  </div>
   <div class="estado" id="estado" role="status"><i></i><span id="estadoTxt">Carregando os dados</span></div>
 </div></header>
 
@@ -60,6 +69,7 @@ button,select{font:inherit;color:inherit}button:focus-visible,select:focus-visib
   <button id="seg" type="button" aria-label="Rodada seguinte">Seguinte ›</button>
   <button id="recente" type="button" hidden>Ir para a mais recente</button>
   <span class="prox" id="prox"></span>
+  <button id="imprimir" type="button">Imprimir relatório</button>
 </div>
 
 <style>
@@ -175,12 +185,41 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
 </section>
 
 <style>
+.fotos .mini{color:var(--tinta2)}.fotos td.ruim{color:var(--tinta);font-weight:650}
+</style>
+<section class="cartao fotos" aria-labelledby="fTit">
+  <h2 id="fTit">Fotos desta rodada</h2>
+  <p class="sub" id="fSub">&nbsp;</p>
+  <details><summary>Ver a lista das fotos</summary>
+    <div class="rol"><table><thead><tr><th class="e">Arquivo</th><th class="e">Aeronave</th><th>Hora da foto</th><th class="e">Câmera</th><th>Altura</th><th class="e">Quadras</th><th>Pessoas contadas</th><th class="e">Situação</th></tr></thead><tbody id="fTab"></tbody></table></div>
+    <p class="sub">Na operação real, cada linha traz a miniatura da foto. O arquivo original fica guardado no computador da operação.</p>
+  </details>
+</section>
+
+<style>
+.oper .og{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,5fr);gap:14px 28px;margin-top:12px}
+@media (max-width:820px){.oper .og{grid-template-columns:minmax(0,1fr)}}
+.oper h3{margin:0 0 6px;font-size:13px;font-weight:650;color:var(--tinta2)}
+.oper ul{list-style:none;margin:0;padding:0;display:grid;gap:0}
+.oper li{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--fio);font-size:13.5px}
+.oper li span:last-child{text-align:right;font-weight:650}.oper .vz{color:var(--tinta2);font-weight:400!important}
+</style>
+<section class="cartao oper" aria-labelledby="oTit">
+  <h2 id="oTit">Quem faz a medição</h2>
+  <p class="sub" id="oSub">Empresa responsável, equipe técnica e aeronaves desta operação.</p>
+  <div class="og">
+    <div><h3>Equipe técnica</h3><ul id="oEq"></ul></div>
+    <div><h3>Aeronaves</h3><div class="rol"><table><thead><tr><th>Aeronave</th><th class="e">Modelo</th><th class="e">Nº de série</th><th class="e">Função</th></tr></thead><tbody id="oAe"></tbody></table></div></div>
+  </div>
+</section>
+
+<style>
 #hist tr[data-i]{cursor:pointer}#hist tr[data-i]:hover td{background:var(--sup2)}#hist tr.atual td{background:color-mix(in srgb,var(--acento) 10%,var(--sup))}
 #hist tr.lac td{color:var(--tinta2);font-style:normal;text-align:left;background:var(--sup2)}
 .notas{font-size:13px;color:var(--tinta2);display:grid;gap:6px;margin-top:14px}.notas p{margin:0;max-width:75ch}.notas code{font-size:12px;overflow-wrap:anywhere}
 .rev{list-style:none;margin:8px 0 0;padding:0;font-size:13px;display:grid;gap:6px}.rev li{padding:8px 10px;background:var(--sup2);border-radius:8px}
 </style>
-<section class="cartao" aria-labelledby="tTit">
+<section class="cartao hist" aria-labelledby="tTit">
   <h2 id="tTit">Histórico das rodadas</h2>
   <p class="sub">Cada rodada fica gravada com horário e selo. Depois de publicada, não é alterada: correção entra como revisão.</p>
   <div class="rol"><table id="hist"><thead><tr><th>Rodada</th><th>Horário</th><th>Público</th><th>Mínimo</th><th>Máximo</th><th>Variação</th><th>Área medida</th><th>Quadrantes com 4+</th><th class="e">Situação</th></tr></thead><tbody id="hTab"></tbody></table></div>
@@ -192,6 +231,7 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
     <p>Quadrante sem imagem válida fica como “sem medição” e não entra na soma.</p>
     <p>Selo desta rodada: <code id="nSelo">–</code></p>
   </div>
+  <div class="so-impr assina"><span id="impResp">Responsável pela emissão:</span><span>Assinatura: ______________________________</span></div>
 </section>
 
 </main>
@@ -201,6 +241,28 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
 #dica b{display:block;font-size:14px}#dica span{display:block;opacity:.85}
 </style>
 <div id="dica" role="tooltip"></div>
+
+<style>
+.assina{margin-top:22px;justify-content:space-between;gap:24px;font-size:12px}
+@media print{
+  html:root:not(.nx){color-scheme:light;--bg:#fff;--sup:#fff;--sup2:#f1f3f5;--tinta:#111;--tinta2:#444;--fio:#d5d9de;--eixo:#aab0b8;--acento:#257de0;--d0:#cce3fd;--d1:#84b9f3;--d2:#519ced;--d3:#257de0;--d4:#1b64be;--d5:#0e3d7e;--sombra:none}
+  @page{size:A4;margin:11mm}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  body{font-size:11.5px;line-height:1.35}main{max-width:none;padding:0;gap:8px}
+  .filtro,#dica,.estado,details:not([open]),.sub.so-tela{display:none!important}
+  .so-impr{display:block}.assina.so-impr{display:flex}
+  .topo{background:none;color:#111;border-bottom:2px solid #111;margin-bottom:10px}.topo div.in{padding:0 0 8px}
+  .topo h1{color:#111}.marca,.topo .ev{color:#333}
+  .cartao{break-inside:avoid;padding:10px 12px}.cartao.hist{break-inside:auto}.cartao.fotos:has(details[open]){break-inside:auto}
+  tr,li{break-inside:avoid}.heroi .num{font-size:40px;margin:2px 0}.medidor{margin:8px 0 4px}.heroi dl{margin-top:6px;font-size:11px}.alertas li{padding:6px 8px}.h2,h2{font-size:13px}.sub{font-size:11px}.notas,.rev{font-size:11px}
+  .duo{grid-template-columns:minmax(0,5fr) minmax(0,4fr)!important;gap:9px}
+  .lados{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:6px 18px}
+  .oper .og{grid-template-columns:minmax(0,4fr) minmax(0,5fr)!important}
+  .rol{overflow:visible}table{font-size:10px}th,td{padding:2.5px 6px;white-space:normal}.oper li{padding:3px 0;font-size:11px}.notas{margin-top:8px;gap:3px}.assina{margin-top:12px}.rev{margin-top:4px}th{font-size:10px}
+  .st .nome{font-size:11.5px}.st .fig{font-size:11px}.st{gap:2px 6px}.lados ol{gap:6px}
+  html:root:not(.nx) .leg .esc span:nth-child(-n+3){color:#0b0b0b}html:root:not(.nx) .leg .esc span:nth-child(n+4){color:#fff}
+}
+</style>
 
 <script>
 "use strict";
@@ -221,7 +283,7 @@ const ICO = {
   aten: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M6 .8 11.2 6 6 11.2.8 6z" fill="var(--aten)" stroke="var(--tinta)" stroke-width=".6"/></svg>'
 };
 
-let Dd = null, sel = -1, seguir = true, assin = "", cel = null, setor = null, lotTotal = 0;
+let Dd = null, sel = -1, seguir = true, assin = "", cel = null, setor = null, lotTotal = 0, impr = false;
 
 async function ler() {
   let r;
@@ -256,7 +318,11 @@ function preparar() {
     if (!c) { c = { col: p[0], lin: p[1], id: String(p[0]).padStart(3, "0") + m.linhas[p[1]], idx: [], area: 0 }; cel.set(k, c); }
     c.idx.push(i); c.area += p[3];
   });
-  $("evento").textContent = Dd.evento;
+  const op = Dd.operacao || {};
+  $("empresa").textContent = op.empresa || "";
+  $("titulo").textContent = op.titulo || "Análise de público em tempo real";
+  $("evento").textContent = op.evento || Dd.evento;
+  document.title = (op.titulo || "Análise de público em tempo real") + (op.empresa ? " · " + op.empresa : "");
   $("demo").classList.toggle("on", !!Dd.simulado);
   $("nFaixa").textContent = String(Dd.config.faixa).replace(".", ",");
   const s = $("rodada"); s.textContent = "";
@@ -291,7 +357,7 @@ function desenhar() {
   const r = Dd.rodadas[sel], ult = sel === Dd.rodadas.length - 1;
   $("rodada").value = sel; $("ant").disabled = sel === 0; $("seg").disabled = ult; $("recente").hidden = ult;
   $("prox").textContent = ult && Dd.proxima ? "Próxima medição prevista: " + HM(Dd.proxima) : (ult ? "" : "Você está vendo uma rodada anterior.");
-  heroi(r); alertas(r); quadras(r); mapa(r); curva(); historico(); tabelaQuadrantes(r);
+  heroi(r); alertas(r); quadras(r); mapa(r); curva(); historico(); tabelaQuadrantes(r); fotos(r); operacao();
   $("nSelo").textContent = r.selo;
 }
 
@@ -313,7 +379,8 @@ function heroi(r) {
   let a = D1(t.cobertura * 100) + "% da área";
   if (t.sem_medicao) a += ". " + t.sem_medicao + " quadrantes sem medição: " + r.motivos.join("; ") + ".";
   $("hArea").textContent = a;
-  $("hAero").textContent = (r.aeronaves || []).map(x => x.nome + " (" + x.faixa + "), " + x.fotos + " fotos, câmera " + x.camera).join(" · ") || "–";
+  const serie = n => { const a = ((Dd.operacao || {}).aeronaves || []).find(x => x.apelido === n); return a && a.serie ? ", série " + a.serie : ""; };
+  $("hAero").textContent = (r.aeronaves || []).map(x => x.nome + " (" + x.faixa + serie(x.nome) + "), " + x.fotos + " fotos, câmera " + x.camera).join(" · ") || "–";
 }
 
 function alertas(r) {
@@ -351,7 +418,7 @@ function quadras(r) {
 }
 
 function mapa(r) {
-  const cx = $("mapa"), m = Dd.mapa, W = Math.max(280, cx.clientWidth);
+  const cx = $("mapa"), m = Dd.mapa, W = impr ? 700 : Math.max(280, cx.clientWidth);
   let nseg = 1; while (nseg < 6 && W / Math.ceil(m.colunas / nseg) < 11) nseg++;
   const porSeg = Math.ceil(m.colunas / nseg), c = W / porSeg, topo = 34, base = 34, alt = topo + 6 * c + base;
   cx.textContent = "";
@@ -431,7 +498,7 @@ function tabelaQuadrantes(r) {
 }
 
 function curva() {
-  const cx = $("curva"), R = Dd.rodadas, W = Math.max(280, cx.clientWidth), Ht = W < 520 ? 230 : 280;
+  const cx = $("curva"), R = Dd.rodadas, W = impr ? 700 : Math.max(280, cx.clientWidth), Ht = impr ? 215 : (W < 520 ? 230 : 280);
   const mg = { e: 58, d: 18, t: 22, b: 28 }, pw = W - mg.e - mg.d, ph = Ht - mg.t - mg.b;
   const t0 = new Date(R[0].hora); t0.setMinutes(0, 0, 0);
   const tA = t0.getTime(), tB = Math.max(tA + 12 * 3600e3, T(R[R.length - 1].hora) + 1200e3);
@@ -496,6 +563,43 @@ function historico() {
 }
 $("hTab").addEventListener("click", e => { const tr = e.target.closest("tr[data-i]"); if (tr) ir(+tr.dataset.i); });
 $("hTab").addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { const tr = e.target.closest("tr[data-i]"); if (tr) { e.preventDefault(); ir(+tr.dataset.i); } } });
+
+function fotos(r) {
+  const F = r.fotos || [], tb = $("fTab"); tb.textContent = "";
+  const fora = F.filter(f => f.situacao !== "usada").length;
+  const porAe = {}; F.forEach(f => porAe[f.aeronave] = (porAe[f.aeronave] || 0) + 1);
+  $("fSub").textContent = F.length
+    ? F.length + " fotos: " + Object.keys(porAe).map(k => porAe[k] + " do " + k).join(" e ") + ". " + (F.length - fora) + " usadas na contagem" + (fora ? ", " + fora + (fora === 1 ? " descartada." : " descartadas.") : ".") + (Dd.simulado ? " (exemplo)" : "")
+    : "Nenhuma foto registrada nesta rodada.";
+  for (const f of F) {
+    const tr = H("tr", null, null, tb), ok = f.situacao === "usada";
+    H("td", "e", f.arq, tr); H("td", "e", f.aeronave, tr); H("td", null, f.hora, tr); H("td", "e", f.camera, tr);
+    H("td", null, f.altura + " m", tr); H("td", "e", f.quadras.join(", "), tr); H("td", null, ok ? N(f.cabecas) : "–", tr);
+    H("td", "e" + (ok ? "" : " ruim"), ok ? "Usada na contagem" : "Descartada: " + f.situacao, tr);
+  }
+}
+
+function operacao() {
+  const op = Dd.operacao || {}, ul = $("oEq"), tb = $("oAe"); ul.textContent = ""; tb.textContent = "";
+  $("oSub").textContent = (op.empresa ? op.empresa + " é a empresa responsável por este relatório. " : "") + "Equipe técnica e aeronaves desta operação.";
+  const vz = (pai, tag, v, cls) => H(tag, (cls || "") + (v ? "" : " vz"), v || "a cadastrar", pai);
+  for (const p of op.equipe || []) { const li = H("li", null, null, ul); H("span", null, p.funcao, li); vz(li, "span", p.nome); }
+  for (const a of op.aeronaves || []) { const tr = H("tr", null, null, tb); H("td", null, a.apelido, tr); vz(tr, "td", a.modelo, "e"); vz(tr, "td", a.serie, "e"); H("td", "e", a.funcao, tr); }
+  const co = (op.equipe || []).find(p => /coordenador/i.test(p.funcao));
+  $("impResp").textContent = "Responsável pela emissão: " + (co && co.nome ? co.nome : "______________________________");
+}
+
+const DMA = iso => iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4);
+addEventListener("beforeprint", () => {
+  if (!Dd) return; impr = true; const r = Dd.rodadas[sel], ag = new Date();
+  $("impLinha").textContent = "Boletim da rodada " + r.n + " · medição das " + HM(r.hora) + " de " + DMA(r.hora) + " · emitido em " + ag.toLocaleDateString("pt-BR") + " às " + ag.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  mapa(r); curva();
+});
+addEventListener("afterprint", () => { if (!Dd) return; impr = false; mapa(Dd.rodadas[sel]); curva(); });
+$("imprimir").onclick = () => {
+  if (self !== top) { $("prox").textContent = "Para imprimir, abra o painel pelo link direto, fora do Claude."; return; }
+  window.print();
+};
 
 let larg = 0;
 new ResizeObserver(() => { const w = $("mapa").clientWidth; if (Dd && Math.abs(w - larg) > 4) { larg = w; mapa(Dd.rodadas[sel]); curva(); } }).observe($("mapa"));
