@@ -61,6 +61,9 @@ button,select{font:inherit;color:inherit}button:focus-visible,select:focus-visib
 .filtro button,.filtro select{background:var(--sup);border:1px solid var(--eixo);border-radius:8px;padding:7px 12px;min-height:38px;cursor:pointer}
 .filtro button:disabled{opacity:.45;cursor:default}.filtro button:hover:not(:disabled){background:var(--sup2)}
 .filtro .prox{margin-left:auto;color:var(--tinta2);font-size:13px}
+.filtro .acoes{display:flex;flex-wrap:wrap;gap:8px}
+.filtro a.bt{background:var(--sup);border:1px solid var(--eixo);border-radius:8px;padding:7px 12px;min-height:38px;display:inline-flex;align-items:center;color:inherit;text-decoration:none}
+.filtro a.bt:hover{background:var(--sup2)}.filtro a.bt:focus-visible{outline:2px solid var(--acento);outline-offset:2px}.filtro a.bt[hidden]{display:none}
 #recente{border-color:var(--acento);color:var(--acento);font-weight:650}
 </style>
 <div class="filtro" aria-label="Escolher a rodada">
@@ -69,7 +72,11 @@ button,select{font:inherit;color:inherit}button:focus-visible,select:focus-visib
   <button id="seg" type="button" aria-label="Rodada seguinte">Seguinte ›</button>
   <button id="recente" type="button" hidden>Ir para a mais recente</button>
   <span class="prox" id="prox"></span>
-  <button id="imprimir" type="button">Imprimir relatório</button>
+  <span class="acoes">
+    <a class="bt" id="verPdf" target="_blank" rel="noopener" hidden>Visualizar relatório</a>
+    <a class="bt" id="baixarPdf" hidden>Baixar PDF</a>
+    <button id="imprimir" type="button">Imprimir</button>
+  </span>
 </div>
 
 <style>
@@ -298,8 +305,10 @@ async function carregar() {
     $("estado").classList.remove("falha");
     $("estadoTxt").textContent = "Dados de " + HM(d.gerado_em) + " · atualiza sozinho";
     if (a === assin) return;
+    const primeira = !Dd;
     assin = a; Dd = d; preparar();
     if (seguir || sel < 0 || sel >= Dd.rodadas.length) sel = Dd.rodadas.length - 1;
+    if (primeira) { const q = +new URLSearchParams(location.search).get("rodada"), i = Dd.rodadas.findIndex(x => x.n === q); if (i >= 0) { sel = i; seguir = i === Dd.rodadas.length - 1; } }
     desenhar();
   } catch (e) {
     $("estado").classList.add("falha");
@@ -357,6 +366,9 @@ function desenhar() {
   const r = Dd.rodadas[sel], ult = sel === Dd.rodadas.length - 1;
   $("rodada").value = sel; $("ant").disabled = sel === 0; $("seg").disabled = ult; $("recente").hidden = ult;
   $("prox").textContent = ult && Dd.proxima ? "Próxima medição prevista: " + HM(Dd.proxima) : (ult ? "" : "Você está vendo uma rodada anterior.");
+  const emp = ((Dd.operacao || {}).empresa || "relatorio").replace(/\s+/g, "-");
+  for (const id of ["verPdf", "baixarPdf"]) { const a = $(id); a.hidden = !r.pdf; if (r.pdf) a.href = r.pdf; }
+  if (r.pdf) $("baixarPdf").setAttribute("download", emp + "-rodada-" + String(r.n).padStart(2, "0") + "-" + HM(r.hora) + ".pdf");
   heroi(r); alertas(r); quadras(r); mapa(r); curva(); historico(); tabelaQuadrantes(r); fotos(r); operacao();
   $("nSelo").textContent = r.selo;
 }
@@ -592,14 +604,14 @@ function operacao() {
 const DMA = iso => iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4);
 addEventListener("beforeprint", () => {
   if (!Dd) return; impr = true; const r = Dd.rodadas[sel], ag = new Date();
-  $("impLinha").textContent = "Boletim da rodada " + r.n + " · medição das " + HM(r.hora) + " de " + DMA(r.hora) + " · emitido em " + ag.toLocaleDateString("pt-BR") + " às " + ag.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  const emis = Dd.simulado ? DMA(Dd.gerado_em) + " às " + HM(Dd.gerado_em) : ag.toLocaleDateString("pt-BR") + " às " + ag.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  $("impLinha").textContent = "Boletim da rodada " + r.n + " · medição das " + HM(r.hora) + " de " + DMA(r.hora) + " · emitido em " + emis;
   mapa(r); curva();
 });
 addEventListener("afterprint", () => { if (!Dd) return; impr = false; mapa(Dd.rodadas[sel]); curva(); });
-$("imprimir").onclick = () => {
-  if (self !== top) { $("prox").textContent = "Para imprimir, abra o painel pelo link direto, fora do Claude."; return; }
-  window.print();
-};
+const foraDoClaude = () => { if (self === top) return true; $("prox").textContent = "Para imprimir ou abrir o PDF, use o painel pelo link direto, fora do Claude."; return false; };
+$("imprimir").onclick = () => { if (foraDoClaude()) window.print(); };
+for (const id of ["verPdf", "baixarPdf"]) $(id).addEventListener("click", e => { if (!foraDoClaude()) e.preventDefault(); });
 
 let larg = 0;
 new ResizeObserver(() => { const w = $("mapa").clientWidth; if (Dd && Math.abs(w - larg) > 4) { larg = w; mapa(Dd.rodadas[sel]); curva(); } }).observe($("mapa"));
