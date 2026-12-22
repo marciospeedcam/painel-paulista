@@ -3,7 +3,7 @@
 import { lerFoto, distanciaKm } from './fotos.js';
 import { Motor } from './motor.js';
 
-const VERSAO = '0.2.0';
+const VERSAO = '0.2.1';
 // Ponto de referência provisório, perto do MASP: só serve para dizer a que distância da avenida a foto foi tirada.
 const PAULISTA = { lat: -23.5614, lon: -46.6559 };
 const INTERVALO_RODADA = 6 * 60000;          // mais de 6 minutos sem foto: começou outra rodada
@@ -23,7 +23,16 @@ let seq = 0, selecionada = null, calor = true, ocupado = false, faltaAlvo = null
 
 // ---------- motor
 const motor = new Motor(e => {
-  $('motorTxt').textContent = e.texto + (e.fase === 'pronto' && e.modo === 'wasm' ? '. Sem placa de vídeo liberada, a contagem fica mais lenta.' : '');
+  let nota = '';
+  if (e.fase === 'pronto' && e.modo === 'wasm') {
+    nota = '. Sem placa de vídeo liberada, cada foto original leva alguns minutos.';
+    // navegador que não libera vários núcleos (por exemplo, a janela de dentro do Claude): avisa para abrir no Chrome
+    if (e.nucleos === 1 && (navigator.hardwareConcurrency || 1) > 2 && !CELULAR) {
+      $('avisoLento').hidden = false;
+      $('avisoLento').textContent = 'Este navegador liberou só 1 núcleo do processador, e a contagem fica bem lenta. Abra este mesmo link no Chrome ou no Edge do computador para contar mais rápido.';
+    }
+  }
+  $('motorTxt').textContent = e.texto + nota;
   $('motorBarra').hidden = e.fase !== 'baixando';
   if (e.fase === 'baixando') $('motorBarra').firstElementChild.style.width = (100 * e.baixado / e.total).toFixed(1) + '%';
   $('estado').className = 'estado' + (e.fase === 'pronto' ? ' ok' : e.fase === 'erro' ? ' falha' : '');
