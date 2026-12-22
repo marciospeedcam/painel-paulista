@@ -1,9 +1,23 @@
 // Serviço da Central: guarda os arquivos para abrir sem internet e libera vários núcleos do processador para o motor.
 const VERSAO = 'central-0.4.0';
+const PESADO = 'central-pesado-1';       // motor e modelo (115 MB): guarda à parte, para não baixar de novo a cada versão da página
+const ehPesado = caminho => /\/(ort|modelo)\//.test(caminho);
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil((async () => {
-  for (const k of await caches.keys()) if (k !== VERSAO) await caches.delete(k);
+  const pesado = await caches.open(PESADO);
+  for (const k of await caches.keys()) {
+    if (k === VERSAO || k === PESADO) continue;
+    try {                                  // aproveita o motor que a versão anterior já tinha baixado
+      const velho = await caches.open(k);
+      for (const pedido of await velho.keys()) {
+        if (!ehPesado(new URL(pedido.url).pathname) || await pesado.match(pedido)) continue;
+        const r = await velho.match(pedido);
+        if (r) await pesado.put(pedido, r);
+      }
+    } catch (erro) { /* se não der para aproveitar, baixa de novo */ }
+    await caches.delete(k);
+  }
   await self.clients.claim();
 })()));
 
@@ -11,8 +25,8 @@ self.addEventListener('fetch', e => {
   const pedido = e.request, url = new URL(pedido.url);
   if (pedido.method !== 'GET' || url.origin !== location.origin) return;
   e.respondWith((async () => {
-    const guarda = await caches.open(VERSAO);
-    const pesado = /\/(ort|modelo)\//.test(url.pathname);        // motor e modelo: não mudam dentro da mesma versão
+    const pesado = ehPesado(url.pathname);                        // motor e modelo: só mudam quando o nome da guarda mudar
+    const guarda = await caches.open(pesado ? PESADO : VERSAO);
     let resp = pesado ? await guarda.match(url.href) : null;
     if (!resp) {
       try {
