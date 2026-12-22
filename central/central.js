@@ -7,7 +7,7 @@ import { temChave, guardarChave, testar, gravarJson, lerJson, gravarArquivos } f
 import { carregarPlanta, poseDaFoto, reduzir, projetar, tracosNaFoto, rotaSugerida, ondeFica } from './planta.js';
 import { CONFIG, calcular, paraPainel, isoBrasilia } from './rodada.js';
 
-const VERSAO = '0.4.0';
+const VERSAO = '0.4.1';
 // Ponto de referência perto do MASP: só serve para avisar foto tirada longe da avenida.
 const PAULISTA = { lat: -23.5614, lon: -46.6559 };
 const INTERVALO_RODADA = 6 * 60000;          // mais de 6 minutos sem foto: começou outra rodada
@@ -215,8 +215,10 @@ function chaveDrone(f) {
 }
 const cadastrada = chave => cfg.aeronaves.some(a => igual(a.serie, chave));
 const temSerie = chave => chave !== 'sem-dados' && !chave.startsWith('modelo ');
+const deTeste = chave => /^TESTEDRONE/i.test(chave);          // fotos de teste da própria Central: nunca entram no cadastro
 function nomeDrone(chave) {
   if (chave === 'sem-dados') return 'Sem identificação';
+  if (deTeste(chave)) return 'Drone de teste ' + (parseInt(chave.replace(/\D/g, ''), 10) || '');
   const a = cfg.aeronaves.find(a => igual(a.serie, chave));
   if (a) return a.apelido;
   return temSerie(chave) ? 'Série ' + chave : 'Sem série (' + chave.slice(7) + ')';
@@ -483,7 +485,7 @@ function desenhar() {
     return `<div class="rodada"><div class="rodada-cab"><h3>${r.titulo}</h3>${numero}</div>${extra}${pub}` +
     r.drones.map(d => {
       const tem = d.vagas.filter(Boolean).length;
-      const livres = temSerie(d.chave) && !cadastrada(d.chave) ? cfg.aeronaves.filter(a => !a.serie.trim()) : [];
+      const livres = temSerie(d.chave) && !cadastrada(d.chave) && !deTeste(d.chave) ? cfg.aeronaves.filter(a => !a.serie.trim()) : [];
       return `<div class="drone"><div class="drone-cab"><b>${esc(d.nome)}</b>${d.faixa ? `<span class="nota">${d.faixa}</span>` : ''}
         <span class="selo ${tem === cfg.pontos ? 's-ok' : 's-falta'}">${tem} de ${cfg.pontos} pontos</span>
         ${cadastrada(d.chave) ? `<span class="nota">série ${esc(d.chave)}</span>` : ''}
@@ -532,7 +534,7 @@ async function desenharDetalhe() {
   const chave = chaveDrone(f);
   const direcao = d.camera_direcao ?? d.voo_direcao ?? null;
   $('detDados').innerHTML = [
-    linha('Aeronave', chave === 'sem-dados' ? '' : nomeDrone(chave) + (temSerie(chave) && !cadastrada(chave) ? ' (fora do cadastro)' : '')),
+    linha('Aeronave', chave === 'sem-dados' ? '' : nomeDrone(chave) + (temSerie(chave) && !cadastrada(chave) && !deTeste(chave) ? ' (fora do cadastro)' : '')),
     linha('Série da aeronave', d.serie_aeronave),
     linha('Série da câmera', d.serie_camera),
     linha('Modelo', [d.fabricante, d.modelo].filter(Boolean).join(' ')),
@@ -616,7 +618,7 @@ function desenharCadastro() {
   desenharCadastroAchadas(); desenharRota();
 }
 function desenharCadastroAchadas() {
-  const vistas = [...new Set(fotos.map(chaveDrone).filter(k => temSerie(k) && !cadastrada(k)))];
+  const vistas = [...new Set(fotos.map(chaveDrone).filter(k => temSerie(k) && !cadastrada(k) && !deTeste(k)))];
   const livres = cfg.aeronaves.filter(a => !a.serie.trim());
   $('cadAchadas').innerHTML = vistas.map(s =>
     `<div class="linha"><span class="nota">Série lida nas fotos e ainda fora do cadastro: <b>${esc(s)}</b>.</span>` +

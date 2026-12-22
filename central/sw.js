@@ -1,5 +1,5 @@
 // Serviço da Central: guarda os arquivos para abrir sem internet e libera vários núcleos do processador para o motor.
-const VERSAO = 'central-0.4.0';
+const VERSAO = 'central-0.4.1';
 const PESADO = 'central-pesado-1';       // motor e modelo (115 MB): guarda à parte, para não baixar de novo a cada versão da página
 const ehPesado = caminho => /\/(ort|modelo)\//.test(caminho);
 
