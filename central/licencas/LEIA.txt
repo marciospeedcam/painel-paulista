@@ -1,0 +1,9 @@
+Central de contagem · MKAS Drone
+
+Componentes de terceiros usados nesta página:
+
+- DM-Count: modelo de contagem de multidão e pesos treinados (pasta modelo/).
+  CVLab, Stony Brook University. Licença MIT. https://github.com/cvlab-stonybrook/DM-Count
+- ONNX Runtime Web 1.31.1 (pasta ort/). Microsoft. Licença MIT. https://github.com/microsoft/onnxruntime
+
+Os textos das licenças estão nesta pasta.

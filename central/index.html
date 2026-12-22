@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Central de contagem · MKAS Drone</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#0d2f5e">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icone-192.png">
+<link rel="apple-touch-icon" href="icone-192.png">
+<style>
+/* Plano: tela de operação, densa e calma, igual ao painel. Azul para densidade; verde, amarelo e vermelho só para estado. Fonte do sistema, para abrir sem internet. */
+:root{color-scheme:light;--bg:#f4f6f8;--sup:#fff;--sup2:#eef1f4;--tinta:#171b21;--tinta2:#5b6470;--fio:#e2e6ea;--eixo:#c2c8cf;--acento:#257de0;--aten:#fbb315;--crit:#dc3c3d;--bom:#0a8f1f;--faixa:#0d2f5e;--faixa2:#cfe0f7;--sombra:0 1px 2px rgba(15,25,40,.06)}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0b0d0f;--sup:#17191c;--sup2:#20242a;--tinta:#eef0f2;--tinta2:#9aa2ad;--fio:#2b3037;--eixo:#474e57;--acento:#338ced;--bom:#35c24f;--sombra:none}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--tinta);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:0 16px 40px;display:grid;gap:16px}
+.cartao{background:var(--sup);border:1px solid var(--fio);border-radius:10px;padding:16px;box-shadow:var(--sombra);min-width:0}
+h1,h2,h3{margin:0;text-wrap:balance}h2{font-size:16px;font-weight:650}h3{font-size:14px;font-weight:650}.sub{color:var(--tinta2);font-size:13px;margin:2px 0 0}
+button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--acento);outline-offset:2px}
+.bt{background:var(--sup);border:1px solid var(--eixo);border-radius:8px;padding:8px 14px;min-height:40px}.bt:hover{background:var(--sup2)}.bt[hidden]{display:none}
+.selo{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:650;white-space:nowrap;background:var(--sup2);color:var(--tinta2)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.topo{background:var(--faixa);color:#fff;margin-bottom:16px}
+.topo .in{max-width:1180px;margin:0 auto;padding:16px 16px 18px;display:flex;flex-wrap:wrap;gap:10px 24px;align-items:flex-end;justify-content:space-between}
+.marca{display:flex;align-items:center;gap:9px;font-size:12.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--faixa2)}
+.marca svg{width:22px;height:22px;flex:none}
+.topo h1{font-size:clamp(21px,3.4vw,28px);font-weight:700;line-height:1.15;margin-top:7px}
+.topo .ev{color:var(--faixa2);font-size:14px;margin-top:4px}
+.estado{font-size:13px;color:var(--faixa2);display:flex;align-items:center;gap:7px}
+.estado i{width:8px;height:8px;border-radius:50%;background:#f5c542;flex:none}.estado.ok i{background:#35d05a}.estado.falha i{background:#ff7a7a}
+</style>
+<header class="topo"><div class="in">
+  <div>
+    <div class="marca"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="5" r="3"/><circle cx="19" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/><path d="M7.2 7.2 10 10M16.8 7.2 14 10M7.2 16.8 10 14M16.8 16.8 14 14"/><rect x="9.5" y="9.5" width="5" height="5" rx="1.2" fill="currentColor" stroke="none"/></svg><span>MKAS Drone</span></div>
+    <h1>Central de contagem</h1>
+    <div class="ev">Réveillon na Paulista 2026-2027 · versão de teste <span id="versao"></span></div>
+  </div>
+  <div class="estado" id="estado" role="status"><i></i><span id="estadoTxt">Ligando o motor</span></div>
+</div></header>
+
+<main>
+
+<style>
+.importar{display:grid;gap:12px}
+.solte{border:2px dashed var(--eixo);border-radius:12px;padding:22px 16px;display:grid;gap:12px;justify-items:center;text-align:center;background:var(--sup2)}
+.solte.sobre{border-color:var(--acento);background:color-mix(in srgb,var(--acento) 10%,var(--sup))}
+.grande{background:var(--acento);color:#fff;border:0;border-radius:10px;padding:14px 26px;font-size:17px;font-weight:650;min-height:52px}
+.grande:hover{filter:brightness(1.08)}
+.linha{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;justify-content:center}
+.barra{height:6px;border-radius:3px;background:var(--sup2);overflow:hidden}.barra i{display:block;height:100%;width:0;background:var(--acento)}
+.nota{font-size:13px;color:var(--tinta2)}
+.aviso{border:1px solid var(--aten);background:color-mix(in srgb,var(--aten) 14%,var(--sup));border-radius:10px;padding:10px 14px;font-size:14px}
+.aviso[hidden]{display:none}
+</style>
+<section class="cartao importar" aria-labelledby="tImp">
+  <div>
+    <h2 id="tImp">Importar as fotos do drone</h2>
+    <p class="sub">Coloque o cartão no computador e escolha as fotos. O programa lê de dentro de cada foto qual drone tirou, a lente, a hora e o lugar, e conta as pessoas. As fotos ficam neste computador.</p>
+  </div>
+  <div class="solte" id="solte">
+    <button class="grande" id="btImportar" type="button">Importar fotos do cartão</button>
+    <div class="linha">
+      <button class="bt" id="btPasta" type="button">Escolher uma pasta inteira</button>
+      <span class="nota">ou arraste as fotos para cá</span>
+    </div>
+    <input id="entArquivos" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" multiple hidden>
+    <input id="entPasta" type="file" webkitdirectory multiple hidden>
+    <input id="entFalta" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" hidden>
+  </div>
+  <div id="motorCx">
+    <div class="nota" id="motorTxt">Ligando o motor de contagem</div>
+    <div class="barra" id="motorBarra" aria-hidden="true"><i></i></div>
+  </div>
+  <div class="aviso" id="avisoLento" hidden></div>
+  <div class="linha" style="justify-content:flex-start">
+    <button class="bt" id="btInstalar" type="button" hidden>Instalar no computador</button>
+    <span class="nota" id="instalarTxt"></span>
+  </div>
+</section>
+
+<style>
+.rota-cab{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:flex-end;justify-content:space-between}
+.rota-cab label{font-size:13px;color:var(--tinta2);display:flex;align-items:center;gap:8px}
+.rota-cab input{width:72px;padding:6px 8px;border:1px solid var(--eixo);border-radius:8px;background:var(--sup);min-height:36px}
+.rodada{border-top:1px solid var(--fio);margin-top:14px;padding-top:14px;display:grid;gap:10px}
+.rodada-cab{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;justify-content:space-between}
+.total{font-variant-numeric:tabular-nums}.total b{font-size:22px}
+.drone{display:grid;gap:6px}
+.drone-cab{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:14px}
+.pontos{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:6px}
+.pt{border:1px solid var(--fio);border-radius:8px;padding:5px 4px 6px;text-align:center;background:var(--sup2);min-height:54px;display:grid;align-content:center;gap:1px;font-variant-numeric:tabular-nums}
+.pt small{font-size:11px;color:var(--tinta2)}.pt b{font-size:15px}
+.pt.ok{border-color:color-mix(in srgb,var(--bom) 55%,var(--fio));background:color-mix(in srgb,var(--bom) 13%,var(--sup))}
+.pt.ok small::after{content:" ✓";color:var(--bom);font-weight:700}
+.pt.indo{border-color:var(--acento);background:color-mix(in srgb,var(--acento) 10%,var(--sup))}
+.pt.falta{border:1px dashed var(--crit);background:color-mix(in srgb,var(--crit) 9%,var(--sup));cursor:pointer}
+.pt.falta b{font-size:12px;font-weight:650;color:var(--tinta)}
+.pt.falta:hover{background:color-mix(in srgb,var(--crit) 16%,var(--sup))}
+.s-ok{background:color-mix(in srgb,var(--bom) 16%,var(--sup));color:var(--tinta)}.s-falta{background:color-mix(in srgb,var(--crit) 16%,var(--sup));color:var(--tinta)}
+.vazio{color:var(--tinta2);font-size:14px;padding:8px 0}
+</style>
+<section class="cartao" aria-labelledby="tRota">
+  <div class="rota-cab">
+    <div>
+      <h2 id="tRota">Conferência da rota</h2>
+      <p class="sub">Cada rodada tem que trazer uma foto de cada ponto da rota. Ponto verde: a foto chegou. Ponto vermelho: faltou; toque nele para escolher a foto à mão.</p>
+    </div>
+    <label>Pontos por drone <input id="nPontos" type="number" min="1" max="60" step="1" value="18" inputmode="numeric"></label>
+  </div>
+  <div id="rodadas"><p class="vazio">Nenhuma foto importada ainda.</p></div>
+</section>
+
+<style>
+.duas{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+@media (min-width:980px){.duas{grid-template-columns:minmax(0,5fr) minmax(0,6fr)}}
+.lista{display:grid;gap:8px;margin-top:12px}
+.foto{display:grid;grid-template-columns:76px minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--fio);border-radius:10px;padding:8px;background:var(--sup);text-align:left;width:100%}
+.foto:hover{background:var(--sup2)}.foto.sel{border-color:var(--acento);box-shadow:0 0 0 1px var(--acento)}
+.foto img,.foto .sem{width:76px;height:54px;border-radius:6px;object-fit:cover;background:var(--sup2);display:block}
+.foto .nome{font-weight:650;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.foto .inf{font-size:12.5px;color:var(--tinta2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.foto .alerta{font-size:12.5px;color:var(--tinta);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.foto .alerta::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--aten);margin-right:6px}
+.foto .num{text-align:right;font-variant-numeric:tabular-nums;min-width:64px}.foto .num b{font-size:20px;display:block;line-height:1.1}.foto .num small{font-size:11.5px;color:var(--tinta2)}
+.palco{position:relative;border-radius:8px;overflow:hidden;background:#0b0d0f;margin-top:12px}
+.palco canvas{display:block;width:100%;height:auto}
+.det-cab{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}
+.dados{width:100%;border-collapse:collapse;margin-top:12px;font-size:13.5px}
+.dados th{text-align:left;font-weight:500;color:var(--tinta2);padding:5px 10px 5px 0;vertical-align:top;white-space:nowrap;width:1%}
+.dados td{padding:5px 0;border-bottom:1px solid var(--fio);overflow-wrap:anywhere}.dados tr:last-child td{border-bottom:0}
+.dados .falta-dado{color:var(--tinta2)}
+.listaAvisos{margin:12px 0 0;padding:0;list-style:none;display:grid;gap:6px}
+.listaAvisos li{border-left:3px solid var(--aten);padding:2px 0 2px 10px;font-size:13.5px}
+.rodape{font-size:12.5px;color:var(--tinta2);text-align:center}
+</style>
+<div class="duas">
+  <section class="cartao" aria-labelledby="tFotos">
+    <div class="det-cab">
+      <div><h2 id="tFotos">Fotos importadas</h2><p class="sub" id="fotosSub">Toque numa foto para ver os dados dela.</p></div>
+      <button class="bt" id="btLimpar" type="button" hidden>Limpar tudo</button>
+    </div>
+    <div class="lista" id="lista"><p class="vazio">As fotos aparecem aqui assim que você importar.</p></div>
+  </section>
+  <section class="cartao" aria-labelledby="tDet">
+    <div class="det-cab">
+      <div><h2 id="tDet">Foto selecionada</h2><p class="sub" id="detSub">Escolha uma foto na lista.</p></div>
+      <div class="linha">
+        <button class="bt" id="btCalor" type="button" hidden aria-pressed="true">Mapa de calor: ligado</button>
+        <button class="bt" id="btDescartar" type="button" hidden>Descartar esta foto</button>
+      </div>
+    </div>
+    <div class="palco" id="palco" hidden><canvas id="tela"></canvas></div>
+    <ul class="listaAvisos" id="detAvisos"></ul>
+    <table class="dados" id="detDados"></table>
+  </section>
+</div>
+
+<p class="rodape">Versão de teste. Neste ensaio, os pontos da rota são preenchidos pela ordem das fotos e o total da rodada é a soma simples delas. Na avenida, cada foto entra no ponto pelo GPS e a sobreposição entre fotos é descontada.</p>
+
+</main>
+<script type="module" src="central.js"></script>
+</body>
+</html>
