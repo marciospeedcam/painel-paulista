@@ -58,7 +58,7 @@ button,select{font:inherit;color:inherit}button:focus-visible,select:focus-visib
 .demo{display:none;border:1px solid var(--aten);background:color-mix(in srgb,var(--aten) 14%,var(--sup));border-radius:10px;padding:10px 14px;font-size:14px;gap:10px;align-items:center}
 .demo.on{display:flex}.demo b{white-space:nowrap}
 </style>
-<div class="demo" id="demo" role="note"><b>Demonstração</b><span>Os números desta página são simulados para mostrar o painel. Não são medição real.</span></div>
+<div class="demo" id="demo" role="note"><b id="demoTit">Demonstração</b><span id="demoTxt">Os números desta página são simulados para mostrar o painel. Não são medição real.</span></div>
 
 <style>
 .filtro{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
@@ -296,8 +296,8 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
 const $ = id => document.getElementById(id);
 const nf = new Intl.NumberFormat("pt-BR");
 const N = x => nf.format(Math.round(x));
-const C100 = x => nf.format(Math.round(x / 100) * 100);
-const C10 = x => nf.format(Math.round(x / 10) * 10);
+const C100 = x => nf.format(x >= 10000 ? Math.round(x / 100) * 100 : x >= 1000 ? Math.round(x / 10) * 10 : Math.round(x));
+const C10 = x => nf.format(x >= 1000 ? Math.round(x / 10) * 10 : Math.round(x));
 const P = x => Math.round(x * 100) + "%";
 const D1 = x => x.toFixed(1).replace(".", ",");
 const HM = iso => iso.slice(11, 13) + "h" + iso.slice(14, 16);
@@ -312,12 +312,36 @@ const ICO = {
 
 let Dd = null, sel = -1, seguir = true, assin = "", cel = null, setor = null, lotTotal = 0, impr = false;
 
-async function ler() {
-  let r;
-  try { r = await fetch("dados.json?ts=" + Date.now(), { cache: "no-store" }); if (!r.ok) throw 0; }
-  catch (e) { r = await fetch("dados.json", { cache: "no-store" }); if (!r.ok) throw new Error("dados.json " + r.status); }
+// Dados: primeiro o que o operador publicou (publicado.json, com um arquivo por rodada). Sem publicação, a demonstração (dados.json).
+let mapaFixo = null, demoDados = null;
+const detalhes = new Map();                          // selo -> rodada completa já baixada
+async function pegar(nome, fresco) {
+  const r = await fetch(nome + (fresco ? "?ts=" + Date.now() : ""), { cache: fresco ? "no-store" : "default" });
+  if (!r.ok) { const e = new Error(nome + " " + r.status); e.status = r.status; throw e; }
   return r.json();
 }
+async function ler() {
+  let pub = null;
+  try { pub = await pegar("publicado.json", true); } catch (e) { if (e.status !== 404) throw e; }
+  if (pub && Array.isArray(pub.rodadas) && pub.rodadas.length) {
+    if (!mapaFixo) mapaFixo = await pegar("mapa.json", true);
+    for (const r of pub.rodadas) if (detalhes.has(r.selo)) Object.assign(r, detalhes.get(r.selo));
+    return Object.assign(pub, { mapa: mapaFixo });
+  }
+  if (!demoDados) demoDados = await pegar("dados.json", true);
+  return demoDados;
+}
+// Rodada publicada chega em duas partes: o resumo vem no índice; o detalhe (quadrantes, fotos, alertas) vem num arquivo próprio, baixado quando a rodada é aberta.
+async function completar(r) {
+  if (r.dens || !r.arquivo) return r;
+  if (!detalhes.has(r.selo)) {
+    const det = await pegar(r.arquivo, false);
+    if (det.selo !== r.selo || !Array.isArray(det.dens) || det.dens.length !== Dd.mapa.partes.length) throw new Error("rodada " + r.n + " não confere com o índice");
+    detalhes.set(r.selo, det);
+  }
+  return Object.assign(r, detalhes.get(r.selo));
+}
+const estadoNormal = () => { $("estado").classList.remove("falha"); $("estadoTxt").textContent = "Dados de " + HM(Dd.gerado_em) + " · atualiza sozinho"; };
 // Cadastro (empresa, equipe, aeronaves) publicado pelo link do operador. Se não existir, vale o que veio em dados.json.
 async function lerOperacao() {
   try { const r = await fetch("operacao.json?ts=" + Date.now(), { cache: "no-store" }); return r.ok ? await r.json() : null; } catch (e) { return null; }
@@ -329,7 +353,7 @@ async function carregar() {
     const a = d.gerado_em + "|" + d.rodadas.length + "|" + (d.rodadas.length ? d.rodadas[d.rodadas.length - 1].selo : "") + "|" + (op ? op.atualizado_em : "");
     $("estado").classList.remove("falha");
     $("estadoTxt").textContent = "Dados de " + HM(d.gerado_em) + " · atualiza sozinho";
-    if (a === assin) return;
+    if (a === assin) { if (Dd.rodadas[sel] && !Dd.rodadas[sel].dens) desenhar(); return; }
     const primeira = !Dd;
     assin = a; Dd = d; preparar();
     if (seguir || sel < 0 || sel >= Dd.rodadas.length) sel = Dd.rodadas.length - 1;
@@ -357,7 +381,9 @@ function preparar() {
   $("titulo").textContent = op.titulo || "Análise de público em tempo real";
   $("evento").textContent = op.evento || Dd.evento;
   document.title = (op.titulo || "Análise de público em tempo real") + (op.empresa ? " · " + op.empresa : "");
-  $("demo").classList.toggle("on", !!Dd.simulado);
+  $("demo").classList.toggle("on", !!(Dd.simulado || Dd.teste));
+  $("demoTit").textContent = Dd.simulado ? "Demonstração" : "Teste";
+  $("demoTxt").textContent = Dd.simulado ? "Os números desta página são simulados para mostrar o painel. Não são medição real." : "Rodadas de teste da operação. Não são a medição oficial do evento.";
   $("nFaixa").textContent = String(Dd.config.faixa).replace(".", ",");
   const s = $("rodada"); s.textContent = "";
   for (let i = Dd.rodadas.length - 1; i >= 0; i--) {
@@ -391,6 +417,12 @@ function desenhar() {
   if (!Dd || !Dd.rodadas.length) return;
   const r = Dd.rodadas[sel], ult = sel === Dd.rodadas.length - 1;
   $("rodada").value = sel; $("ant").disabled = sel === 0; $("seg").disabled = ult; $("recente").hidden = ult;
+  if (!r.dens) {                                        // o detalhe desta rodada ainda não foi baixado
+    $("estadoTxt").textContent = "Baixando a rodada " + r.n;
+    completar(r).then(() => { estadoNormal(); if (Dd.rodadas[sel] === r) desenhar(); })
+      .catch(() => { $("estado").classList.add("falha"); $("estadoTxt").textContent = "Não consegui baixar a rodada " + r.n + ". Tento de novo em instantes."; });
+    return;
+  }
   $("prox").textContent = ult && Dd.proxima ? "Próxima medição prevista: " + HM(Dd.proxima) : (ult ? "" : "Você está vendo uma rodada anterior.");
   const emp = ((Dd.operacao || {}).empresa || "relatorio").replace(/\s+/g, "-");
   const noClaude = self !== top;                       // dentro do Claude não há impressão nem download
@@ -425,7 +457,7 @@ function resumoGeral() {
   let pico = pri;
   for (const r of R) if (r.total.central > pico.total.central) pico = r;
   const crit = R.filter(r => r.total.criticos > 0), lac = Dd.lacunas || [];
-  $("gSub").textContent = R.length + " rodadas, das " + HM(pri.hora) + " de " + DMA(pri.hora) + " às " + HM(ult.hora) + " de " + DMA(ult.hora) + "." + (Dd.simulado ? " Números simulados, para demonstração." : "");
+  $("gSub").textContent = (R.length === 1 ? "1 rodada, às " + HM(pri.hora) + " de " + DMA(pri.hora) : R.length + " rodadas, das " + HM(pri.hora) + " de " + DMA(pri.hora) + " às " + HM(ult.hora) + " de " + DMA(ult.hora)) + "." + (Dd.simulado ? " Números simulados, para demonstração." : Dd.teste ? " Rodadas de teste: não são a medição oficial." : "");
   const g = $("gNum"); g.textContent = "";
   const bloco = (num, txt) => { const d = H("div", null, null, g); H("b", null, num, d); H("span", null, txt, d); };
   bloco(C100(pico.total.central), "pico de público, às " + HM(pico.hora) + " (entre " + C100(pico.total.min) + " e " + C100(pico.total.max) + ")");
@@ -441,7 +473,7 @@ function resumoGeral() {
 
 function heroi(r) {
   const t = r.total;
-  $("hRot").textContent = "Público presente às " + HM(r.hora) + (Dd.simulado ? " (simulado)" : "");
+  $("hRot").textContent = "Público presente às " + HM(r.hora) + (Dd.simulado ? " (simulado)" : Dd.teste ? " (teste)" : "") + (t.cobertura < 0.95 ? " · só na parte medida da avenida" : "");
   $("hSit").textContent = r.situacao === "revisado" ? "Revisado" : "Preliminar · revisão por amostragem";
   $("hNum").textContent = C100(t.central);
   $("hFaixa").textContent = "entre " + C100(t.min) + " e " + C100(t.max) + " pessoas";
@@ -484,13 +516,14 @@ function quadras(r) {
       const li = H("li", "st " + niv, null, ol);
       H("span", "n", s.id, li);
       H("span", "nome", s.trecho.replace(/R\. |Al\. |Av\. Prof\. |Av\. /g, "").replace(/\s*\(.*?\)/g, ""), li);
-      const f = H("span", "fig", null, li); H("b", null, C10(v[0]), f); f.appendChild(document.createTextNode(" · " + P(v[4])));
+      const semMed = v[5] < 0.005;                           // quadra sem nenhuma foto válida: "sem medição", nunca zero
+      const f = H("span", "fig", null, li); H("b", null, semMed ? "sem medição" : C10(v[0]), f); if (!semMed) f.appendChild(document.createTextNode(" · " + P(v[4])));
       const tr = H("span", "tr", null, li); tr.setAttribute("role", "img"); tr.setAttribute("aria-label", P(v[4]) + " da lotação");
       H("span", null, null, tr).style.width = Math.min(100, v[4] * 100) + "%"; H("i", null, null, tr);
       const ob = H("span", "obs", null, li);
       if (niv) { const sl = H("span", "selo " + niv, null, ob); sl.innerHTML = ICO[niv]; sl.appendChild(document.createTextNode(niv === "crit" ? "Crítico: na lotação" : "Atenção: acima de 75%")); }
       if (v[6]) { const sl = H("span", "selo crit", null, ob); sl.innerHTML = ICO.crit; sl.appendChild(document.createTextNode(v[6] + (v[6] === 1 ? " quadrante com 4+ por m²" : " quadrantes com 4+ por m²"))); }
-      if (v[5] < 0.995) H("span", null, "medição parcial: " + P(v[5]) + " da área", ob);
+      if (!semMed && v[5] < 0.995) H("span", null, "medição parcial: " + P(v[5]) + " da área", ob);
     });
   }
 }
@@ -647,13 +680,13 @@ function fotos(r) {
   const fora = F.filter(f => f.situacao !== "usada").length;
   const porAe = {}; F.forEach(f => porAe[f.aeronave] = (porAe[f.aeronave] || 0) + 1);
   $("fSub").textContent = F.length
-    ? F.length + " fotos: " + Object.keys(porAe).map(k => porAe[k] + " do " + k).join(" e ") + ". " + (F.length - fora) + " usadas na contagem" + (fora ? ", " + fora + (fora === 1 ? " descartada." : " descartadas.") : ".") + (Dd.simulado ? " (exemplo)" : "")
+    ? F.length + " fotos: " + Object.keys(porAe).map(k => porAe[k] + " do " + k).join(" e ") + ". " + (F.length - fora) + " usadas na contagem" + (fora ? ", " + fora + " fora da conta." : ".") + (Dd.simulado ? " (exemplo)" : "")
     : "Nenhuma foto registrada nesta rodada.";
   for (const f of F) {
     const tr = H("tr", null, null, tb), ok = f.situacao === "usada";
     H("td", "e", f.arq, tr); H("td", "e", f.aeronave, tr); H("td", null, f.hora, tr); H("td", "e", f.camera, tr);
     H("td", null, f.altura + " m", tr); H("td", "e", f.quadras.join(", "), tr); H("td", null, ok ? N(f.cabecas) : "–", tr);
-    H("td", "e" + (ok ? "" : " ruim"), ok ? "Usada na contagem" : "Descartada: " + f.situacao, tr);
+    H("td", "e" + (ok ? "" : " ruim"), ok ? "Usada na contagem" : "Fora da conta: " + f.situacao, tr);
   }
 }
 
@@ -669,20 +702,20 @@ function operacao() {
 
 const DMA = iso => iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4);
 addEventListener("beforeprint", () => {
-  if (!Dd) return; impr = true; const r = Dd.rodadas[sel], ag = new Date();
+  if (!Dd || !Dd.rodadas[sel].dens) return; impr = true; const r = Dd.rodadas[sel], ag = new Date();
   const emis = Dd.simulado ? DMA(Dd.gerado_em) + " às " + HM(Dd.gerado_em) : ag.toLocaleDateString("pt-BR") + " às " + ag.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
   $("impLinha").textContent = geral
     ? "Relatório geral · rodadas 1 a " + Dd.rodadas.length + " · " + DMA(Dd.rodadas[0].hora) + " a " + DMA(Dd.rodadas[Dd.rodadas.length - 1].hora) + " · emitido em " + emis
     : "Boletim da rodada " + r.n + " · medição das " + HM(r.hora) + " de " + DMA(r.hora) + " · emitido em " + emis;
   mapa(r); curva();
 });
-addEventListener("afterprint", () => { if (!Dd) return; impr = false; mapa(Dd.rodadas[sel]); curva(); });
+addEventListener("afterprint", () => { if (!Dd || !Dd.rodadas[sel].dens) return; impr = false; mapa(Dd.rodadas[sel]); curva(); });
 const foraDoClaude = () => { if (self === top) return true; $("prox").textContent = "Para imprimir ou abrir o PDF, use o painel pelo link direto, fora do Claude."; return false; };
 $("imprimir").onclick = () => { if (foraDoClaude()) window.print(); };
 for (const id of ["verPdf", "baixarPdf"]) $(id).addEventListener("click", e => { if (!foraDoClaude()) e.preventDefault(); });
 
 let larg = 0;
-new ResizeObserver(() => { const w = $("mapa").clientWidth; if (Dd && Math.abs(w - larg) > 4) { larg = w; mapa(Dd.rodadas[sel]); curva(); } }).observe($("mapa"));
+new ResizeObserver(() => { const w = $("mapa").clientWidth; if (Dd && Dd.rodadas[sel].dens && Math.abs(w - larg) > 4) { larg = w; mapa(Dd.rodadas[sel]); curva(); } }).observe($("mapa"));
 if (new URLSearchParams(location.search).has("geral")) modoGeral(true);
 carregar(); setInterval(carregar, 30000);
 </script>

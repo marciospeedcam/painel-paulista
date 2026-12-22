@@ -1,0 +1,145 @@
+// Cálculo pelo método de Jacobs sobre a malha de quadrantes de 10 m x 10 m.
+// É a mesma conta do programa (contagem/jacobs.py e contagem/painel_dados.py), escrita para rodar no navegador.
+//
+// Regras (Termo de Referência, item 2):
+// - Público = soma de (área útil do quadrante x densidade por m²).
+// - Cada medição tem estimativa central, mínima e máxima. Referência: +-0,5 pessoa/m².
+// - Quadrante sem imagem válida fica "sem medição". Nunca vira zero.
+// - Quadrante com 4 ou mais pessoas/m² gera alerta crítico.
+
+export const CONFIG = {
+  faixa: 0.5,            // +- pessoas/m² para mínimo e máximo (TR)
+  critico: 4.0,          // densidade do quadrante que gera alerta crítico (TR)
+  atencao: 3.0,          // densidade do quadrante que gera alerta de atenção (proposta)
+  ocup_atencao: 0.75,    // fração da lotação da quadra para atenção (proposta)
+  ocup_critico: 1.0,     // fração da lotação da quadra para crítico (proposta)
+  min_visivel: 0.5,      // fração mínima visível do quadrante para valer a medição (proposta)
+  area_min_alerta: 25.0, // parte menor que isso conta na soma mas não dispara alerta sozinha (proposta)
+};
+const VISTO_INTEIRO = 0.98;   // acima disso a parte conta como vista por inteiro
+
+export const classe = densidade => Math.min(5, Math.floor(densidade + 0.5));
+
+export function medir(quadrante, setor, area, cabecas, visivel = 1, cfg = CONFIG, motivo = '') {
+  const m = { quadrante, setor, area, cabecas, visivel, medido: false, densidade: 0, central: 0, minimo: 0, maximo: 0, motivo: '' };
+  if (!(area > 0)) throw new Error('área deve ser positiva');
+  if (cabecas === null || cabecas === undefined) { m.cabecas = null; m.motivo = motivo || 'sem imagem válida'; return m; }
+  if (cabecas < 0) throw new Error('contagem negativa');
+  if (visivel < cfg.min_visivel) { m.motivo = motivo || `menos de ${Math.round(cfg.min_visivel * 100)}% do quadrante visível`; return m; }
+  m.medido = true;
+  m.densidade = cabecas / (area * visivel);
+  m.central = m.densidade * area;
+  if (cabecas > 0) {                         // quadrante vazio fica de 0 a 0
+    m.minimo = Math.max(0, m.densidade - cfg.faixa) * area;
+    m.maximo = (m.densidade + cfg.faixa) * area;
+  }
+  return m;
+}
+
+// Soma por quadra e total. setores = { id: { lotacao } }.
+export function resumir(medidas, setores, cfg = CONFIG) {
+  const por = {};
+  for (const s of Object.keys(setores)) por[s] = { central: 0, minimo: 0, maximo: 0, cabecas: 0, area_medida: 0, area_total: 0, criticos: 0, atencao: 0, dens_max: 0, pior: '' };
+  for (const m of medidas) {
+    const r = por[m.setor];
+    r.area_total += m.area;
+    if (!m.medido) continue;
+    r.central += m.central; r.minimo += m.minimo; r.maximo += m.maximo; r.cabecas += m.cabecas; r.area_medida += m.area;
+    if (m.area < cfg.area_min_alerta) continue;          // tira de borda: poucos m², densidade instável
+    if (m.densidade > r.dens_max) { r.dens_max = m.densidade; r.pior = m.quadrante; }
+    if (m.densidade >= cfg.critico) r.criticos++;
+    else if (m.densidade >= cfg.atencao) r.atencao++;
+  }
+  const alertas = [], ids = Object.keys(por).map(Number).sort((a, b) => a - b);
+  for (const s of ids) {
+    const r = por[s];
+    r.cobertura = r.area_total ? r.area_medida / r.area_total : 0;
+    r.densidade = r.area_medida ? r.central / r.area_medida : 0;
+    r.ocupacao = r.central / setores[s].lotacao;
+    r.nivel = r.ocupacao >= cfg.ocup_critico ? 'critico' : r.ocupacao >= cfg.ocup_atencao ? 'atencao' : 'normal';
+    if (r.criticos) alertas.push({ nivel: 'critico', tipo: 'quadrantes', setor: s, n: r.criticos, pior: r.pior, dens_max: Math.round(r.dens_max * 10) / 10 });
+    if (r.nivel !== 'normal') alertas.push({ nivel: r.nivel, tipo: 'ocupacao', setor: s, ocupacao: Math.round(r.ocupacao * 1000) / 1000 });
+  }
+  const ordem = a => (a.nivel !== 'critico' ? 4 : 0) + (a.tipo !== 'quadrantes' ? 2 : 0);
+  alertas.sort((a, b) => ordem(a) - ordem(b) || a.setor - b.setor);
+  const total = {};
+  for (const k of ['central', 'minimo', 'maximo', 'cabecas', 'area_medida', 'area_total', 'criticos', 'atencao']) total[k] = ids.reduce((x, s) => x + por[s][k], 0);
+  total.cobertura = total.area_total ? total.area_medida / total.area_total : 0;
+  total.sem_medicao = medidas.filter(m => !m.medido).length;
+  return { total, setores: por, alertas };
+}
+
+// Escolhe, para cada parte da planta, a melhor foto da rodada, e mede.
+// fotos: [{ id, s, t, proj: { idx, cab, vis } }]  (já contadas, com posição na planta)
+export function calcular(planta, fotos, cfg = CONFIG) {
+  const n = planta.partes.length;
+  const dono = new Array(n).fill(null), cab = new Float64Array(n), vis = new Float64Array(n), longe = new Float64Array(n).fill(Infinity);
+  for (const f of fotos) {
+    const p = f.proj;
+    for (let k = 0; k < p.idx.length; k++) {
+      const i = p.idx[k], parte = planta.partes[i];
+      const v = p.vis[k] >= VISTO_INTEIRO ? 1 : p.vis[k];
+      const dist = Math.hypot(parte.s - f.s, parte.t - f.t);
+      // vale a foto que vê a parte mais inteira; no empate, a que passou mais perto por cima dela
+      if (dono[i] === null || v > vis[i] + 1e-9 || (Math.abs(v - vis[i]) <= 1e-9 && dist < longe[i])) { dono[i] = f; cab[i] = p.cab[k]; vis[i] = v; longe[i] = dist; }
+    }
+  }
+  const medidas = [], porFoto = new Map(fotos.map(f => [f.id, { cabecas: 0, partes: 0, setores: new Set() }]));
+  for (let i = 0; i < n; i++) {
+    const p = planta.partes[i];
+    const m = dono[i] === null ? medir(p.quadrante, p.setor, p.area, null, 1, cfg) : medir(p.quadrante, p.setor, p.area, cab[i], vis[i], cfg);
+    medidas.push(m);
+    if (m.medido) { const x = porFoto.get(dono[i].id); x.cabecas += m.cabecas; x.partes++; x.setores.add(p.setor); }
+  }
+  const setores = {};
+  for (const s of planta.setores) setores[s.id] = { lotacao: s.lotacao };
+  return { medidas, resumo: resumir(medidas, setores, cfg), porFoto, dono };
+}
+
+// ---- selo de integridade: SHA-256 do conteúdo da rodada, encadeado com o selo da rodada anterior.
+// Mudar qualquer número de uma rodada antiga quebra o selo dela e de todas as seguintes.
+function canonico(v) {
+  if (Array.isArray(v)) return '[' + v.map(canonico).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canonico(v[k])).join(',') + '}';
+  return JSON.stringify(v === undefined ? null : v);
+}
+export async function selo(conteudo, anterior = '') {
+  const bytes = new TextEncoder().encode(anterior + '|' + canonico(conteudo));
+  const d = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+const r1 = (x, casas) => { const k = 10 ** casas; return Math.round(x * k) / k; };
+// Horário de Brasília (UTC-3, sem horário de verão) no formato que o painel lê.
+export const isoBrasilia = ms => new Date(ms - 3 * 3600000).toISOString().slice(0, 16) + '-03:00';
+
+// A rodada no formato que o link de resultados lê.
+export async function paraPainel(n, quandoMs, calc, anterior, extra) {
+  const t = calc.resumo.total, ids = Object.keys(calc.resumo.setores).map(Number).sort((a, b) => a - b);
+  const rod = {
+    n, hora: isoBrasilia(quandoMs),
+    total: { central: Math.round(t.central), min: Math.round(t.minimo), max: Math.round(t.maximo), cabecas: Math.round(t.cabecas), cobertura: r1(t.cobertura, 4),
+      area_medida: Math.round(t.area_medida), sem_medicao: t.sem_medicao, criticos: t.criticos, atencao: t.atencao },
+    setores: ids.map(s => { const v = calc.resumo.setores[s]; return [Math.round(v.central), Math.round(v.minimo), Math.round(v.maximo), r1(v.densidade, 2), r1(v.ocupacao, 4), r1(v.cobertura, 3), v.criticos, v.atencao, v.nivel, r1(v.dens_max, 1), v.pior]; }),
+    // densidade de cada parte x10 (34 = 3,4 pessoas/m²); -1 = sem medição
+    dens: calc.medidas.map(m => m.medido ? Math.round(m.densidade * 10) : -1),
+    motivos: [...new Set(calc.medidas.filter(m => !m.medido && m.motivo).map(m => m.motivo))].sort(),
+    alertas: calc.resumo.alertas,
+    ...(extra || {}),
+  };
+  const marca = await selo(rod, anterior || '');     // o selo cobre tudo o que está acima
+  rod.selo_anterior = anterior || '';
+  rod.selo = marca;
+  return rod;
+}
+
+// Confere a corrente de selos de uma lista de rodadas completas. Devolve o número da primeira que não bate, ou 0.
+export async function conferirSelos(rodadas) {
+  let anterior = '';
+  for (const r of rodadas) {
+    const { selo: gravado, selo_anterior, ...resto } = r;
+    if ((selo_anterior || '') !== anterior || await selo(resto, anterior) !== gravado) return r.n;
+    anterior = gravado;
+  }
+  return 0;
+}

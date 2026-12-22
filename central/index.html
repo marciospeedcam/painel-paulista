@@ -51,7 +51,7 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
   <div>
     <div class="marca"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="5" r="3"/><circle cx="19" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/><path d="M7.2 7.2 10 10M16.8 7.2 14 10M7.2 16.8 10 14M16.8 16.8 14 14"/><rect x="9.5" y="9.5" width="5" height="5" rx="1.2" fill="currentColor" stroke="none"/></svg><span id="cabEmpresa">MKAS Drone</span></div>
     <h1>Central de operação</h1>
-    <div class="ev"><span id="cabEvento">Réveillon na Paulista 2026-2027</span> · link do operador · versão de teste <span id="versao"></span></div>
+    <div class="ev"><span id="cabEvento">Réveillon na Paulista 2026-2027</span> · link do operador · <span id="cabTipo">operação de teste</span> · versão <span id="versao"></span></div>
   </div>
   <div class="dir">
     <div class="estado" id="estado" role="status"><i></i><span id="estadoTxt">Ligando o motor</span></div>
@@ -84,6 +84,7 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
 .carga.fim .barra i{background:var(--bom)}
 .carga-pct{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;min-width:3.2ch;text-align:right}
 .aviso{border:1px solid var(--aten);background:color-mix(in srgb,var(--aten) 14%,var(--sup));border-radius:10px;padding:10px 14px;font-size:14px}.aviso[hidden]{display:none}
+.aviso.bom{border-color:color-mix(in srgb,var(--bom) 60%,var(--fio));background:color-mix(in srgb,var(--bom) 9%,var(--sup))}
 </style>
 <section class="cartao importar" aria-labelledby="tImp">
   <div>
@@ -114,6 +115,8 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
     <div class="barra" id="motorBarra" aria-hidden="true"><i></i></div>
   </div>
   <div class="aviso" id="avisoLento" hidden></div>
+  <div class="aviso" id="avisoPlanta" hidden></div>
+  <div class="aviso" id="avisoCheio" hidden>O histórico guardado neste aparelho encheu, e as fotos novas não estão sendo guardadas. Emita o relatório geral e use "Começar do zero" em Relatórios.</div>
   <div class="linha">
     <button class="bt" id="btInstalar" type="button" hidden>Instalar neste aparelho</button>
     <span class="nota" id="instalarTxt"></span>
@@ -138,15 +141,21 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
 .pt.falta b{font-size:12px;font-weight:650;color:var(--tinta)}.pt.falta:hover{background:color-mix(in srgb,var(--crit) 16%,var(--sup))}
 .s-ok{background:color-mix(in srgb,var(--bom) 16%,var(--sup));color:var(--tinta)}.s-falta{background:color-mix(in srgb,var(--crit) 16%,var(--sup));color:var(--tinta)}
 .vazio{color:var(--tinta2);font-size:14px;padding:8px 0;margin:0}
+.total .nota{margin-left:4px}
+.alertas{list-style:none;margin:0;padding:0;display:grid;gap:4px;font-size:13.5px}
+.alertas li{border-left:3px solid var(--aten);padding:1px 0 1px 10px}.alertas li.crit{border-color:var(--crit)}
+.pub{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.pub.feito .nota{color:var(--tinta)}.pub.feito .nota::before{content:"✓ ";color:var(--bom);font-weight:700}
 </style>
 <section class="cartao" aria-labelledby="tRota">
   <div class="rota-cab">
     <div>
-      <h2 id="tRota">Conferência da rota</h2>
-      <p class="sub">Cada rodada tem que trazer uma foto de cada ponto da rota. Ponto verde: a foto chegou. Ponto vermelho: faltou; toque nele para escolher a foto à mão.</p>
+      <h2 id="tRota">Rodadas e conferência da rota</h2>
+      <p class="sub">Cada rodada junta as fotos tiradas em sequência. O público sai pela planta do evento: cada foto entra no seu lugar pelo GPS, sem contar ninguém duas vezes. Ponto verde: a foto daquele trecho chegou. Ponto vermelho: faltou; toque nele para escolher a foto à mão.</p>
     </div>
     <span class="nota" id="pontosTxt"></span>
   </div>
+  <div class="aviso" id="pubAviso" hidden role="status" style="margin-top:12px"></div>
   <div id="rodadas"><p class="vazio">Nenhuma foto importada ainda.</p></div>
 </section>
 
@@ -182,6 +191,7 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
       <div><h2 id="tDet">Foto selecionada</h2><p class="sub" id="detSub">Escolha uma foto na lista.</p></div>
       <div class="linha">
         <button class="bt" id="btCalor" type="button" hidden aria-pressed="true">Mapa de calor: ligado</button>
+        <button class="bt" id="btGrade" type="button" hidden aria-pressed="true">Planta sobre a foto: ligada</button>
         <button class="bt" id="btDescartar" type="button" hidden>Descartar esta foto</button>
       </div>
     </div>
@@ -198,7 +208,9 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
 <style>
 .campos{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin-top:12px}
 .campo{display:grid;gap:4px;font-size:13px;color:var(--tinta2)}
-.campo input,.tab-cad input{width:100%;padding:8px 10px;border:1px solid var(--eixo);border-radius:8px;background:var(--sup);min-height:40px;color:var(--tinta)}
+.campo input,.campo select,.tab-cad input{width:100%;padding:8px 10px;border:1px solid var(--eixo);border-radius:8px;background:var(--sup);min-height:40px;color:var(--tinta);font:inherit}
+.marca-cx{display:flex;gap:10px;align-items:flex-start;font-size:14px;margin-top:14px}.marca-cx input{width:20px;height:20px;flex:none;margin-top:1px}
+.rota{margin-top:12px}.rota summary{cursor:pointer;font-weight:650;padding:6px 0}.rota .linha{margin:8px 0}
 .tab-cad{margin-top:10px}.tab-cad th{text-align:left;font-size:12.5px;font-weight:500;color:var(--tinta2);padding:4px 8px 4px 0;white-space:nowrap}
 .tab-cad td{padding:4px 8px 4px 0;vertical-align:middle;min-width:150px}.tab-cad td:first-child{font-weight:650;white-space:nowrap;width:1%;min-width:0}
 .tab-cad td:last-child,.tab-cad th:last-child{padding-right:0}
@@ -218,6 +230,30 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
     <label class="campo">Pontos da rota por drone, em cada rodada <input id="nPontos" type="number" min="1" max="60" step="1" inputmode="numeric"></label>
   </div>
 </section>
+<section class="cartao" aria-labelledby="tEnc">
+  <h2 id="tEnc">Tipo de operação e encaixe na planta</h2>
+  <p class="sub">Cada foto entra na planta pelo GPS gravado nela. Os ajustes servem para acertar o encaixe depois do voo de teste: com a planta desenhada por cima da foto, dá para ver se ela caiu no lugar. Com tudo em zero vale o encaixe de origem.</p>
+  <div class="campos">
+    <label class="campo">Esta operação é <select id="cadTipo"><option value="teste">Teste (aparece como teste no link de resultados)</option><option value="oficial">Oficial (medição do evento)</option></select></label>
+    <label class="campo">Decolagem acima (+) ou abaixo (−) do nível da avenida, em metros <input id="enc-decolagem" type="text" inputmode="decimal" autocomplete="off"></label>
+    <label class="campo">Deslocar as fotos ao longo da avenida, em metros (+ para o lado do Paraíso) <input id="enc-ao_longo" type="text" inputmode="decimal" autocomplete="off"></label>
+    <label class="campo">Deslocar as fotos através da avenida, em metros (+ para o lado MASP) <input id="enc-atraves" type="text" inputmode="decimal" autocomplete="off"></label>
+    <label class="campo">Girar a direção da câmera, em graus <input id="enc-giro" type="text" inputmode="decimal" autocomplete="off"></label>
+    <label class="campo">Folga na borda da área de público, em metros <input id="enc-folga" type="text" inputmode="decimal" autocomplete="off"></label>
+  </div>
+  <label class="marca-cx"><input id="cadSozinho" type="checkbox"><span>Publicar sozinho no link de resultados quando a rodada estiver completa: todas as fotos contadas e nenhum ponto da rota faltando. Desligado, alguém confere e aperta "Publicar".</span></label>
+</section>
+<section class="cartao" aria-labelledby="tRotaS">
+  <h2 id="tRotaS">Pontos sugeridos para a rota</h2>
+  <p class="sub" id="rotaTxt"></p>
+  <div class="aviso" id="rotaAviso" hidden style="margin-top:10px">Com esta altura e este número de pontos, as fotos vizinhas se sobrepõem menos do que os 20% que o contrato pede.</div>
+  <div class="campos"><label class="campo">Altura de voo planejada, em metros <input id="cadAlturaRota" type="number" min="30" max="120" step="5" inputmode="numeric"></label></div>
+  <details class="rota"><summary>Ver a tabela de pontos, com latitude e longitude</summary>
+    <div class="linha"><button class="bt" id="btCopiarRota" type="button">Copiar a tabela</button><span class="nota" id="rotaCopiada"></span></div>
+    <div class="rolagem"><table class="tab-rel" id="rotaTab"></table></div>
+  </details>
+  <p class="nota" id="rotaFonte" style="margin:10px 0 0"></p>
+</section>
 <section class="cartao" aria-labelledby="tEq">
   <h2 id="tEq">Equipe técnica</h2>
   <p class="sub">O contrato pede 1 coordenador, 2 pilotos, 2 observadores e 2 analistas.</p>
@@ -235,7 +271,7 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
 </section>
 <section class="cartao" aria-labelledby="tLiga">
   <h2 id="tLiga">Ligação com o link de resultados</h2>
-  <p class="sub">É o que faz o link do cliente atualizar sozinho quando o operador publica. Precisa de uma chave de acesso do GitHub, criada pelo dono da conta. A chave fica guardada só neste aparelho.</p>
+  <p class="sub">É o que faz o link do cliente atualizar sozinho quando o operador publica uma rodada ou o cadastro. Precisa de uma chave de acesso do GitHub, criada pelo dono da conta. A chave fica guardada só neste aparelho.</p>
   <div class="liga">
     <div class="liga-estado" id="ligaEstado"><i></i><span id="ligaTxt">Desligada: falta a chave de acesso.</span></div>
     <label class="campo">Chave de acesso <input id="ligaChave" type="password" autocomplete="off" spellcheck="false" placeholder="Cole aqui a chave criada no GitHub"></label>
@@ -285,6 +321,8 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
     <h2 id="tZera">Começar do zero</h2>
     <p class="sub">Apaga deste aparelho as fotos importadas, as contagens e os cartões baixados. O cadastro continua. Serve para os testes; na operação não se usa.</p>
     <div class="linha" style="margin-top:12px"><button class="bt" id="btZerar" type="button">Apagar os testes deste aparelho</button><span class="nota" id="zerarTxt"></span></div>
+    <p class="sub" style="margin-top:14px">As rodadas de teste que já foram para o link de resultados saem por aqui. O link volta a mostrar a demonstração. Rodada oficial não se apaga.</p>
+    <div class="linha" style="margin-top:12px"><button class="bt" id="btDespublicar" type="button" disabled>Tirar as rodadas de teste do link de resultados</button><span class="nota" id="despubTxt"></span></div>
   </section>
 </div>
 <div id="relVisao" hidden>
@@ -305,7 +343,7 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
   #relatorio{border:0;padding:0;font-size:11.5px}#relatorio table{font-size:10.5px}#relatorio tr{break-inside:avoid}#relatorio h3{break-after:avoid}
 }
 </style>
-<p class="rodape">Versão de teste. Os pontos da rota são preenchidos pela ordem das fotos e o total da rodada é a soma simples delas. Na avenida, cada foto entra no ponto pelo GPS e a sobreposição entre fotos é descontada.</p>
+<p class="rodape">O lugar de cada foto na planta vem do GPS do drone e de um encaixe ainda aproximado, a conferir no voo de teste. Eixo da avenida: © colaboradores do OpenStreetMap.</p>
 
 </main>
 <script type="module" src="central.js"></script>

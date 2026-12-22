@@ -1,9 +1,11 @@
-Central de contagem · MKAS Drone
+Central de operação · MKAS Drone
 
 Componentes de terceiros usados nesta página:
 
 - DM-Count: modelo de contagem de multidão e pesos treinados (pasta modelo/).
   CVLab, Stony Brook University. Licença MIT. https://github.com/cvlab-stonybrook/DM-Count
 - ONNX Runtime Web 1.31.1 (pasta ort/). Microsoft. Licença MIT. https://github.com/microsoft/onnxruntime
+- Eixo da Av. Paulista e posição das ruas transversais (arquivo georef.json): OpenStreetMap, base de 22/12/2026.
+  © colaboradores do OpenStreetMap. Licença ODbL. https://www.openstreetmap.org/copyright
 
-Os textos das licenças estão nesta pasta.
+Os textos das licenças do motor e da biblioteca estão nesta pasta.

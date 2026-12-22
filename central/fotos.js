@@ -113,7 +113,7 @@ export async function lerFoto(arquivo) {
     focal_mm: null, focal_35mm: null, exposicao_s: null, abertura: null, iso: null,
     data_hora: '', fuso: '', quando: null,
     latitude: null, longitude: null, altura_rel_m: null, altitude_m: null,
-    camera_inclinacao: null, camera_direcao: null,
+    camera_inclinacao: null, camera_direcao: null, voo_direcao: null,
     dji: {}, avisos: [], tem_dados: false, jpeg: true,
   };
   let bytes = new Uint8Array(await arquivo.slice(0, 1 << 20).arrayBuffer());
@@ -161,6 +161,7 @@ export async function lerFoto(arquivo) {
     if (f.altitude_m === null) f.altitude_m = num(d.AbsoluteAltitude);
     f.camera_inclinacao = num(d.GimbalPitchDegree);
     f.camera_direcao = num(d.GimbalYawDegree);
+    f.voo_direcao = num(d.FlightYawDegree);
     if (f.latitude === null) { f.latitude = num(d.GpsLatitude); f.longitude = num(d.GpsLongitude || d.GpsLongtitude); }
   }
   f.quando = instante(f.data_hora, f.fuso);

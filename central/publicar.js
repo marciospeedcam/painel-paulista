@@ -5,6 +5,7 @@
 const REPO = 'marciospeedcam/painel-paulista';
 const API = 'https://api.github.com/repos/' + REPO;
 const ONDE = 'central-chave';
+const RAMO = 'main';
 
 export function temChave() { return Boolean(lerChave()); }
 function lerChave() { try { return localStorage.getItem(ONDE) || ''; } catch { return ''; } }
@@ -56,6 +57,61 @@ export async function gravarJson(arquivo, objeto, mensagem) {
     if (r.status === 403 || r.status === 404) return { ok: false, texto: 'A chave não tem permissão de escrever. Ao criar a chave, marque "Contents" com leitura e escrita para este repositório.' };
     if (!r.ok) return { ok: false, texto: 'O GitHub recusou a gravação (erro ' + r.status + ').' };
     return { ok: true, texto: 'Publicado. O link de resultados mostra a novidade em cerca de um minuto.' };
+  } catch {
+    return { ok: false, texto: 'Sem internet, ou o GitHub não respondeu. Nada foi publicado.' };
+  }
+}
+
+function deBase64(b64) {
+  const bin = atob(String(b64 || '').replace(/\s/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+// Lê um arquivo JSON direto do repositório (sem esperar o site atualizar). Devolve { ok, existe, json, texto }.
+export async function lerJson(arquivo) {
+  try {
+    const r = await pedir('/contents/' + arquivo + '?ref=' + RAMO);
+    if (r.status === 404) return { ok: true, existe: false, json: null };
+    if (!r.ok) return { ok: false, texto: 'Não consegui ler o que já está publicado (erro ' + r.status + ').' };
+    const j = await r.json();
+    return { ok: true, existe: true, json: JSON.parse(deBase64(j.content)) };
+  } catch {
+    return { ok: false, texto: 'Sem internet, ou o GitHub não respondeu.' };
+  }
+}
+
+// Grava vários arquivos de uma vez só (um envio, uma atualização do site).
+// lista: [{ caminho, texto }] para gravar ou [{ caminho, apagar: true }] para tirar. Devolve { ok, texto }.
+export async function gravarArquivos(lista, mensagem) {
+  const json = async (caminho, corpo, metodo) => {
+    const r = await pedir(caminho, corpo ? { method: metodo || 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) } : undefined);
+    return { r, j: r.ok ? await r.json() : null };
+  };
+  try {
+    for (let tentativa = 0; tentativa < 1; tentativa++) {
+      const ref = await json('/git/ref/heads/' + RAMO);
+      if (ref.r.status === 401) return { ok: false, texto: 'O GitHub não aceitou a chave. Ela pode ter vencido.' };
+      if (ref.r.status === 403 || ref.r.status === 404) return { ok: false, texto: 'A chave não tem acesso a este repositório.' };
+      if (!ref.r.ok) return { ok: false, texto: 'O GitHub respondeu com erro ' + ref.r.status + '.' };
+      const topo = ref.j.object.sha;
+      const com = await json('/git/commits/' + topo);
+      if (!com.r.ok) return { ok: false, texto: 'Não consegui ler o repositório (erro ' + com.r.status + ').' };
+      const arv = await json('/git/trees', {
+        base_tree: com.j.tree.sha,
+        tree: lista.map(a => a.apagar ? { path: a.caminho, mode: '100644', type: 'blob', sha: null } : { path: a.caminho, mode: '100644', type: 'blob', content: a.texto }),
+      });
+      if (arv.r.status === 403 || arv.r.status === 404) return { ok: false, texto: 'A chave não tem permissão de escrever. Ao criar a chave, marque "Contents" com leitura e escrita para este repositório.' };
+      if (!arv.r.ok) return { ok: false, texto: 'O GitHub recusou a gravação (erro ' + arv.r.status + ').' };
+      const novo = await json('/git/commits', { message: mensagem, tree: arv.j.sha, parents: [topo] });
+      if (!novo.r.ok) return { ok: false, texto: 'O GitHub recusou a gravação (erro ' + novo.r.status + ').' };
+      const muda = await json('/git/refs/heads/' + RAMO, { sha: novo.j.sha }, 'PATCH');
+      if (muda.r.ok) return { ok: true, texto: 'Publicado. O link de resultados mostra a novidade em cerca de um minuto.' };
+      if (muda.r.status !== 422 && muda.r.status !== 409) return { ok: false, texto: 'O GitHub recusou a gravação (erro ' + muda.r.status + ').' };
+      // outra publicação chegou no meio do caminho: quem chamou lê de novo e refaz
+    }
+    return { ok: false, texto: 'Outra publicação chegou ao mesmo tempo. Tente de novo.' };
   } catch {
     return { ok: false, texto: 'Sem internet, ou o GitHub não respondeu. Nada foi publicado.' };
   }

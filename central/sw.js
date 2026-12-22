@@ -1,5 +1,5 @@
 // Serviço da Central: guarda os arquivos para abrir sem internet e libera vários núcleos do processador para o motor.
-const VERSAO = 'central-0.3.1';
+const VERSAO = 'central-0.4.0';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil((async () => {
