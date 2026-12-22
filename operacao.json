@@ -2,6 +2,7 @@
  "empresa": "MKAS Drone",
  "titulo": "Análise de público em tempo real",
  "evento": "Réveillon na Paulista 2026-2027 · Av. Paulista, São Paulo",
+ "contratante": "",
  "equipe": [
   {
    "funcao": "Coordenador geral da operação",
@@ -52,6 +53,6 @@
    "funcao": "reserva técnica, pronta no local"
   }
  ],
- "atualizado_em": "",
- "origem": "inicial"
+ "atualizado_em": "2026-12-22T15:50:37.178Z",
+ "origem": "Central de operação 0.3.1"
 }
