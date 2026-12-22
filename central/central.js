@@ -3,7 +3,7 @@
 import { lerFoto, distanciaKm } from './fotos.js';
 import { Motor } from './motor.js';
 
-const VERSAO = '0.2.1';
+const VERSAO = '0.2.2';
 // Ponto de referência provisório, perto do MASP: só serve para dizer a que distância da avenida a foto foi tirada.
 const PAULISTA = { lat: -23.5614, lon: -46.6559 };
 const INTERVALO_RODADA = 6 * 60000;          // mais de 6 minutos sem foto: começou outra rodada
@@ -116,6 +116,19 @@ function organizar() {
 const hora = ms => new Date(ms).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' }).replace(':', 'h');
 const dia = ms => new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Sao_Paulo' });
 
+// Abre a foto já reduzida para a largura pedida. Tenta o caminho rápido e, se o navegador não tiver, o tradicional.
+async function abrirReduzida(arq, larguraMax) {
+  try { return await createImageBitmap(arq, { resizeWidth: larguraMax, resizeQuality: 'medium' }); } catch { /* segue pelo caminho tradicional */ }
+  const url = URL.createObjectURL(arq);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const k = Math.min(1, larguraMax / img.naturalWidth);
+    const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c;
+  } finally { URL.revokeObjectURL(url); }
+}
+
 // ---------- importação
 async function importar(lista, destino) {
   const arqs = [...lista].filter(a => /\.(jpe?g|png)$/i.test(a.name) || /^image\/(jpeg|png)$/.test(a.type));
@@ -137,16 +150,16 @@ async function importar(lista, destino) {
     if (!selecionada) selecionada = f;
   }
   $('fotosSub').textContent = `${novas} ${novas === 1 ? 'foto nova' : 'fotos novas'}` + (repetidas ? `, ${repetidas} ${repetidas === 1 ? 'repetida ignorada' : 'repetidas ignoradas'}` : '') + '. Toque numa foto para ver os dados dela.';
-  organizar(); desenhar(); fazerMiniaturas(); processarFila();
+  organizar(); desenhar(); desenharDetalhe(); fazerMiniaturas(); processarFila();
 }
 
 async function fazerMiniaturas() {
   for (const f of fotos) {
     if (f.mini || f.semMini) continue;
     try {
-      const b = await createImageBitmap(f.arq, { resizeWidth: 320, resizeQuality: 'medium' });
+      const b = await abrirReduzida(f.arq, 320);
       const c = document.createElement('canvas'); c.width = b.width; c.height = b.height;
-      c.getContext('2d').drawImage(b, 0, 0); b.close();
+      c.getContext('2d').drawImage(b, 0, 0); b.close && b.close();
       f.mini = c.toDataURL('image/jpeg', 0.7);
     } catch { f.semMini = true; }
     const img = document.querySelector(`[data-foto="${f.id}"] .sem`);
@@ -211,7 +224,7 @@ function desenhar() {
     const faltam = r.drones.reduce((s, d) => s + d.vagas.filter(v => !v).length, 0);
     const pend = validas.length - contadas.length;
     return `<div class="rodada"><div class="rodada-cab"><h3>${titulo}</h3>
-      <div class="total"><b>${int(soma)}</b> pessoas nas fotos contadas${pend ? ` · ${pend} ainda na fila` : ''}${faltam ? ` · ${faltam} ${faltam === 1 ? 'ponto' : 'pontos'} sem medição` : ''}</div></div>` +
+      <div class="total"><b>${int(soma)}</b> pessoas nas fotos contadas${pend ? ` · ${pend} sem contar ainda` : ''}${faltam ? ` · ${faltam} ${faltam === 1 ? 'ponto' : 'pontos'} sem medição` : ''}</div></div>` +
       r.drones.map(d => {
         const tem = d.vagas.filter(Boolean).length;
         return `<div class="drone"><div class="drone-cab"><b>${esc(d.nome)}</b>
@@ -273,11 +286,12 @@ async function desenharDetalhe() {
   // foto com o mapa de calor por cima
   const tela = $('tela');
   try {
-    const b = await createImageBitmap(f.arq, { resizeWidth: Math.min(1400, d.largura || 1400), resizeQuality: 'medium' });
-    if (selecionada !== f) { b.close(); return; }
+    const b = await abrirReduzida(f.arq, Math.min(1400, d.largura || 1400));
+    if (selecionada !== f) { b.close && b.close(); return; }
     tela.width = b.width; tela.height = b.height;
     const ctx = tela.getContext('2d');
-    ctx.drawImage(b, 0, 0); b.close();
+    ctx.drawImage(b, 0, 0); b.close && b.close();
+    if (!d.largura) { d.largura = b.width; d.altura = b.height; }
     if (f.dens && calor) {
       let max = 0;
       for (const v of f.dens) if (v > max) max = v;
@@ -339,4 +353,11 @@ window.central = { fotos, cfg, get rodadas() { return rodadas; }, motor };
 // Para diagnóstico: ?nucleos=1 força um núcleo só; ?semgpu=1 não usa a placa de vídeo.
 const par = new URLSearchParams(location.search);
 const opcoesMotor = { nucleos: parseInt(par.get('nucleos'), 10) || 0, semGpu: par.has('semgpu') };
-prepararInstalacao().then(vaiRecarregar => { if (!vaiRecarregar) motor.ligar(opcoesMotor).catch(() => {}); });
+motor.opcoes = opcoesMotor;
+prepararInstalacao().then(vaiRecarregar => {
+  if (vaiRecarregar) return;
+  if (!CELULAR) { motor.ligar(opcoesMotor).catch(() => {}); return; }
+  // no celular o motor (86 MB) só é baixado se a pessoa tocar numa foto para contar
+  $('motorTxt').textContent = 'Leitura dos dados da foto pronta. O motor de contagem, de 86 MB, só é baixado se você tocar numa foto para contar.';
+  $('motorBarra').hidden = true; $('estado').className = 'estado ok'; $('estadoTxt').textContent = 'Leitura de dados pronta';
+});
