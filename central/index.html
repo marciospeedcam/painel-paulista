@@ -3,97 +3,131 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Central de contagem · MKAS Drone</title>
+<title>Central de operação · MKAS Drone</title>
 <meta name="robots" content="noindex, nofollow">
 <meta name="theme-color" content="#0d2f5e">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icone-192.png">
 <link rel="apple-touch-icon" href="icone-192.png">
 <style>
-/* Plano: tela de operação, densa e calma, igual ao painel. Azul para densidade; verde, amarelo e vermelho só para estado. Fonte do sistema, para abrir sem internet. */
+/* Plano: tela do operador, densa e calma, com o mesmo desenho do link de resultados. Azul para densidade e ação; verde, amarelo e vermelho só para estado. Fonte do sistema, para abrir sem internet. */
 :root{color-scheme:light;--bg:#f4f6f8;--sup:#fff;--sup2:#eef1f4;--tinta:#171b21;--tinta2:#5b6470;--fio:#e2e6ea;--eixo:#c2c8cf;--acento:#257de0;--aten:#fbb315;--crit:#dc3c3d;--bom:#0a8f1f;--faixa:#0d2f5e;--faixa2:#cfe0f7;--sombra:0 1px 2px rgba(15,25,40,.06)}
 @media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0b0d0f;--sup:#17191c;--sup2:#20242a;--tinta:#eef0f2;--tinta2:#9aa2ad;--fio:#2b3037;--eixo:#474e57;--acento:#338ced;--bom:#35c24f;--sombra:none}}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--tinta);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{max-width:1180px;margin:0 auto;padding:0 16px 40px;display:grid;gap:16px}
+main{max-width:1180px;margin:0 auto;padding:0 16px 40px}
+.aba{display:grid;gap:16px}.aba[hidden]{display:none}
 .cartao{background:var(--sup);border:1px solid var(--fio);border-radius:10px;padding:16px;box-shadow:var(--sombra);min-width:0}
 h1,h2,h3{margin:0;text-wrap:balance}h2{font-size:16px;font-weight:650}h3{font-size:14px;font-weight:650}.sub{color:var(--tinta2);font-size:13px;margin:2px 0 0}
-button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--acento);outline-offset:2px}
-.bt{background:var(--sup);border:1px solid var(--eixo);border-radius:8px;padding:8px 14px;min-height:40px}.bt:hover{background:var(--sup2)}.bt[hidden]{display:none}
+button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--acento);outline-offset:2px}
+.bt{background:var(--sup);border:1px solid var(--eixo);border-radius:8px;padding:8px 14px;min-height:40px}.bt:hover{background:var(--sup2)}.bt[hidden]{display:none}.bt:disabled{opacity:.5;cursor:default}
+.bt.forte{background:var(--acento);border-color:var(--acento);color:#fff;font-weight:650}.bt.forte:hover{filter:brightness(1.08);background:var(--acento)}
 .selo{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:650;white-space:nowrap;background:var(--sup2);color:var(--tinta2)}
+.nota{font-size:13px;color:var(--tinta2)}.linha{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
+.rolagem{overflow-x:auto}table{border-collapse:collapse;width:100%}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 
 <style>
-.topo{background:var(--faixa);color:#fff;margin-bottom:16px}
-.topo .in{max-width:1180px;margin:0 auto;padding:16px 16px 18px;display:flex;flex-wrap:wrap;gap:10px 24px;align-items:flex-end;justify-content:space-between}
+.topo{background:var(--faixa);color:#fff}
+.topo .in{max-width:1180px;margin:0 auto;padding:16px 16px 14px;display:flex;flex-wrap:wrap;gap:10px 24px;align-items:flex-end;justify-content:space-between}
 .marca{display:flex;align-items:center;gap:9px;font-size:12.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:var(--faixa2)}
 .marca svg{width:22px;height:22px;flex:none}
 .topo h1{font-size:clamp(21px,3.4vw,28px);font-weight:700;line-height:1.15;margin-top:7px}
 .topo .ev{color:var(--faixa2);font-size:14px;margin-top:4px}
-.estado{font-size:13px;color:var(--faixa2);display:flex;align-items:center;gap:7px}
+.topo .dir{display:grid;gap:6px;justify-items:end;font-size:13px}
+.estado{color:var(--faixa2);display:flex;align-items:center;gap:7px}
 .estado i{width:8px;height:8px;border-radius:50%;background:#f5c542;flex:none}.estado.ok i{background:#35d05a}.estado.falha i{background:#ff7a7a}
+.topo a{color:#fff}
+.abas{background:var(--faixa);margin-bottom:16px}
+.abas .in{max-width:1180px;margin:0 auto;padding:0 16px;display:flex;gap:4px;overflow-x:auto}
+.abas button{background:none;border:0;color:var(--faixa2);padding:10px 16px;font-size:15px;font-weight:650;border-radius:8px 8px 0 0;min-height:44px;white-space:nowrap}
+.abas button[aria-selected="true"]{background:var(--bg);color:var(--tinta)}
+.abas button:focus-visible{outline-color:#fff;outline-offset:-3px}
 </style>
 <header class="topo"><div class="in">
   <div>
-    <div class="marca"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="5" r="3"/><circle cx="19" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/><path d="M7.2 7.2 10 10M16.8 7.2 14 10M7.2 16.8 10 14M16.8 16.8 14 14"/><rect x="9.5" y="9.5" width="5" height="5" rx="1.2" fill="currentColor" stroke="none"/></svg><span>MKAS Drone</span></div>
-    <h1>Central de contagem</h1>
-    <div class="ev">Réveillon na Paulista 2026-2027 · versão de teste <span id="versao"></span></div>
+    <div class="marca"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="5" r="3"/><circle cx="19" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/><path d="M7.2 7.2 10 10M16.8 7.2 14 10M7.2 16.8 10 14M16.8 16.8 14 14"/><rect x="9.5" y="9.5" width="5" height="5" rx="1.2" fill="currentColor" stroke="none"/></svg><span id="cabEmpresa">MKAS Drone</span></div>
+    <h1>Central de operação</h1>
+    <div class="ev"><span id="cabEvento">Réveillon na Paulista 2026-2027</span> · link do operador · versão de teste <span id="versao"></span></div>
   </div>
-  <div class="estado" id="estado" role="status"><i></i><span id="estadoTxt">Ligando o motor</span></div>
+  <div class="dir">
+    <div class="estado" id="estado" role="status"><i></i><span id="estadoTxt">Ligando o motor</span></div>
+    <a href="../" target="_blank" rel="noopener">Abrir o link de resultados (cliente)</a>
+  </div>
 </div></header>
+<nav class="abas" aria-label="Partes da central"><div class="in" role="tablist">
+  <button type="button" role="tab" data-aba="operacao" aria-selected="true">Cartão e contagem</button>
+  <button type="button" role="tab" data-aba="cadastro" aria-selected="false">Cadastro</button>
+  <button type="button" role="tab" data-aba="relatorios" aria-selected="false">Relatórios</button>
+</div></nav>
 
 <main>
+
+<!-- ============ CARTÃO E CONTAGEM ============ -->
+<div class="aba" id="aba-operacao">
 
 <style>
 .importar{display:grid;gap:12px}
 .solte{border:2px dashed var(--eixo);border-radius:12px;padding:22px 16px;display:grid;gap:12px;justify-items:center;text-align:center;background:var(--sup2)}
 .solte.sobre{border-color:var(--acento);background:color-mix(in srgb,var(--acento) 10%,var(--sup))}
-.grande{background:var(--acento);color:#fff;border:0;border-radius:10px;padding:14px 26px;font-size:17px;font-weight:650;min-height:52px}
-.grande:hover{filter:brightness(1.08)}
-.linha{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;justify-content:center}
-.barra{height:6px;border-radius:3px;background:var(--sup2);overflow:hidden}.barra i{display:block;height:100%;width:0;background:var(--acento)}
-.nota{font-size:13px;color:var(--tinta2)}
-.aviso{border:1px solid var(--aten);background:color-mix(in srgb,var(--aten) 14%,var(--sup));border-radius:10px;padding:10px 14px;font-size:14px}
-.aviso[hidden]{display:none}
+.grande{background:var(--acento);color:#fff;border:0;border-radius:10px;padding:14px 26px 14px 20px;font-size:17px;font-weight:650;min-height:54px;display:inline-flex;align-items:center;gap:10px}
+.grande svg{width:26px;height:26px;flex:none}.grande:hover{filter:brightness(1.08)}
+.solte .linha{justify-content:center}
+.barra{height:6px;border-radius:3px;background:var(--sup2);overflow:hidden}.barra i{display:block;height:100%;width:0;background:var(--acento);transition:width .25s}
+.carga{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:12px 14px;align-items:center;border:1px solid var(--acento);border-radius:12px;padding:14px 16px;background:color-mix(in srgb,var(--acento) 7%,var(--sup))}
+.carga[hidden]{display:none}.carga.fim{border-color:color-mix(in srgb,var(--bom) 60%,var(--fio));background:color-mix(in srgb,var(--bom) 9%,var(--sup))}
+.carga svg{width:34px;height:34px;color:var(--acento)}.carga.fim svg{color:var(--bom)}
+.carga-tit{font-weight:650}.carga .barra{height:12px;border-radius:6px;margin:6px 0 5px;background:color-mix(in srgb,var(--acento) 16%,var(--sup))}
+.carga.fim .barra i{background:var(--bom)}
+.carga-pct{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;min-width:3.2ch;text-align:right}
+.aviso{border:1px solid var(--aten);background:color-mix(in srgb,var(--aten) 14%,var(--sup));border-radius:10px;padding:10px 14px;font-size:14px}.aviso[hidden]{display:none}
 </style>
 <section class="cartao importar" aria-labelledby="tImp">
   <div>
-    <h2 id="tImp">Importar as fotos do drone</h2>
+    <h2 id="tImp">Carregar o cartão do drone</h2>
     <p class="sub">Coloque o cartão no computador e escolha as fotos. O programa lê de dentro de cada foto qual drone tirou, a lente, a hora e o lugar, e conta as pessoas. As fotos ficam neste aparelho, não vão para a internet.</p>
   </div>
   <div class="solte" id="solte">
-    <button class="grande" id="btImportar" type="button">Importar fotos do cartão</button>
+    <button class="grande" id="btImportar" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M7 3h7.5L19 7.5V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M9.5 3.4v3.4M12 3.4v3.4M14.5 5.2v2"/><path d="M12 11v6M9.5 14.8 12 17.3l2.5-2.5"/></svg>Importar cartão</button>
     <div class="linha">
-      <button class="bt" id="btPasta" type="button">Escolher uma pasta inteira</button>
+      <button class="bt" id="btPasta" type="button">Escolher a pasta inteira do cartão</button>
       <span class="nota">ou arraste as fotos para cá</span>
     </div>
     <input id="entArquivos" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" multiple hidden>
     <input id="entPasta" type="file" webkitdirectory multiple hidden>
     <input id="entFalta" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" hidden>
   </div>
+  <div class="carga" id="carga" hidden role="status" aria-live="polite">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M7 3h7.5L19 7.5V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M9.5 3.4v3.4M12 3.4v3.4M14.5 5.2v2"/></svg>
+    <div>
+      <div class="carga-tit" id="cargaTit">Lendo o cartão</div>
+      <div class="barra" aria-hidden="true"><i id="cargaBarra"></i></div>
+      <div class="nota" id="cargaDet"></div>
+    </div>
+    <div class="carga-pct" id="cargaPct">0%</div>
+  </div>
   <div id="motorCx">
     <div class="nota" id="motorTxt">Ligando o motor de contagem</div>
     <div class="barra" id="motorBarra" aria-hidden="true"><i></i></div>
   </div>
   <div class="aviso" id="avisoLento" hidden></div>
-  <div class="linha" style="justify-content:flex-start">
-    <button class="bt" id="btInstalar" type="button" hidden>Instalar no computador</button>
+  <div class="linha">
+    <button class="bt" id="btInstalar" type="button" hidden>Instalar neste aparelho</button>
     <span class="nota" id="instalarTxt"></span>
   </div>
 </section>
 
 <style>
 .rota-cab{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:flex-end;justify-content:space-between}
-.rota-cab label{font-size:13px;color:var(--tinta2);display:flex;align-items:center;gap:8px}
-.rota-cab input{width:72px;padding:6px 8px;border:1px solid var(--eixo);border-radius:8px;background:var(--sup);min-height:36px}
 .rodada{border-top:1px solid var(--fio);margin-top:14px;padding-top:14px;display:grid;gap:10px}
 .rodada-cab{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;justify-content:space-between}
 .total{font-variant-numeric:tabular-nums}.total b{font-size:22px}
 .drone{display:grid;gap:6px}
 .drone-cab{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:14px}
+.drone-cab .bt{min-height:32px;padding:3px 10px;font-size:13px}
 .pontos{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:6px}
 .pt{border:1px solid var(--fio);border-radius:8px;padding:5px 4px 6px;text-align:center;background:var(--sup2);min-height:54px;display:grid;align-content:center;gap:1px;font-variant-numeric:tabular-nums}
 .pt small{font-size:11px;color:var(--tinta2)}.pt b{font-size:15px}
@@ -101,10 +135,9 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
 .pt.ok small::after{content:" ✓";color:var(--bom);font-weight:700}
 .pt.indo{border-color:var(--acento);background:color-mix(in srgb,var(--acento) 10%,var(--sup))}
 .pt.falta{border:1px dashed var(--crit);background:color-mix(in srgb,var(--crit) 9%,var(--sup));cursor:pointer}
-.pt.falta b{font-size:12px;font-weight:650;color:var(--tinta)}
-.pt.falta:hover{background:color-mix(in srgb,var(--crit) 16%,var(--sup))}
+.pt.falta b{font-size:12px;font-weight:650;color:var(--tinta)}.pt.falta:hover{background:color-mix(in srgb,var(--crit) 16%,var(--sup))}
 .s-ok{background:color-mix(in srgb,var(--bom) 16%,var(--sup));color:var(--tinta)}.s-falta{background:color-mix(in srgb,var(--crit) 16%,var(--sup));color:var(--tinta)}
-.vazio{color:var(--tinta2);font-size:14px;padding:8px 0}
+.vazio{color:var(--tinta2);font-size:14px;padding:8px 0;margin:0}
 </style>
 <section class="cartao" aria-labelledby="tRota">
   <div class="rota-cab">
@@ -112,7 +145,7 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
       <h2 id="tRota">Conferência da rota</h2>
       <p class="sub">Cada rodada tem que trazer uma foto de cada ponto da rota. Ponto verde: a foto chegou. Ponto vermelho: faltou; toque nele para escolher a foto à mão.</p>
     </div>
-    <label>Pontos por drone <input id="nPontos" type="number" min="1" max="60" step="1" value="18" inputmode="numeric"></label>
+    <span class="nota" id="pontosTxt"></span>
   </div>
   <div id="rodadas"><p class="vazio">Nenhuma foto importada ainda.</p></div>
 </section>
@@ -124,28 +157,24 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
 .foto{display:grid;grid-template-columns:76px minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--fio);border-radius:10px;padding:8px;background:var(--sup);text-align:left;width:100%}
 .foto:hover{background:var(--sup2)}.foto.sel{border-color:var(--acento);box-shadow:0 0 0 1px var(--acento)}
 .foto img,.foto .sem{width:76px;height:54px;border-radius:6px;object-fit:cover;background:var(--sup2);display:block}
-.foto .nome{font-weight:650;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.foto .inf{font-size:12.5px;color:var(--tinta2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.foto .alerta{font-size:12.5px;color:var(--tinta);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.foto .nome{font-weight:650;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.foto .inf{font-size:12.5px;color:var(--tinta2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.foto .alerta{font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 .foto .alerta::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--aten);margin-right:6px}
 .foto .num{text-align:right;font-variant-numeric:tabular-nums;min-width:64px}.foto .num b{font-size:20px;display:block;line-height:1.1}.foto .num small{font-size:11.5px;color:var(--tinta2)}
-.palco{position:relative;border-radius:8px;overflow:hidden;background:#0b0d0f;margin-top:12px}
+.palco{border-radius:8px;overflow:hidden;background:#0b0d0f;margin-top:12px}.palco[hidden]{display:none}
 .palco canvas{display:block;width:100%;height:auto}
 .det-cab{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}
-.dados{width:100%;border-collapse:collapse;margin-top:12px;font-size:13.5px}
+.dados{margin-top:12px;font-size:13.5px}
 .dados th{text-align:left;font-weight:500;color:var(--tinta2);padding:5px 10px 5px 0;vertical-align:top;white-space:nowrap;width:1%}
 .dados td{padding:5px 0;border-bottom:1px solid var(--fio);overflow-wrap:anywhere}.dados tr:last-child td{border-bottom:0}
 .dados .falta-dado{color:var(--tinta2)}
 .listaAvisos{margin:12px 0 0;padding:0;list-style:none;display:grid;gap:6px}
 .listaAvisos li{border-left:3px solid var(--aten);padding:2px 0 2px 10px;font-size:13.5px}
-.rodape{font-size:12.5px;color:var(--tinta2);text-align:center}
 </style>
 <div class="duas">
   <section class="cartao" aria-labelledby="tFotos">
-    <div class="det-cab">
-      <div><h2 id="tFotos">Fotos importadas</h2><p class="sub" id="fotosSub">Toque numa foto para ver os dados dela.</p></div>
-      <button class="bt" id="btLimpar" type="button" hidden>Limpar tudo</button>
-    </div>
+    <div><h2 id="tFotos">Fotos</h2><p class="sub" id="fotosSub">Toque numa foto para ver os dados dela.</p></div>
     <div class="lista" id="lista"><p class="vazio">As fotos aparecem aqui assim que você importar.</p></div>
   </section>
   <section class="cartao" aria-labelledby="tDet">
@@ -162,7 +191,121 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
   </section>
 </div>
 
-<p class="rodape">Versão de teste. Neste ensaio, os pontos da rota são preenchidos pela ordem das fotos e o total da rodada é a soma simples delas. Na avenida, cada foto entra no ponto pelo GPS e a sobreposição entre fotos é descontada.</p>
+</div>
+
+<!-- ============ CADASTRO ============ -->
+<div class="aba" id="aba-cadastro" hidden>
+<style>
+.campos{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));margin-top:12px}
+.campo{display:grid;gap:4px;font-size:13px;color:var(--tinta2)}
+.campo input,.tab-cad input{width:100%;padding:8px 10px;border:1px solid var(--eixo);border-radius:8px;background:var(--sup);min-height:40px;color:var(--tinta)}
+.tab-cad{margin-top:10px}.tab-cad th{text-align:left;font-size:12.5px;font-weight:500;color:var(--tinta2);padding:4px 8px 4px 0;white-space:nowrap}
+.tab-cad td{padding:4px 8px 4px 0;vertical-align:middle;min-width:150px}.tab-cad td:first-child{font-weight:650;white-space:nowrap;width:1%;min-width:0}
+.tab-cad td:last-child,.tab-cad th:last-child{padding-right:0}
+.cad-pe{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;justify-content:space-between}
+.achadas{margin-top:10px;display:grid;gap:8px}.achadas .bt{min-height:32px;padding:3px 10px;font-size:13px}
+.liga{display:grid;gap:10px;margin-top:12px}.liga .campo{max-width:520px}
+.liga-estado{display:flex;gap:8px;align-items:center;font-weight:650}.liga-estado i{width:10px;height:10px;border-radius:50%;background:var(--eixo)}
+.liga-estado.ok i{background:var(--bom)}.liga-estado.falha i{background:var(--crit)}
+</style>
+<section class="cartao" aria-labelledby="tEmp">
+  <h2 id="tEmp">Empresa e evento</h2>
+  <p class="sub">Esses nomes aparecem no cabeçalho dos relatórios.</p>
+  <div class="campos">
+    <label class="campo">Empresa que fornece o relatório <input id="cadEmpresa" type="text" autocomplete="organization"></label>
+    <label class="campo">Evento <input id="cadEvento" type="text"></label>
+    <label class="campo">Contratante <input id="cadContratante" type="text" placeholder="Por exemplo: SPTuris"></label>
+    <label class="campo">Pontos da rota por drone, em cada rodada <input id="nPontos" type="number" min="1" max="60" step="1" inputmode="numeric"></label>
+  </div>
+</section>
+<section class="cartao" aria-labelledby="tEq">
+  <h2 id="tEq">Equipe técnica</h2>
+  <p class="sub">O contrato pede 1 coordenador, 2 pilotos, 2 observadores e 2 analistas.</p>
+  <div class="rolagem"><table class="tab-cad" id="cadEquipe"></table></div>
+</section>
+<section class="cartao" aria-labelledby="tAer">
+  <h2 id="tAer">Aeronaves</h2>
+  <p class="sub">O número de série vem gravado dentro de cada foto. Com ele cadastrado aqui, o programa sabe sozinho qual drone tirou cada foto.</p>
+  <div class="rolagem"><table class="tab-cad" id="cadAeronaves"></table></div>
+  <div class="achadas" id="cadAchadas"></div>
+</section>
+<section class="cartao cad-pe">
+  <span class="nota" id="cadSalvo">O cadastro fica guardado neste aparelho e é salvo sozinho enquanto você digita.</span>
+  <button class="bt forte" id="btSalvarCad" type="button">Salvar cadastro</button>
+</section>
+<section class="cartao" aria-labelledby="tLiga">
+  <h2 id="tLiga">Ligação com o link de resultados</h2>
+  <p class="sub">É o que faz o link do cliente atualizar sozinho quando o operador publica. Precisa de uma chave de acesso do GitHub, criada pelo dono da conta. A chave fica guardada só neste aparelho.</p>
+  <div class="liga">
+    <div class="liga-estado" id="ligaEstado"><i></i><span id="ligaTxt">Desligada: falta a chave de acesso.</span></div>
+    <label class="campo">Chave de acesso <input id="ligaChave" type="password" autocomplete="off" spellcheck="false" placeholder="Cole aqui a chave criada no GitHub"></label>
+    <div class="linha">
+      <button class="bt" id="btLigar" type="button">Testar e ligar</button>
+      <button class="bt forte" id="btPublicar" type="button" disabled>Publicar o cadastro no link de resultados</button>
+      <button class="bt" id="btDesligar" type="button" hidden>Tirar a chave deste aparelho</button>
+    </div>
+    <span class="nota" id="ligaDet"></span>
+  </div>
+</section>
+</div>
+
+<!-- ============ RELATÓRIOS ============ -->
+<div class="aba" id="aba-relatorios" hidden>
+<style>
+.tab-rel{font-size:13.5px;margin-top:12px;font-variant-numeric:tabular-nums}
+.tab-rel th{text-align:left;font-weight:600;color:var(--tinta2);font-size:12.5px;padding:6px 12px 6px 0;border-bottom:1px solid var(--eixo);white-space:nowrap}
+.tab-rel td{padding:7px 12px 7px 0;border-bottom:1px solid var(--fio);vertical-align:top}
+.tab-rel td.n,.tab-rel th.n{text-align:right}.tab-rel tr:last-child td{border-bottom:0}
+.perigo{border-color:color-mix(in srgb,var(--crit) 40%,var(--fio))}
+.rel-acoes{position:sticky;top:0;z-index:2;background:var(--bg);padding:8px 0;display:flex;flex-wrap:wrap;gap:8px}
+#relatorio{background:#fff;color:#111;border:1px solid var(--fio);border-radius:10px;padding:28px 30px;font-size:13px;line-height:1.4}
+#relatorio h2{font-size:20px;margin:2px 0}#relatorio h3{font-size:14px;margin:20px 0 6px;border-bottom:1.5px solid #111;padding-bottom:3px}
+#relatorio .r-marca{font-size:11.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:#0d2f5e}
+#relatorio .r-sub{color:#444}#relatorio table{font-size:12px;font-variant-numeric:tabular-nums}
+#relatorio th{text-align:left;font-weight:650;border-bottom:1px solid #777;padding:4px 10px 4px 0;white-space:nowrap}
+#relatorio td{padding:4px 10px 4px 0;border-bottom:1px solid #ddd;vertical-align:top;overflow-wrap:break-word}
+#relatorio td.n,#relatorio th.n{text-align:right}#relatorio .r-nota{border:1px solid #c9a227;background:#fff8e0;padding:8px 10px;border-radius:6px;margin:12px 0}
+#relatorio .r-resumo{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 18px;margin-top:8px}
+#relatorio .r-resumo b{display:block;font-size:20px}#relatorio .r-assina{display:grid;grid-template-columns:repeat(3,1fr);gap:28px;margin-top:46px}
+#relatorio .r-assina div{border-top:1px solid #111;padding-top:4px;font-size:11.5px;text-align:center}
+#relatorio .mono{font-family:ui-monospace,Consolas,monospace;font-size:11px}
+</style>
+<div id="relLista" class="aba">
+  <section class="cartao" aria-labelledby="tCart">
+    <h2 id="tCart">Cartões baixados</h2>
+    <p class="sub">Cada vez que alguém importa fotos fica registrado aqui: quando foi, de qual drone, quantas fotos entraram e como está a contagem.</p>
+    <div class="rolagem" id="cartoes"><p class="vazio">Nenhum cartão baixado ainda.</p></div>
+  </section>
+  <section class="cartao" aria-labelledby="tGeral">
+    <h2 id="tGeral">Relatório geral da operação</h2>
+    <p class="sub">Junta tudo num documento só: equipe, aeronaves, todas as rodadas, os cartões baixados e a lista de fotos com a contagem de cada uma. Dá para imprimir ou salvar em PDF.</p>
+    <div class="linha" style="margin-top:12px"><button class="bt forte" id="btRelGeral" type="button">Abrir o relatório geral</button></div>
+  </section>
+  <section class="cartao perigo" aria-labelledby="tZera">
+    <h2 id="tZera">Começar do zero</h2>
+    <p class="sub">Apaga deste aparelho as fotos importadas, as contagens e os cartões baixados. O cadastro continua. Serve para os testes; na operação não se usa.</p>
+    <div class="linha" style="margin-top:12px"><button class="bt" id="btZerar" type="button">Apagar os testes deste aparelho</button><span class="nota" id="zerarTxt"></span></div>
+  </section>
+</div>
+<div id="relVisao" hidden>
+  <div class="rel-acoes">
+    <button class="bt" id="btRelVoltar" type="button">‹ Voltar</button>
+    <button class="bt forte" id="btRelImprimir" type="button">Imprimir ou salvar em PDF</button>
+  </div>
+  <article id="relatorio"></article>
+</div>
+</div>
+
+<style>
+.rodape{font-size:12.5px;color:var(--tinta2);text-align:center;margin:18px 0 0}
+@media print{
+  @page{size:A4;margin:14mm}
+  body{background:#fff}.topo,.abas,.rodape,.rel-acoes,#aba-operacao,#aba-cadastro,#relLista{display:none!important}
+  main{max-width:none;padding:0}#aba-relatorios,#relVisao{display:block!important}
+  #relatorio{border:0;padding:0;font-size:11.5px}#relatorio table{font-size:10.5px}#relatorio tr{break-inside:avoid}#relatorio h3{break-after:avoid}
+}
+</style>
+<p class="rodape">Versão de teste. Os pontos da rota são preenchidos pela ordem das fotos e o total da rodada é a soma simples delas. Na avenida, cada foto entra no ponto pelo GPS e a sobreposição entre fotos é descontada.</p>
 
 </main>
 <script type="module" src="central.js"></script>

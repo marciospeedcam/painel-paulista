@@ -1,7 +1,7 @@
 {
-  "name": "Central de contagem · MKAS Drone",
-  "short_name": "Central MKAS",
-  "description": "Importa as fotos do drone, lê os dados de dentro delas, conta as pessoas e confere os pontos da rota.",
+  "name": "Central de operação · MKAS Drone",
+  "short_name": "Operação MKAS",
+  "description": "Link do operador: carrega o cartão do drone, conta as pessoas, confere a rota e guarda o cadastro.",
   "lang": "pt-BR",
   "start_url": "./",
   "scope": "./",

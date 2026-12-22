@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0d2f5e">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icone-resultados-192.png">
+<link rel="apple-touch-icon" href="icone-resultados-192.png">
 <title>Análise de público em tempo real</title>
 <meta name="claude:search" content="Análise de público em tempo real do Réveillon na Paulista, da MKAS Drone. Mostra o total estimado com faixa mínima e máxima, a ocupação das 18 quadras, o mapa de calor por quadrantes de 10 metros, os alertas, a curva da noite, as fotos de cada rodada, a equipe técnica e as aeronaves. Tem botão de imprimir. Protótipo com números simulados. Painel de contagem de multidão pelo método de Jacobs.">
 <meta name="robots" content="noindex, nofollow">
@@ -73,6 +77,7 @@ button,select{font:inherit;color:inherit}button:focus-visible,select:focus-visib
   <button id="recente" type="button" hidden>Ir para a mais recente</button>
   <span class="prox" id="prox"></span>
   <span class="acoes">
+    <button id="geral" type="button" aria-pressed="false">Relatório geral</button>
     <a class="bt" id="verPdf" target="_blank" rel="noopener" hidden>Visualizar relatório</a>
     <a class="bt" id="baixarPdf" hidden>Baixar PDF</a>
     <button id="imprimir" type="button">Imprimir</button>
@@ -89,6 +94,21 @@ button,select{font:inherit;color:inherit}button:focus-visible,select:focus-visib
 .medidor span{display:block;height:100%;border-radius:999px;background:var(--acento)}
 .heroi dl{margin:12px 0 0;display:grid;gap:5px;font-size:13px;color:var(--tinta2)}.heroi dl div{display:flex;gap:6px;flex-wrap:wrap}.heroi dt{font-weight:650;color:var(--tinta)}.heroi dd{margin:0}
 </style>
+<style>
+.gres[hidden]{display:none}
+.gnum{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px 22px;margin-top:14px}
+.gnum div{min-width:0}.gnum b{display:block;font-size:26px;line-height:1.15;font-variant-numeric:tabular-nums}.gnum span{display:block;font-size:13px;color:var(--tinta2)}
+.glist{margin:12px 0 0;padding:0;list-style:none;font-size:13.5px;display:grid;gap:4px}
+html.geral .duo,html.geral .cartao.mapa,html.geral .cartao.fotos,html.geral section[aria-labelledby="sTit"]{display:none}
+html.geral #hist tr.atual{background:none}
+</style>
+<section class="cartao gres" id="gResumo" aria-labelledby="gTit" hidden>
+  <h2 id="gTit">Relatório geral da operação</h2>
+  <p class="sub" id="gSub">&nbsp;</p>
+  <div class="gnum" id="gNum"></div>
+  <ul class="glist" id="gLista"></ul>
+</section>
+
 <div class="duo">
   <section class="cartao heroi" aria-labelledby="hRot">
     <div class="rot"><span id="hRot">Público presente</span><span class="selo neutro" id="hSit"></span></div>
@@ -298,10 +318,15 @@ async function ler() {
   catch (e) { r = await fetch("dados.json", { cache: "no-store" }); if (!r.ok) throw new Error("dados.json " + r.status); }
   return r.json();
 }
+// Cadastro (empresa, equipe, aeronaves) publicado pelo link do operador. Se não existir, vale o que veio em dados.json.
+async function lerOperacao() {
+  try { const r = await fetch("operacao.json?ts=" + Date.now(), { cache: "no-store" }); return r.ok ? await r.json() : null; } catch (e) { return null; }
+}
 async function carregar() {
   try {
-    const d = await ler();
-    const a = d.gerado_em + "|" + d.rodadas.length + "|" + (d.rodadas.length ? d.rodadas[d.rodadas.length - 1].selo : "");
+    const d = await ler(), op = await lerOperacao();
+    if (op) d.operacao = Object.assign({}, d.operacao, op);
+    const a = d.gerado_em + "|" + d.rodadas.length + "|" + (d.rodadas.length ? d.rodadas[d.rodadas.length - 1].selo : "") + "|" + (op ? op.atualizado_em : "");
     $("estado").classList.remove("falha");
     $("estadoTxt").textContent = "Dados de " + HM(d.gerado_em) + " · atualiza sozinho";
     if (a === assin) return;
@@ -360,6 +385,7 @@ $("ant").onclick = () => ir(sel - 1);
 $("seg").onclick = () => ir(sel + 1);
 $("recente").onclick = () => ir(Dd.rodadas.length - 1);
 $("rodada").onchange = e => ir(+e.target.value);
+$("geral").onclick = () => modoGeral(!geral);
 
 function desenhar() {
   if (!Dd || !Dd.rodadas.length) return;
@@ -374,6 +400,43 @@ function desenhar() {
   if (r.pdf && !noClaude) $("baixarPdf").setAttribute("download", emp + "-rodada-" + String(r.n).padStart(2, "0") + "-" + HM(r.hora) + ".pdf");
   heroi(r); alertas(r); quadras(r); mapa(r); curva(); historico(); tabelaQuadrantes(r); fotos(r); operacao();
   $("nSelo").textContent = r.selo;
+  if (geral) {                                          // relatório geral: todas as rodadas num documento só
+    const g = Dd.relatorio_geral_pdf;
+    for (const id of ["verPdf", "baixarPdf"]) { const a = $(id); a.hidden = !g || noClaude; if (g && !noClaude) a.href = g; else a.removeAttribute("href"); }
+    if (g && !noClaude) $("baixarPdf").setAttribute("download", emp + "-relatorio-geral.pdf");
+    $("recente").hidden = true;
+    $("prox").textContent = noClaude ? "Para imprimir ou baixar o PDF, abra o painel pelo link direto." : "";
+    resumoGeral();
+  }
+}
+
+let geral = false;
+function modoGeral(on) {
+  geral = on;
+  document.documentElement.classList.toggle("geral", on);
+  $("geral").textContent = on ? "‹ Voltar para as rodadas" : "Relatório geral";
+  $("geral").setAttribute("aria-pressed", on);
+  $("gResumo").hidden = !on;
+  for (const id of ["ant", "rodada", "seg"]) $(id).hidden = on;
+  if (Dd) desenhar();
+}
+function resumoGeral() {
+  const R = Dd.rodadas, pri = R[0], ult = R[R.length - 1];
+  let pico = pri;
+  for (const r of R) if (r.total.central > pico.total.central) pico = r;
+  const crit = R.filter(r => r.total.criticos > 0), lac = Dd.lacunas || [];
+  $("gSub").textContent = R.length + " rodadas, das " + HM(pri.hora) + " de " + DMA(pri.hora) + " às " + HM(ult.hora) + " de " + DMA(ult.hora) + "." + (Dd.simulado ? " Números simulados, para demonstração." : "");
+  const g = $("gNum"); g.textContent = "";
+  const bloco = (num, txt) => { const d = H("div", null, null, g); H("b", null, num, d); H("span", null, txt, d); };
+  bloco(C100(pico.total.central), "pico de público, às " + HM(pico.hora) + " (entre " + C100(pico.total.min) + " e " + C100(pico.total.max) + ")");
+  bloco(P(pico.total.central / lotTotal), "da lotação das 18 quadras no pico");
+  bloco(C100(ult.total.central), "na última medição, às " + HM(ult.hora));
+  bloco(String(R.length), "rodadas publicadas");
+  bloco(String(crit.length), crit.length === 1 ? "rodada com alerta crítico" : "rodadas com alerta crítico");
+  bloco(String(lac.length), lac.length === 1 ? "período sem medição" : "períodos sem medição");
+  const l = $("gLista"); l.textContent = "";
+  if (crit.length) H("li", null, "Alerta crítico (quadrante com 4 ou mais pessoas por m²) nas rodadas das " + crit.map(r => HM(r.hora)).join(", ") + ".", l);
+  for (const x of lac) H("li", null, "Sem medição das " + HM(x.ini) + " às " + HM(x.fim) + ": " + x.motivo + ". O período não foi estimado.", l);
 }
 
 function heroi(r) {
@@ -608,7 +671,9 @@ const DMA = iso => iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0,
 addEventListener("beforeprint", () => {
   if (!Dd) return; impr = true; const r = Dd.rodadas[sel], ag = new Date();
   const emis = Dd.simulado ? DMA(Dd.gerado_em) + " às " + HM(Dd.gerado_em) : ag.toLocaleDateString("pt-BR") + " às " + ag.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-  $("impLinha").textContent = "Boletim da rodada " + r.n + " · medição das " + HM(r.hora) + " de " + DMA(r.hora) + " · emitido em " + emis;
+  $("impLinha").textContent = geral
+    ? "Relatório geral · rodadas 1 a " + Dd.rodadas.length + " · " + DMA(Dd.rodadas[0].hora) + " a " + DMA(Dd.rodadas[Dd.rodadas.length - 1].hora) + " · emitido em " + emis
+    : "Boletim da rodada " + r.n + " · medição das " + HM(r.hora) + " de " + DMA(r.hora) + " · emitido em " + emis;
   mapa(r); curva();
 });
 addEventListener("afterprint", () => { if (!Dd) return; impr = false; mapa(Dd.rodadas[sel]); curva(); });
@@ -618,6 +683,7 @@ for (const id of ["verPdf", "baixarPdf"]) $(id).addEventListener("click", e => {
 
 let larg = 0;
 new ResizeObserver(() => { const w = $("mapa").clientWidth; if (Dd && Math.abs(w - larg) > 4) { larg = w; mapa(Dd.rodadas[sel]); curva(); } }).observe($("mapa"));
+if (new URLSearchParams(location.search).has("geral")) modoGeral(true);
 carregar(); setInterval(carregar, 30000);
 </script>
 </body>

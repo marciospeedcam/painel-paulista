@@ -1,0 +1,57 @@
+{
+ "empresa": "MKAS Drone",
+ "titulo": "Análise de público em tempo real",
+ "evento": "Réveillon na Paulista 2026-2027 · Av. Paulista, São Paulo",
+ "equipe": [
+  {
+   "funcao": "Coordenador geral da operação",
+   "nome": ""
+  },
+  {
+   "funcao": "Piloto de RPA",
+   "nome": ""
+  },
+  {
+   "funcao": "Piloto de RPA",
+   "nome": ""
+  },
+  {
+   "funcao": "Observador de voo",
+   "nome": ""
+  },
+  {
+   "funcao": "Observador de voo",
+   "nome": ""
+  },
+  {
+   "funcao": "Analista de processamento",
+   "nome": ""
+  },
+  {
+   "funcao": "Analista de processamento",
+   "nome": ""
+  }
+ ],
+ "aeronaves": [
+  {
+   "apelido": "Drone A",
+   "modelo": "DJI Mavic 3 Pro",
+   "serie": "",
+   "funcao": "principal, lado MASP"
+  },
+  {
+   "apelido": "Drone B",
+   "modelo": "DJI Mavic 3 Pro",
+   "serie": "",
+   "funcao": "principal, lado Al. Santos"
+  },
+  {
+   "apelido": "Reserva",
+   "modelo": "",
+   "serie": "",
+   "funcao": "reserva técnica, pronta no local"
+  }
+ ],
+ "atualizado_em": "",
+ "origem": "inicial"
+}
