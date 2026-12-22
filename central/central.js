@@ -5,7 +5,7 @@ import { lerFoto, distanciaKm } from './fotos.js';
 import { Motor } from './motor.js';
 import { temChave, guardarChave, testar, gravarJson } from './publicar.js';
 
-const VERSAO = '0.3.0';
+const VERSAO = '0.3.1';
 // Ponto de referência provisório, perto do MASP: só serve para dizer a que distância da avenida a foto foi tirada.
 const PAULISTA = { lat: -23.5614, lon: -46.6559 };
 const INTERVALO_RODADA = 6 * 60000;          // mais de 6 minutos sem foto: começou outra rodada

@@ -1,5 +1,5 @@
 // Serviço da Central: guarda os arquivos para abrir sem internet e libera vários núcleos do processador para o motor.
-const VERSAO = 'central-0.3.0';
+const VERSAO = 'central-0.3.1';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil((async () => {
@@ -16,7 +16,9 @@ self.addEventListener('fetch', e => {
     let resp = pesado ? await guarda.match(url.href) : null;
     if (!resp) {
       try {
-        resp = await fetch(url.href, { cache: pesado ? 'default' : 'no-cache', credentials: 'same-origin' });
+        // Página e programas: pede sempre a versão mais nova, sem passar pela cópia guardada da rede do GitHub.
+        const alvo = pesado ? url.href : url.href + (url.search ? '&' : '?') + '_=' + Date.now();
+        resp = await fetch(alvo, { cache: pesado ? 'default' : 'no-store', credentials: 'same-origin' });
         if (resp.ok) guarda.put(url.href, resp.clone());
       } catch (erro) {
         resp = await guarda.match(url.href);                      // sem internet: usa o que está guardado
