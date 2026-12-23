@@ -11,15 +11,15 @@
 <link rel="apple-touch-icon" href="icone-192.png">
 <style>
 /* Plano: tela do operador, densa e calma, com o mesmo desenho do link de resultados. Azul para densidade e ação; verde, amarelo e vermelho só para estado. Fonte do sistema, para abrir sem internet. */
-:root{color-scheme:light;--bg:#f4f6f8;--sup:#fff;--sup2:#eef1f4;--tinta:#171b21;--tinta2:#5b6470;--fio:#e2e6ea;--eixo:#c2c8cf;--acento:#257de0;--aten:#fbb315;--crit:#dc3c3d;--bom:#0a8f1f;--faixa:#0d2f5e;--faixa2:#cfe0f7;--sombra:0 1px 2px rgba(15,25,40,.06)}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0b0d0f;--sup:#17191c;--sup2:#20242a;--tinta:#eef0f2;--tinta2:#9aa2ad;--fio:#2b3037;--eixo:#474e57;--acento:#338ced;--bom:#35c24f;--sombra:none}}
-*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+:root{color-scheme:light;--bg:#f4f6f8;--sup:#fff;--sup2:#eef1f4;--tinta:#171b21;--tinta2:#5b6470;--fio:#e2e6ea;--eixo:#c2c8cf;--acento:#257de0;--aten:#fbb315;--crit:#dc3c3d;--bom:#0a8f1f;--faixa:#0d2f5e;--faixa2:#cfe0f7;--masp:#257de0;--santos:#851a8d;--sombra:0 1px 2px rgba(15,25,40,.06)}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0b0d0f;--sup:#17191c;--sup2:#20242a;--tinta:#eef0f2;--tinta2:#9aa2ad;--fio:#2b3037;--eixo:#474e57;--acento:#338ced;--bom:#35c24f;--masp:#338ced;--santos:#9f37a7;--sombra:none}}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--tinta);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:1180px;margin:0 auto;padding:0 16px 40px}
 .aba{display:grid;gap:16px}.aba[hidden]{display:none}
 .cartao{background:var(--sup);border:1px solid var(--fio);border-radius:10px;padding:16px;box-shadow:var(--sombra);min-width:0}
 h1,h2,h3{margin:0;text-wrap:balance}h2{font-size:16px;font-weight:650}h3{font-size:14px;font-weight:650}.sub{color:var(--tinta2);font-size:13px;margin:2px 0 0}
-button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--acento);outline-offset:2px}
+button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--acento);outline-offset:2px}
 .bt{background:var(--sup);border:1px solid var(--eixo);border-radius:8px;padding:8px 14px;min-height:40px}.bt:hover{background:var(--sup2)}.bt[hidden]{display:none}.bt:disabled{opacity:.5;cursor:default}
 .bt.forte{background:var(--acento);border-color:var(--acento);color:#fff;font-weight:650}.bt.forte:hover{filter:brightness(1.08);background:var(--acento)}
 .selo{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:650;white-space:nowrap;background:var(--sup2);color:var(--tinta2)}
@@ -85,6 +85,8 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
 .carga-pct{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;min-width:3.2ch;text-align:right}
 .aviso{border:1px solid var(--aten);background:color-mix(in srgb,var(--aten) 14%,var(--sup));border-radius:10px;padding:10px 14px;font-size:14px}.aviso[hidden]{display:none}
 .aviso.bom{border-color:color-mix(in srgb,var(--bom) 60%,var(--fio));background:color-mix(in srgb,var(--bom) 9%,var(--sup))}
+.reset{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;border-top:1px solid var(--fio);padding-top:12px}
+.forte-nota{color:var(--tinta);font-weight:650}
 </style>
 <section class="cartao importar" aria-labelledby="tImp">
   <div>
@@ -121,6 +123,11 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
     <button class="bt" id="btInstalar" type="button" hidden>Instalar neste aparelho</button>
     <span class="nota" id="instalarTxt"></span>
   </div>
+  <div class="reset" id="resetCx" hidden>
+    <button class="bt" id="btReset" type="button">Zerar o teste</button>
+    <span class="nota">Apaga as fotos e as contagens deste aparelho e tira do link de resultados as rodadas de teste. O cadastro fica.</span>
+    <span class="nota forte-nota" id="resetTxt" role="status"></span>
+  </div>
 </section>
 
 <style>
@@ -128,17 +135,25 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
 .rodada{border-top:1px solid var(--fio);margin-top:14px;padding-top:14px;display:grid;gap:10px}
 .rodada-cab{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;justify-content:space-between}
 .total{font-variant-numeric:tabular-nums}.total b{font-size:22px}
-.drone{display:grid;gap:6px}
-.drone-cab{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:14px}
-.drone-cab .bt{min-height:32px;padding:3px 10px;font-size:13px}
-.pontos{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:6px}
-.pt{border:1px solid var(--fio);border-radius:8px;padding:5px 4px 6px;text-align:center;background:var(--sup2);min-height:54px;display:grid;align-content:center;gap:1px;font-variant-numeric:tabular-nums}
-.pt small{font-size:11px;color:var(--tinta2)}.pt b{font-size:15px}
-.pt.ok{border-color:color-mix(in srgb,var(--bom) 55%,var(--fio));background:color-mix(in srgb,var(--bom) 13%,var(--sup))}
-.pt.ok small::after{content:" ✓";color:var(--bom);font-weight:700}
-.pt.indo{border-color:var(--acento);background:color-mix(in srgb,var(--acento) 10%,var(--sup))}
-.pt.falta{border:1px dashed var(--crit);background:color-mix(in srgb,var(--crit) 9%,var(--sup));cursor:pointer}
-.pt.falta b{font-size:12px;font-weight:650;color:var(--tinta)}.pt.falta:hover{background:color-mix(in srgb,var(--crit) 16%,var(--sup))}
+.lado{--cor:var(--masp);border:1px solid var(--fio);border-left:5px solid var(--cor);border-radius:10px;padding:10px 12px 12px;display:grid;gap:8px;background:color-mix(in srgb,var(--cor) 5%,var(--sup))}
+.lado.l-santos{--cor:var(--santos)}
+.lado-cab{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:14px}
+.lado-nome b{font-size:15.5px}
+.lado-sub{margin-left:auto;font-variant-numeric:tabular-nums}.lado-sub b{font-size:19px}
+.lado-cab .bt{min-height:32px;padding:3px 10px;font-size:13px}
+.prog{height:6px;border-radius:3px;background:var(--sup2);overflow:hidden}.prog i{display:block;height:100%;background:var(--cor);border-radius:3px;transition:width .25s}
+.setores{display:grid;grid-template-columns:repeat(auto-fill,minmax(126px,1fr));gap:6px}
+.st{border:1px solid var(--fio);border-radius:8px;padding:6px 6px 7px;text-align:center;background:var(--sup);min-height:68px;display:grid;align-content:center;gap:1px;font-variant-numeric:tabular-nums;width:100%}
+.st small{font-size:11.5px;color:var(--tinta2);font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.st b{font-size:17px;line-height:1.15}.st span{font-size:11.5px;color:var(--tinta2)}
+.st:hover{border-color:var(--eixo)}
+.st.ok{border-color:color-mix(in srgb,var(--bom) 55%,var(--fio));background:color-mix(in srgb,var(--bom) 10%,var(--sup))}
+.st.ok span::before,.st.parcial span::before{content:"✓ ";color:var(--bom);font-weight:700}
+.st.parcial{border-color:var(--aten);background:color-mix(in srgb,var(--aten) 12%,var(--sup))}
+.st.indo{border-color:var(--acento);background:color-mix(in srgb,var(--acento) 10%,var(--sup))}
+.st.falta{border:1px dashed var(--crit);background:color-mix(in srgb,var(--crit) 8%,var(--sup));cursor:pointer}
+.st.falta b{font-size:13.5px;font-weight:650}.st.falta:hover{background:color-mix(in srgb,var(--crit) 15%,var(--sup))}
+.pend{border-left:3px solid var(--crit);padding:2px 0 2px 10px;font-size:13.5px}.pend .bt{min-height:30px;padding:2px 9px;font-size:12.5px;margin:2px 0}
+.rodada .nota .bt{min-height:30px;padding:2px 9px;font-size:12.5px;margin:2px 0}
 .s-ok{background:color-mix(in srgb,var(--bom) 16%,var(--sup));color:var(--tinta)}.s-falta{background:color-mix(in srgb,var(--crit) 16%,var(--sup));color:var(--tinta)}
 .vazio{color:var(--tinta2);font-size:14px;padding:8px 0;margin:0}
 .total .nota{margin-left:4px}
@@ -150,8 +165,8 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
 <section class="cartao" aria-labelledby="tRota">
   <div class="rota-cab">
     <div>
-      <h2 id="tRota">Rodadas e conferência da rota</h2>
-      <p class="sub">Cada rodada junta as fotos tiradas em sequência. O público sai pela planta do evento: cada foto entra no seu lugar pelo GPS, sem contar ninguém duas vezes. Ponto verde: a foto daquele trecho chegou. Ponto vermelho: faltou; toque nele para escolher a foto à mão.</p>
+      <h2 id="tRota">Rodadas: os 18 setores e os dois pilotos</h2>
+      <p class="sub">Cada rodada junta as fotos tiradas em sequência, uma por setor: 10 do lado MASP (Drone 01) e 8 do lado Alameda Santos (Drone 02). O público sai pela planta do evento, sem contar ninguém duas vezes, e o total é a soma dos dois lados. Setor verde: medido. Setor tracejado: pendente; toque nele para escolher a foto à mão.</p>
     </div>
     <span class="nota" id="pontosTxt"></span>
   </div>
@@ -196,6 +211,7 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
       </div>
     </div>
     <div class="palco" id="palco" hidden><canvas id="tela"></canvas></div>
+    <label class="campo" id="detSetor" hidden style="margin-top:12px"><span id="detSetorTxt">Esta foto vale por qual setor?</span><select id="selSetor"></select></label>
     <ul class="listaAvisos" id="detAvisos"></ul>
     <table class="dados" id="detDados"></table>
   </section>
@@ -227,7 +243,6 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
     <label class="campo">Empresa que fornece o relatório <input id="cadEmpresa" type="text" autocomplete="organization"></label>
     <label class="campo">Evento <input id="cadEvento" type="text"></label>
     <label class="campo">Contratante <input id="cadContratante" type="text" placeholder="Por exemplo: SPTuris"></label>
-    <label class="campo">Pontos da rota por drone, em cada rodada <input id="nPontos" type="number" min="1" max="60" step="1" inputmode="numeric"></label>
   </div>
 </section>
 <section class="cartao" aria-labelledby="tEnc">
@@ -241,14 +256,16 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
     <label class="campo">Girar a direção da câmera, em graus <input id="enc-giro" type="text" inputmode="decimal" autocomplete="off"></label>
     <label class="campo">Folga na borda da área de público, em metros <input id="enc-folga" type="text" inputmode="decimal" autocomplete="off"></label>
   </div>
-  <label class="marca-cx"><input id="cadSozinho" type="checkbox"><span>Publicar sozinho no link de resultados quando a rodada estiver completa: todas as fotos contadas e nenhum ponto da rota faltando. Desligado, alguém confere e aperta "Publicar".</span></label>
+  <label class="marca-cx"><input id="cadSozinho" type="checkbox"><span>Publicar sozinho no link de resultados quando a rodada estiver completa: os 18 setores com foto contada. Desligado, alguém confere e aperta "Publicar".</span></label>
 </section>
 <section class="cartao" aria-labelledby="tRotaS">
-  <h2 id="tRotaS">Pontos sugeridos para a rota</h2>
+  <h2 id="tRotaS">Pontos de foto: um por setor</h2>
   <p class="sub" id="rotaTxt"></p>
-  <div class="aviso" id="rotaAviso" hidden style="margin-top:10px">Com esta altura e este número de pontos, as fotos vizinhas se sobrepõem menos do que os 20% que o contrato pede.</div>
-  <div class="campos"><label class="campo">Altura de voo planejada, em metros <input id="cadAlturaRota" type="number" min="30" max="120" step="5" inputmode="numeric"></label></div>
-  <details class="rota"><summary>Ver a tabela de pontos, com latitude e longitude</summary>
+  <div class="aviso" id="rotaAviso" hidden style="margin-top:10px"></div>
+  <div class="campos"><label class="campo">Altura de voo planejada, em metros <input id="cadAlturaRota" type="number" min="30" max="150" step="5" inputmode="numeric"></label></div>
+  <p class="nota" style="margin:10px 0 0">A regra geral da ANAC para drones é voar até 120 m de altura. Em cima de público vale a altura que estiver na autorização do voo.</p>
+  <p class="nota" id="rotaResumo" style="margin:6px 0 0"></p>
+  <details class="rota"><summary>Ver os pontos de cada piloto, com latitude e longitude</summary>
     <div class="linha"><button class="bt" id="btCopiarRota" type="button">Copiar a tabela</button><span class="nota" id="rotaCopiada"></span></div>
     <div class="rolagem"><table class="tab-rel" id="rotaTab"></table></div>
   </details>
@@ -256,12 +273,12 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
 </section>
 <section class="cartao" aria-labelledby="tEq">
   <h2 id="tEq">Equipe técnica</h2>
-  <p class="sub">O contrato pede 1 coordenador, 2 pilotos, 2 observadores e 2 analistas.</p>
+  <p class="sub">O contrato pede 1 coordenador, 2 pilotos, 2 observadores e 2 analistas. O nome de cada piloto aparece nas medições do lado dele e nos relatórios.</p>
   <div class="rolagem"><table class="tab-cad" id="cadEquipe"></table></div>
 </section>
 <section class="cartao" aria-labelledby="tAer">
   <h2 id="tAer">Aeronaves</h2>
-  <p class="sub">O número de série vem gravado dentro de cada foto. Com ele cadastrado aqui, o programa sabe sozinho qual drone tirou cada foto.</p>
+  <p class="sub">O número de série vem gravado dentro de cada foto. Com ele cadastrado aqui, o programa sabe sozinho qual drone tirou cada foto e de qual piloto ela é.</p>
   <div class="rolagem"><table class="tab-cad" id="cadAeronaves"></table></div>
   <div class="achadas" id="cadAchadas"></div>
 </section>
@@ -292,6 +309,7 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
 .tab-rel th{text-align:left;font-weight:600;color:var(--tinta2);font-size:12.5px;padding:6px 12px 6px 0;border-bottom:1px solid var(--eixo);white-space:nowrap}
 .tab-rel td{padding:7px 12px 7px 0;border-bottom:1px solid var(--fio);vertical-align:top}
 .tab-rel td.n,.tab-rel th.n{text-align:right}.tab-rel tr:last-child td{border-bottom:0}
+.tab-rel .bt{min-height:32px;padding:3px 10px;font-size:13px}
 .perigo{border-color:color-mix(in srgb,var(--crit) 40%,var(--fio))}
 .rel-acoes{position:sticky;top:0;z-index:2;background:var(--bg);padding:8px 0;display:flex;flex-wrap:wrap;gap:8px}
 #relatorio{background:#fff;color:#111;border:1px solid var(--fio);border-radius:10px;padding:28px 30px;font-size:13px;line-height:1.4}
@@ -300,6 +318,7 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
 #relatorio .r-sub{color:#444}#relatorio table{font-size:12px;font-variant-numeric:tabular-nums}
 #relatorio th{text-align:left;font-weight:650;border-bottom:1px solid #777;padding:4px 10px 4px 0;white-space:nowrap}
 #relatorio td{padding:4px 10px 4px 0;border-bottom:1px solid #ddd;vertical-align:top;overflow-wrap:break-word}
+#relatorio td:first-child,#relatorio td.q,#relatorio td.n,#relatorio td.mono{white-space:nowrap}#relatorio .r-bloco{break-inside:avoid}
 #relatorio td.n,#relatorio th.n{text-align:right}#relatorio .r-nota{border:1px solid #c9a227;background:#fff8e0;padding:8px 10px;border-radius:6px;margin:12px 0}
 #relatorio .r-resumo{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 18px;margin-top:8px}
 #relatorio .r-resumo b{display:block;font-size:20px}#relatorio .r-assina{display:grid;grid-template-columns:repeat(3,1fr);gap:28px;margin-top:46px}
@@ -312,14 +331,19 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
     <p class="sub">Cada vez que alguém importa fotos fica registrado aqui: quando foi, de qual drone, quantas fotos entraram e como está a contagem.</p>
     <div class="rolagem" id="cartoes"><p class="vazio">Nenhum cartão baixado ainda.</p></div>
   </section>
+  <section class="cartao" aria-labelledby="tRod">
+    <h2 id="tRod">Relatório de cada rodada</h2>
+    <p class="sub">Um documento por rodada, com os dois pilotos, os setores de cada um, a hora de cada medição, os subtotais e o total. Sai como completo quando os 18 setores têm foto, e como parcial, com a lista dos pendentes, quando falta algum. Dá para imprimir ou salvar em PDF.</p>
+    <div class="rolagem" id="relRodadas"><p class="vazio">Nenhuma rodada ainda.</p></div>
+  </section>
   <section class="cartao" aria-labelledby="tGeral">
     <h2 id="tGeral">Relatório geral da operação</h2>
-    <p class="sub">Junta tudo num documento só: equipe, aeronaves, todas as rodadas, os cartões baixados e a lista de fotos com a contagem de cada uma. Dá para imprimir ou salvar em PDF.</p>
+    <p class="sub">Junta tudo num documento só: pilotos e setores, equipe, aeronaves, todas as rodadas com o subtotal de cada lado, os cartões baixados e a lista de fotos com a contagem de cada uma. Dá para imprimir ou salvar em PDF.</p>
     <div class="linha" style="margin-top:12px"><button class="bt forte" id="btRelGeral" type="button">Abrir o relatório geral</button></div>
   </section>
   <section class="cartao perigo" aria-labelledby="tZera">
     <h2 id="tZera">Começar do zero</h2>
-    <p class="sub">Apaga deste aparelho as fotos importadas, as contagens e os cartões baixados. O cadastro continua. Serve para os testes; na operação não se usa.</p>
+    <p class="sub">Apaga deste aparelho as fotos importadas, as contagens e os cartões baixados. O cadastro continua. Serve para os testes; na operação não se usa. O botão "Zerar o teste", na primeira tela, faz isto e também tira do link as rodadas de teste.</p>
     <div class="linha" style="margin-top:12px"><button class="bt" id="btZerar" type="button">Apagar os testes deste aparelho</button><span class="nota" id="zerarTxt"></span></div>
     <p class="sub" style="margin-top:14px">As rodadas de teste que já foram para o link de resultados saem por aqui. O link volta a mostrar a demonstração. Rodada oficial não se apaga.</p>
     <div class="linha" style="margin-top:12px"><button class="bt" id="btDespublicar" type="button" disabled>Tirar as rodadas de teste do link de resultados</button><span class="nota" id="despubTxt"></span></div>
@@ -337,7 +361,7 @@ button,input{font:inherit;color:inherit}button{cursor:pointer}button:focus-visib
 <style>
 .rodape{font-size:12.5px;color:var(--tinta2);text-align:center;margin:18px 0 0}
 @media print{
-  @page{size:A4;margin:14mm}
+  @page{size:A4 landscape;margin:12mm}
   body{background:#fff}.topo,.abas,.rodape,.rel-acoes,#aba-operacao,#aba-cadastro,#relLista{display:none!important}
   main{max-width:none;padding:0}#aba-relatorios,#relVisao{display:block!important}
   #relatorio{border:0;padding:0;font-size:11.5px}#relatorio table{font-size:10.5px}#relatorio tr{break-inside:avoid}#relatorio h3{break-after:avoid}

@@ -8,16 +8,16 @@
 <link rel="icon" href="icone-resultados-192.png">
 <link rel="apple-touch-icon" href="icone-resultados-192.png">
 <title>Análise de público em tempo real</title>
-<meta name="claude:search" content="Análise de público em tempo real do Réveillon na Paulista, da MKAS Drone. Mostra o total estimado com faixa mínima e máxima, a ocupação das 18 quadras, o mapa de calor por quadrantes de 10 metros, os alertas, a curva da noite, as fotos de cada rodada, a equipe técnica e as aeronaves. Tem botão de imprimir. Protótipo com números simulados. Painel de contagem de multidão pelo método de Jacobs.">
+<meta name="claude:search" content="Análise de público em tempo real do Réveillon na Paulista, da MKAS Drone. Mostra o total estimado com faixa mínima e máxima, a ocupação dos 18 setores com o subtotal de cada piloto, o mapa de calor por quadrantes de 10 metros, os alertas, a curva da noite, as fotos de cada rodada, a equipe técnica e as aeronaves. Tem botão de imprimir. Protótipo com números simulados. Painel de contagem de multidão pelo método de Jacobs.">
 <meta name="robots" content="noindex, nofollow">
 <style>
 /* Plano: painel de operação, denso e calmo. Azul só para densidade; amarelo e vermelho só para alerta. Fonte do sistema, para abrir sem internet. */
 :root{color-scheme:light;--bg:#f4f6f8;--sup:#fff;--sup2:#eef1f4;--tinta:#171b21;--tinta2:#5b6470;--fio:#e2e6ea;--eixo:#c2c8cf;--acento:#257de0;
---d0:#cce3fd;--d1:#84b9f3;--d2:#519ced;--d3:#257de0;--d4:#1b64be;--d5:#0e3d7e;--aten:#fbb315;--crit:#dc3c3d;--bom:#0aac23;--faixa:#0d2f5e;--faixa2:#cfe0f7;--sombra:0 1px 2px rgba(15,25,40,.06)}
+--d0:#cce3fd;--d1:#84b9f3;--d2:#519ced;--d3:#257de0;--d4:#1b64be;--d5:#0e3d7e;--aten:#fbb315;--crit:#dc3c3d;--bom:#0aac23;--faixa:#0d2f5e;--faixa2:#cfe0f7;--masp:#257de0;--santos:#851a8d;--sombra:0 1px 2px rgba(15,25,40,.06)}
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0b0d0f;--sup:#17191c;--sup2:#20242a;--tinta:#eef0f2;--tinta2:#9aa2ad;--fio:#2b3037;--eixo:#474e57;--acento:#338ced;
---d0:#0e3d7e;--d1:#1757ac;--d2:#2370cd;--d3:#338ced;--d4:#6aabf1;--d5:#cce3fd;--sombra:none}}
+--d0:#0e3d7e;--d1:#1757ac;--d2:#2370cd;--d3:#338ced;--d4:#6aabf1;--d5:#cce3fd;--masp:#338ced;--santos:#9f37a7;--sombra:none}}
 :root[data-theme="dark"]{color-scheme:dark;--bg:#0b0d0f;--sup:#17191c;--sup2:#20242a;--tinta:#eef0f2;--tinta2:#9aa2ad;--fio:#2b3037;--eixo:#474e57;--acento:#338ced;
---d0:#0e3d7e;--d1:#1757ac;--d2:#2370cd;--d3:#338ced;--d4:#6aabf1;--d5:#cce3fd;--sombra:none}
+--d0:#0e3d7e;--d1:#1757ac;--d2:#2370cd;--d3:#338ced;--d4:#6aabf1;--d5:#cce3fd;--masp:#338ced;--santos:#9f37a7;--sombra:none}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--tinta);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:1180px;margin:0 auto;padding:0 16px 40px;display:grid;gap:16px}
@@ -118,6 +118,8 @@ html.geral #hist tr.atual{background:none}
     <div class="medidor" role="img" id="hMed" aria-label="Ocupação da avenida"><span id="hMedF" style="width:0"></span></div>
     <div class="sub" id="hOcup">&nbsp;</div>
     <dl>
+      <div><dt>Por lado</dt><dd id="hLados">–</dd></div>
+      <div><dt>Setores</dt><dd id="hSet">–</dd></div>
       <div><dt>Área medida</dt><dd id="hArea">–</dd></div>
       <div><dt>Aeronaves</dt><dd id="hAero">–</dd></div>
     </dl>
@@ -132,7 +134,7 @@ html.geral #hist tr.atual{background:none}
 </style>
   <section class="cartao alertas" aria-labelledby="aTit">
     <h2 id="aTit">Alertas desta rodada</h2>
-    <p class="sub" id="aSub">Crítico: quadrante com 4 ou mais pessoas por m², ou quadra na lotação.</p>
+    <p class="sub" id="aSub">Crítico: quadrante com 4 ou mais pessoas por m², ou setor na lotação.</p>
     <ul id="aLista"></ul>
   </section>
 </div>
@@ -140,7 +142,14 @@ html.geral #hist tr.atual{background:none}
 <style>
 .lados{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 28px;margin-top:12px}
 @media (max-width:820px){.lados{grid-template-columns:minmax(0,1fr)}}
-.lados h3{margin:0 0 6px;font-size:13px;font-weight:650;color:var(--tinta2);text-transform:none}
+.lados>div{--lc:var(--masp);border-left:4px solid var(--lc);padding-left:12px;min-width:0}.lados>div.l-santos{--lc:var(--santos)}
+.lcab{display:grid;gap:3px;margin:0 0 10px;padding-bottom:9px;border-bottom:1px solid var(--fio)}
+.lcab h3{margin:0;font-size:14px;font-weight:650}
+.lcab .quem{font-size:13.5px}.lcab .quem .vz{font-weight:400;color:var(--tinta2)}
+.lcab .sub2{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:baseline;font-size:13px;color:var(--tinta2);font-variant-numeric:tabular-nums}
+.lcab .sub2 b{font-size:20px;color:var(--tinta);line-height:1.15}
+.lprog{height:6px;border-radius:999px;background:var(--sup2);overflow:hidden;margin-top:2px}.lprog span{display:block;height:100%;background:var(--lc);border-radius:999px}
+.lcab .and{font-size:12.5px;color:var(--tinta2)}.lcab .and b{color:var(--tinta);font-weight:650}
 .lados ol{list-style:none;margin:0;padding:0;display:grid;gap:9px}
 .st{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:3px 8px;align-items:center}
 .st .n{grid-row:1/3;width:26px;height:26px;border-radius:6px;background:var(--sup2);display:grid;place-items:center;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums}
@@ -152,11 +161,11 @@ html.geral #hist tr.atual{background:none}
 .st .obs{grid-column:2/4;display:flex;flex-wrap:wrap;gap:5px;font-size:12px;color:var(--tinta2)}.st .obs:empty{display:none}
 </style>
 <section class="cartao" aria-labelledby="sTit">
-  <h2 id="sTit">As 18 quadras</h2>
-  <p class="sub">Pessoas estimadas e porcentagem da lotação de cada quadra (4 pessoas por m², pela planta). O traço marca 75%.</p>
+  <h2 id="sTit">Os 18 setores, por piloto</h2>
+  <p class="sub">Cada lado da avenida é medido por um piloto, com o seu drone. O total da rodada é a soma dos dois lados, e cada pedaço da avenida entra na conta uma vez só. Em cada setor: pessoas estimadas e porcentagem da lotação (4 pessoas por m², pela planta); o traço marca 75%. Os setores vão do palco para a Al. Joaquim Eugênio de Lima.</p>
   <div class="lados">
-    <div><h3>Lado MASP, do palco para a Al. Joaquim Eugênio de Lima</h3><ol id="sMasp"></ol></div>
-    <div><h3>Lado Al. Santos, do palco para a Al. Joaquim Eugênio de Lima</h3><ol id="sSantos"></ol></div>
+    <div class="l-masp"><div class="lcab" id="lMasp"></div><ol id="sMasp"></ol></div>
+    <div class="l-santos"><div class="lcab" id="lSantos"></div><ol id="sSantos"></ol></div>
   </div>
 </section>
 
@@ -182,7 +191,7 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
 </style>
 <section class="cartao mapa" aria-labelledby="mTit">
   <h2 id="mTit">Mapa de calor da avenida</h2>
-  <p class="sub">Cada quadrado é um quadrante de 10 m por 10 m. O palco fica no começo, à esquerda. Lado MASP em cima, lado Al. Santos embaixo. Os números são as quadras.</p>
+  <p class="sub">Cada quadrado é um quadrante de 10 m por 10 m. O palco fica no começo, à esquerda. Lado MASP em cima, lado Alameda Santos embaixo. Os números são os setores de cada lado.</p>
   <div id="mapa"></div>
   <div class="leg">
     <span>Pessoas por m²</span>
@@ -191,7 +200,7 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
     <span class="k"><svg viewBox="0 0 22 14" aria-hidden="true"><defs><pattern id="hL" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="var(--sup2)"/><line x1="0" y1="0" x2="0" y2="5" stroke="var(--tinta2)" stroke-width="1.6"/></pattern></defs><rect width="22" height="14" fill="url(#hL)"/></svg>sem medição</span>
   </div>
   <details><summary>Ver os quadrantes em tabela</summary>
-    <div class="rol"><table><thead><tr><th>Quadrante</th><th class="e">Quadra</th><th>Área (m²)</th><th>Pessoas por m²</th><th>Pessoas</th></tr></thead><tbody id="qTab"></tbody></table></div>
+    <div class="rol"><table><thead><tr><th>Quadrante</th><th class="e">Setor</th><th>Área (m²)</th><th>Pessoas por m²</th><th>Pessoas</th></tr></thead><tbody id="qTab"></tbody></table></div>
   </details>
 </section>
 
@@ -218,8 +227,8 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
   <h2 id="fTit">Fotos desta rodada</h2>
   <p class="sub" id="fSub">&nbsp;</p>
   <details><summary>Ver a lista das fotos</summary>
-    <div class="rol"><table><thead><tr><th class="e">Arquivo</th><th class="e">Aeronave</th><th>Hora da foto</th><th class="e">Câmera</th><th>Altura</th><th class="e">Quadras</th><th>Pessoas contadas</th><th class="e">Situação</th></tr></thead><tbody id="fTab"></tbody></table></div>
-    <p class="sub">Na operação real, cada linha traz a miniatura da foto. O arquivo original fica guardado no computador da operação.</p>
+    <div class="rol"><table><thead><tr><th class="e">Setor da foto</th><th class="e">Piloto</th><th class="e">Aeronave</th><th class="e">Arquivo</th><th>Hora da foto</th><th class="e">Câmera</th><th>Altura</th><th class="e">Entrou na conta de</th><th>Pessoas contadas</th><th class="e">Situação</th></tr></thead><tbody id="fTab"></tbody></table></div>
+    <p class="sub">As fotos não são publicadas. O arquivo original de cada uma fica guardado no computador da operação.</p>
   </details>
 </section>
 
@@ -249,12 +258,13 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
 <section class="cartao hist" aria-labelledby="tTit">
   <h2 id="tTit">Histórico das rodadas</h2>
   <p class="sub">Cada rodada fica gravada com horário e selo. Depois de publicada, não é alterada: correção entra como revisão.</p>
-  <div class="rol"><table id="hist"><thead><tr><th>Rodada</th><th>Horário</th><th>Público</th><th>Mínimo</th><th>Máximo</th><th>Variação</th><th>Área medida</th><th>Quadrantes com 4+</th><th class="e">Situação</th></tr></thead><tbody id="hTab"></tbody></table></div>
+  <div class="rol"><table id="hist"><thead><tr><th>Rodada</th><th>Horário</th><th>Público</th><th>Mínimo</th><th>Máximo</th><th>Variação</th><th>Setores medidos</th><th>Área medida</th><th>Quadrantes com 4+</th><th class="e">Situação</th></tr></thead><tbody id="hTab"></tbody></table></div>
   <h2 style="margin-top:18px">Revisões registradas</h2>
   <ul class="rev" id="revs"></ul>
   <div class="notas">
     <p>O número é o público presente ao mesmo tempo no momento de cada medição. Não é o total de pessoas que passaram pelo evento.</p>
-    <p>Cálculo: método de Jacobs. Público = soma de área útil × densidade em cada quadrante. Mínimo e máximo: <span id="nFaixa">0,5</span> pessoa por m² para menos e para mais nos quadrantes com gente. Totais arredondados na centena, quadras na dezena.</p>
+    <p>Cálculo: método de Jacobs. Público = soma de área útil × densidade em cada quadrante. Mínimo e máximo: <span id="nFaixa">0,5</span> pessoa por m² para menos e para mais nos quadrantes com gente. Totais arredondados na centena, setores na dezena.</p>
+    <p>São 18 setores, pela planta do evento: 10 do lado MASP, medidos com o Drone 01, e 8 do lado Alameda Santos, medidos com o Drone 02. Cada rodada completa tem 18 fotos, uma por setor. O lado de cada piloto é medido pelas fotos dele; a foto do outro piloto só entra no pedaço que as dele não alcançam. O total é a soma dos dois lados, sem sobreposição. Setor sem foto fica como pendente e não entra na soma.</p>
     <p>Quadrante sem imagem válida fica como “sem medição” e não entra na soma.</p>
     <p>Selo desta rodada: <code id="nSelo">–</code></p>
   </div>
@@ -272,7 +282,7 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
 <style>
 .assina{margin-top:22px;justify-content:space-between;gap:24px;font-size:12px}
 @media print{
-  html:root:not(.nx){color-scheme:light;--bg:#fff;--sup:#fff;--sup2:#f1f3f5;--tinta:#111;--tinta2:#444;--fio:#d5d9de;--eixo:#aab0b8;--acento:#257de0;--d0:#cce3fd;--d1:#84b9f3;--d2:#519ced;--d3:#257de0;--d4:#1b64be;--d5:#0e3d7e;--sombra:none}
+  html:root:not(.nx){color-scheme:light;--bg:#fff;--sup:#fff;--sup2:#f1f3f5;--tinta:#111;--tinta2:#444;--fio:#d5d9de;--eixo:#aab0b8;--acento:#257de0;--d0:#cce3fd;--d1:#84b9f3;--d2:#519ced;--d3:#257de0;--d4:#1b64be;--d5:#0e3d7e;--masp:#257de0;--santos:#851a8d;--sombra:none}
   @page{size:A4;margin:11mm}
   *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
   body{font-size:11.5px;line-height:1.35}main{max-width:none;padding:0;gap:8px}
@@ -281,12 +291,13 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
   .topo{background:none;color:#111;border-bottom:2px solid #111;margin-bottom:10px}.topo div.in{padding:0 0 8px}
   .topo h1{color:#111}.marca,.topo .ev{color:#333}
   .cartao{break-inside:avoid;padding:10px 12px}.cartao.hist{break-inside:auto}.cartao.fotos:has(details[open]){break-inside:auto}
+  section[aria-labelledby="sTit"],.cartao.alertas{break-inside:auto}.st .obs{font-size:10px}
   tr,li{break-inside:avoid}.heroi .num{font-size:40px;margin:2px 0}.medidor{margin:8px 0 4px}.heroi dl{margin-top:6px;font-size:11px}.alertas li{padding:6px 8px}.h2,h2{font-size:13px}.sub{font-size:11px}.notas,.rev{font-size:11px}
-  .duo{grid-template-columns:minmax(0,5fr) minmax(0,4fr)!important;gap:9px}
-  .lados{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:6px 18px}
+  .duo{display:block!important}.duo>.cartao+.cartao{margin-top:8px}.alertas ul{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;margin-top:6px}
+  .lados{display:block!important}.lados>div{margin-top:8px}.lcab{break-inside:avoid;break-after:avoid}h2,.cartao>.sub{break-after:avoid}.lados ol{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 18px!important}
   .oper .og{grid-template-columns:minmax(0,4fr) minmax(0,5fr)!important}
-  .rol{overflow:visible}table{font-size:10px}th,td{padding:2.5px 6px;white-space:normal}.oper li{padding:3px 0;font-size:11px}.notas{margin-top:8px;gap:3px}.assina{margin-top:12px}.rev{margin-top:4px}th{font-size:10px}
-  .st .nome{font-size:11.5px}.st .fig{font-size:11px}.st{gap:2px 6px}.lados ol{gap:6px}
+  .rol{overflow:visible}table{font-size:10px}th,td{padding:2px 6px;white-space:normal}.oper li{padding:2px 0;font-size:10.5px}.notas{margin-top:8px;gap:3px;font-size:10.5px}.notas p{max-width:none}.assina{margin-top:12px}.rev{margin-top:4px}th{font-size:10px}
+  .st .nome{font-size:11.5px}.st .fig{font-size:11px}.st{gap:2px 6px}.lados ol{gap:6px}.lcab{margin-bottom:6px;padding-bottom:5px}.lcab .sub2 b{font-size:15px}.lcab h3{font-size:12px}.lcab .quem,.lcab .and{font-size:11px}
   html:root:not(.nx) .leg .esc span:nth-child(-n+3){color:#0b0b0b}html:root:not(.nx) .leg .esc span:nth-child(n+4){color:#fff}
 }
 </style>
@@ -403,7 +414,38 @@ function info(c, r) {                       // resumo de um quadrante numa rodad
   return { medido: a > 0, dens: a > 0 ? da / a : 0, pessoas: da, crit, partes };
 }
 const classe = d => Math.min(5, Math.floor(d + 0.5));
-const nomeSetor = s => "Quadra " + s.id + " · " + s.trecho.replace(/R\. |Al\. |Av\. Prof\. |Av\. /g, "").replace(/\s*\(.*?\)/g, "");
+// Os dois lados da avenida: cada um com o seu piloto, o seu drone e os seus setores (planta oficial).
+const LADOS = [
+  { id: "MASP", nome: "Lado MASP", curto: "MASP", drone: "Drone 01", lista: "sMasp", cab: "lMasp" },
+  { id: "Al. Santos", nome: "Lado Alameda Santos", curto: "Alameda Santos", drone: "Drone 02", lista: "sSantos", cab: "lSantos" },
+];
+const N_SETORES = 18;
+const D2 = n => String(n).padStart(2, "0");
+const numSetor = id => D2(id <= 10 ? id : id - 10);                       // o número do setor dentro do lado dele
+const nomeCurto = id => (id <= 10 ? "MASP " : "Alameda Santos ") + numSetor(id);
+const trechoCurto = s => s.trecho.replace(/R\. |Al\. |Av\. Prof\. |Av\. /g, "").replace(/\s*\(.*?\)/g, "");
+const nomeSetor = s => nomeCurto(s.id) + " · " + trechoCurto(s);
+// "MASP 03, 04 · Alameda Santos 02"
+const listaSetores = ids => LADOS.map(L => { const meus = ids.filter(i => (i <= 10) === (L.id === "MASP")).sort((a, b) => a - b); return meus.length ? L.curto + " " + meus.map(numSetor).join(", ") : ""; }).filter(Boolean).join(" · ");
+// O nome do piloto de um lado: o que ficou gravado na rodada; se não houver, o do cadastro publicado.
+function pilotoDoLado(lado, r) {
+  const g = ((r && r.lados) || []).find(x => x.id === lado);
+  if (g && g.piloto) return g.piloto;
+  const op = Dd.operacao || {}, p = (op.pilotos || []).find(x => x.lado === lado);
+  if (p && p.piloto) return p.piloto;
+  const pil = (op.equipe || []).filter(x => /piloto/i.test(x.funcao))[lado === "MASP" ? 0 : 1];
+  return (pil && pil.nome) || "";
+}
+// Subtotal e andamento de um lado: o que veio gravado na rodada, ou a conta feita aqui a partir dos setores.
+function resumoDoLado(L, r) {
+  const ids = Dd.mapa.setores.filter(s => s.lado === L.id).sort((a, b) => a.s_ini - b.s_ini).map(s => s.id);
+  const g = (r.lados || []).find(x => x.id === L.id);
+  if (g) return { ids, drone: g.drone || L.drone, medidos: g.medidos, pendentes: g.pendentes || [], central: g.central, min: g.min, max: g.max, cobertura: g.cobertura };
+  let central = 0, min = 0, max = 0, am = 0, at = 0, medidos = 0; const pendentes = [];
+  for (const id of ids) { const v = r.setores[id - 1], a = setor[id].area; central += v[0]; min += v[1]; max += v[2]; am += a * v[5]; at += a; if (v[5] >= 0.005) medidos++; else pendentes.push(nomeCurto(id)); }
+  return { ids, drone: L.drone, medidos, pendentes, central, min, max, cobertura: at ? am / at : 0 };
+}
+const HMS = h => h ? h.slice(0, 2) + "h" + h.slice(3, 5) : "";          // "22:03:15" -> "22h03"
 function lacunaEntre(a, b) { return (Dd.lacunas || []).find(l => T(l.ini) >= T(a) && T(l.fim) <= T(b)); }
 
 function ir(i) { sel = Math.max(0, Math.min(Dd.rodadas.length - 1, i)); seguir = sel === Dd.rodadas.length - 1; desenhar(); }
@@ -430,7 +472,7 @@ function desenhar() {
   $("imprimir").hidden = noClaude;
   if (noClaude) $("prox").textContent += (($("prox").textContent ? " · " : "") + "Para imprimir ou baixar o PDF, abra o painel pelo link direto.");
   if (r.pdf && !noClaude) $("baixarPdf").setAttribute("download", emp + "-rodada-" + String(r.n).padStart(2, "0") + "-" + HM(r.hora) + ".pdf");
-  heroi(r); alertas(r); quadras(r); mapa(r); curva(); historico(); tabelaQuadrantes(r); fotos(r); operacao();
+  heroi(r); alertas(r); setoresPorLado(r); mapa(r); curva(); historico(); tabelaQuadrantes(r); fotos(r); operacao();
   $("nSelo").textContent = r.selo;
   if (geral) {                                          // relatório geral: todas as rodadas num documento só
     const g = Dd.relatorio_geral_pdf;
@@ -461,9 +503,10 @@ function resumoGeral() {
   const g = $("gNum"); g.textContent = "";
   const bloco = (num, txt) => { const d = H("div", null, null, g); H("b", null, num, d); H("span", null, txt, d); };
   bloco(C100(pico.total.central), "pico de público, às " + HM(pico.hora) + " (entre " + C100(pico.total.min) + " e " + C100(pico.total.max) + ")");
-  bloco(P(pico.total.central / lotTotal), "da lotação das 18 quadras no pico");
+  bloco(P(pico.total.central / lotTotal), "da lotação dos 18 setores no pico");
   bloco(C100(ult.total.central), "na última medição, às " + HM(ult.hora));
   bloco(String(R.length), "rodadas publicadas");
+  if (R.every(r => typeof r.pendentes === "number")) { const c = R.filter(r => !r.pendentes).length; bloco(c + " de " + R.length, c === 1 ? "rodada completa, com os 18 setores" : "rodadas completas, com os 18 setores"); }
   bloco(String(crit.length), crit.length === 1 ? "rodada com alerta crítico" : "rodadas com alerta crítico");
   bloco(String(lac.length), lac.length === 1 ? "período sem medição" : "períodos sem medição");
   const l = $("gLista"); l.textContent = "";
@@ -485,12 +528,16 @@ function heroi(r) {
   const oc = t.central / lotTotal;
   $("hMedF").style.width = Math.min(100, oc * 100) + "%";
   $("hMed").setAttribute("aria-label", "Ocupação da avenida: " + P(oc));
-  $("hOcup").textContent = P(oc) + " da lotação das 18 quadras (" + N(lotTotal) + " pessoas)";
+  $("hOcup").textContent = P(oc) + " da lotação dos 18 setores (" + N(lotTotal) + " pessoas)";
+  const res = LADOS.map(L => [L, resumoDoLado(L, r)]);
+  $("hLados").textContent = res.map(([L, x]) => { const pil = pilotoDoLado(L.id, r); return L.nome + (pil ? ", piloto " + pil : "") + ": " + (x.cobertura < 0.005 ? "sem medição" : C100(x.central)); }).join(" · ");
+  const pend = res.flatMap(([, x]) => x.pendentes), medidos = res.reduce((n, [, x]) => n + x.medidos, 0);
+  $("hSet").textContent = medidos + " de " + N_SETORES + " medidos" + (pend.length ? " · rodada parcial, pendentes: " + pend.join(", ") : " · rodada completa");
   let a = D1(t.cobertura * 100) + "% da área";
   if (t.sem_medicao) a += ". " + t.sem_medicao + " quadrantes sem medição: " + r.motivos.join("; ") + ".";
   $("hArea").textContent = a;
   const serie = n => { const a = ((Dd.operacao || {}).aeronaves || []).find(x => x.apelido === n); return a && a.serie ? ", série " + a.serie : ""; };
-  $("hAero").textContent = (r.aeronaves || []).map(x => x.nome + " (" + x.faixa + serie(x.nome) + "), " + x.fotos + " fotos, câmera " + x.camera).join(" · ") || "–";
+  $("hAero").textContent = (r.aeronaves || []).map(x => { const pil = x.piloto || pilotoDoLado(/MASP/.test(x.faixa) ? "MASP" : "Al. Santos", r); return x.nome + (pil ? ", piloto " + pil : "") + " (" + x.faixa + serie(x.nome) + "), " + x.fotos + " fotos, câmera " + x.camera; }).join(" · ") || "–";
 }
 
 function alertas(r) {
@@ -500,31 +547,45 @@ function alertas(r) {
     const s = setor[a.setor], c = a.nivel === "critico" ? "crit" : "aten";
     const li = H("li", c, null, ul);
     const sl = H("span", "selo " + c, null, li); sl.innerHTML = ICO[c]; sl.appendChild(document.createTextNode(c === "crit" ? "Crítico" : "Atenção"));
-    H("span", "onde", nomeSetor(s) + " (" + s.lado + ")", li);
+    H("span", "onde", nomeSetor(s), li);
     let txt;
     if (a.tipo === "quadrantes") txt = a.n + (a.n === 1 ? " quadrante com" : " quadrantes com") + " 4 ou mais pessoas por m². Pior: " + a.pior + ", com " + D1(a.dens_max) + ".";
-    else txt = P(a.ocupacao) + " da lotação da quadra." + (a.nivel === "critico" ? " Pela planta, o acesso fecha e a via vira saída de emergência." : "");
+    else txt = P(a.ocupacao) + " da lotação do setor." + (a.nivel === "critico" ? " Pela planta, o acesso fecha e a via vira saída de emergência." : "");
     H("span", "oque", txt, li);
   }
 }
 
-function quadras(r) {
-  for (const [lado, alvo] of [["MASP", "sMasp"], ["Al. Santos", "sSantos"]]) {
-    const ol = $(alvo); ol.textContent = "";
-    Dd.mapa.setores.filter(s => s.lado === lado).sort((a, b) => a.s_ini - b.s_ini).forEach(s => {
-      const v = r.setores[s.id - 1], niv = v[8] === "critico" ? "crit" : v[8] === "atencao" ? "aten" : "";
+function setoresPorLado(r) {
+  const med = {}; for (const m of r.medicoes || []) med[m.setor] = m;
+  for (const L of LADOS) {
+    // cabeçalho do lado: piloto, drone, subtotal, andamento e pendentes
+    const x = resumoDoLado(L, r), cx = $(L.cab), pil = pilotoDoLado(L.id, r); cx.textContent = "";
+    H("h3", null, L.nome + " · " + x.ids.length + " setores", cx);
+    const q = H("div", "quem", null, cx); H("b", pil ? null : "vz", pil || "piloto a cadastrar", q); q.appendChild(document.createTextNode(" · " + x.drone));
+    const s2 = H("div", "sub2", null, cx);
+    if (x.cobertura < 0.005) H("b", null, "sem medição", s2);
+    else { H("b", null, C100(x.central), s2); H("span", null, "pessoas neste lado · entre " + C100(x.min) + " e " + C100(x.max), s2); }
+    const pr = H("div", "lprog", null, cx); pr.setAttribute("role", "img"); pr.setAttribute("aria-label", x.medidos + " de " + x.ids.length + " setores medidos");
+    H("span", null, null, pr).style.width = (100 * x.medidos / x.ids.length) + "%";
+    const an = H("div", "and", null, cx); H("b", null, x.medidos + " de " + x.ids.length, an); an.appendChild(document.createTextNode(" setores medidos" + (x.pendentes.length ? " · pendentes: " + x.pendentes.join(", ") : "")));
+    // os setores do lado
+    const ol = $(L.lista); ol.textContent = "";
+    for (const id of x.ids) {
+      const s = setor[id], v = r.setores[id - 1], niv = v[8] === "critico" ? "crit" : v[8] === "atencao" ? "aten" : "", m = med[id];
       const li = H("li", "st " + niv, null, ol);
-      H("span", "n", s.id, li);
-      H("span", "nome", s.trecho.replace(/R\. |Al\. |Av\. Prof\. |Av\. /g, "").replace(/\s*\(.*?\)/g, ""), li);
-      const semMed = v[5] < 0.005;                           // quadra sem nenhuma foto válida: "sem medição", nunca zero
+      H("span", "n", numSetor(id), li);
+      H("span", "nome", nomeSetor(s), li);
+      const semMed = v[5] < 0.005;                           // setor sem nenhuma foto válida: "sem medição", nunca zero
       const f = H("span", "fig", null, li); H("b", null, semMed ? "sem medição" : C10(v[0]), f); if (!semMed) f.appendChild(document.createTextNode(" · " + P(v[4])));
       const tr = H("span", "tr", null, li); tr.setAttribute("role", "img"); tr.setAttribute("aria-label", P(v[4]) + " da lotação");
       H("span", null, null, tr).style.width = Math.min(100, v[4] * 100) + "%"; H("i", null, null, tr);
       const ob = H("span", "obs", null, li);
+      if (m && m.situacao === "pendente") H("span", "selo neutro", "pendente: sem foto do setor", ob);
+      else if (m && m.hora) H("span", null, "medido às " + HMS(m.hora) + (m.situacao === "foto inteira" ? ", pela foto inteira" : ""), ob);
       if (niv) { const sl = H("span", "selo " + niv, null, ob); sl.innerHTML = ICO[niv]; sl.appendChild(document.createTextNode(niv === "crit" ? "Crítico: na lotação" : "Atenção: acima de 75%")); }
       if (v[6]) { const sl = H("span", "selo crit", null, ob); sl.innerHTML = ICO.crit; sl.appendChild(document.createTextNode(v[6] + (v[6] === 1 ? " quadrante com 4+ por m²" : " quadrantes com 4+ por m²"))); }
       if (!semMed && v[5] < 0.995) H("span", null, "medição parcial: " + P(v[5]) + " da área", ob);
-    });
+    }
   }
 }
 
@@ -560,7 +621,7 @@ function mapa(r) {
       if (!crit.has((q.col + 1) + "-" + q.lin) || q.col + 1 > c1) S("line", { x1: x + c, y1: y, x2: x + c, y2: y + h, class: "cr" }, sv);
     }
     S("line", { x1: 0, y1: topo + 3 * c, x2: (c1 - c0) * c, y2: topo + 3 * c, class: "eixo" }, sv);
-    for (const [lado, em] of [["MASP", true], ["Al. Santos", false]]) {       // ruas e numeros das quadras
+    for (const [lado, em] of [["MASP", true], ["Al. Santos", false]]) {       // ruas e números dos setores de cada lado
       const yT = em ? topo : topo + 6 * c, yRua = em ? 11 : alt - 4, yNum = em ? 27 : alt - 19;
       let fim = -99;
       for (const [s, nome] of m.ruas[lado]) {
@@ -572,7 +633,7 @@ function mapa(r) {
       for (const st of m.setores) if (st.lado === lado) {
         const a = Math.max(st.s_ini / 10, c0), b = Math.min(st.s_fim / 10, c1);
         if (b - a < 2.2) continue;
-        S("text", { x: ((a + b) / 2 - c0) * c, y: yNum, "text-anchor": "middle", class: "sn" }, sv).textContent = st.id;
+        S("text", { x: ((a + b) / 2 - c0) * c, y: yNum, "text-anchor": "middle", class: "sn" }, sv).textContent = numSetor(st.id);
       }
     }
     sv.addEventListener("pointermove", ev => dicaMapa(ev, r));
@@ -582,7 +643,7 @@ function mapa(r) {
 }
 function dicaMapa(ev, r) {
   const k = ev.target && ev.target.dataset ? ev.target.dataset.k : null; if (!k) return esconder();
-  const q = cel.get(k), v = info(q, r), ss = [...new Set(v.partes.map(p => p.setor))].map(i => "quadra " + i).join(" e ");
+  const q = cel.get(k), v = info(q, r), ss = listaSetores([...new Set(v.partes.map(p => p.setor))]);
   const linhas = v.medido
     ? [D1(v.dens) + " pessoas por m²", "cerca de " + N(v.pessoas) + " pessoas em " + N(q.area) + " m²", "Quadrante " + q.id + " · " + ss]
     : ["Sem medição", (r.motivos || []).join("; ") || "sem imagem válida", "Quadrante " + q.id + " · " + ss];
@@ -603,7 +664,7 @@ function tabelaQuadrantes(r) {
   const lista = [...cel.values()].map(q => ({ q, v: info(q, r) })).sort((a, b) => (b.v.medido ? b.v.dens : -1) - (a.v.medido ? a.v.dens : -1));
   for (const { q, v } of lista) {
     const tr = H("tr", null, null, tb);
-    H("td", null, q.id, tr); H("td", "e", [...new Set(v.partes.map(p => p.setor))].join(" e "), tr); H("td", null, N(q.area), tr);
+    H("td", null, q.id, tr); H("td", "e", listaSetores([...new Set(v.partes.map(p => p.setor))]), tr); H("td", null, N(q.area), tr);
     H("td", null, v.medido ? D1(v.dens) : "sem medição", tr); H("td", null, v.medido ? N(v.pessoas) : "–", tr);
   }
 }
@@ -633,7 +694,7 @@ function curva() {
     S("text", { x: (a + b) / 2, y: mg.t - 7, "text-anchor": "middle" }, sv).textContent = "fogos: sem voo";
   }
   S("line", { x1: mg.e, x2: W - mg.d, y1: Y(lotTotal), y2: Y(lotTotal), class: "rf" }, sv);
-  S("text", { x: W - mg.d, y: Y(lotTotal) - 6, "text-anchor": "end" }, sv).textContent = "Lotação das 18 quadras: " + N(lotTotal);
+  S("text", { x: W - mg.d, y: Y(lotTotal) - 6, "text-anchor": "end" }, sv).textContent = "Lotação dos 18 setores: " + N(lotTotal);
   const trechos = [[]];
   R.forEach((r, i) => { if (i && lacunaEntre(R[i - 1].hora, r.hora)) trechos.push([]); trechos[trechos.length - 1].push(r); });
   for (const tr of trechos) {
@@ -663,10 +724,10 @@ function historico() {
     tr.dataset.i = i; tr.tabIndex = 0;
     let v = "–";
     if (i) { const d = t.central - R[i - 1].total.central, p = R[i - 1].total.central ? d / R[i - 1].total.central * 100 : 0; v = (d >= 0 ? "+" : "−") + C100(Math.abs(d)) + " (" + (d >= 0 ? "+" : "−") + D1(Math.abs(p)) + "%)"; }
-    [r.n, HM(r.hora), C100(t.central), C100(t.min), C100(t.max), v, D1(t.cobertura * 100) + "%", t.criticos].forEach(x => H("td", null, x, tr));
+    [r.n, HM(r.hora), C100(t.central), C100(t.min), C100(t.max), v, typeof r.pendentes === "number" ? (N_SETORES - r.pendentes) + " de " + N_SETORES : "–", D1(t.cobertura * 100) + "%", t.criticos].forEach(x => H("td", null, x, tr));
     H("td", "e", r.situacao === "revisado" ? "Revisado" : "Preliminar", tr);
     const lac = i ? lacunaEntre(R[i - 1].hora, r.hora) : null;
-    if (lac) { const l = H("tr", "lac", null, tb), td = H("td", null, "Lacuna de medição das " + HM(lac.ini) + " às " + HM(lac.fim) + ". " + lac.motivo + ". Sem estimativa nesse período.", l); td.colSpan = 9; }
+    if (lac) { const l = H("tr", "lac", null, tb), td = H("td", null, "Lacuna de medição das " + HM(lac.ini) + " às " + HM(lac.fim) + ". " + lac.motivo + ". Sem estimativa nesse período.", l); td.colSpan = 10; }
   }
   const ul = $("revs"); ul.textContent = "";
   if (!(Dd.revisoes || []).length) H("li", null, "Nenhuma revisão registrada.", ul);
@@ -684,8 +745,9 @@ function fotos(r) {
     : "Nenhuma foto registrada nesta rodada.";
   for (const f of F) {
     const tr = H("tr", null, null, tb), ok = f.situacao === "usada";
-    H("td", "e", f.arq, tr); H("td", "e", f.aeronave, tr); H("td", null, f.hora, tr); H("td", "e", f.camera, tr);
-    H("td", null, f.altura + " m", tr); H("td", "e", f.quadras.join(", "), tr); H("td", null, ok ? N(f.cabecas) : "–", tr);
+    const pil = f.piloto || (f.lado ? pilotoDoLado(f.lado, r) : "");
+    H("td", "e", f.setor || "–", tr); H("td", "e", pil || "–", tr); H("td", "e", f.aeronave, tr); H("td", "e", f.arq, tr); H("td", null, f.hora, tr); H("td", "e", f.camera, tr);
+    H("td", null, f.altura + " m", tr); H("td", "e", listaSetores(f.quadras || []) || "–", tr); H("td", null, ok ? N(f.cabecas) : "–", tr);
     H("td", "e" + (ok ? "" : " ruim"), ok ? "Usada na contagem" : "Fora da conta: " + f.situacao, tr);
   }
 }

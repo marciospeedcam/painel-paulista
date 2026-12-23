@@ -17,6 +17,7 @@ export const CONFIG = {
   area_min_alerta: 25.0, // parte menor que isso conta na soma mas não dispara alerta sozinha (proposta)
 };
 const VISTO_INTEIRO = 0.98;   // acima disso a parte conta como vista por inteiro
+const BEM_VISTO = 0.85;       // projeção antiga, sem a conta de geometria: acima disso a foto disputa a parte como quem a viu inteira
 
 export const classe = densidade => Math.min(5, Math.floor(densidade + 0.5));
 
@@ -69,31 +70,66 @@ export function resumir(medidas, setores, cfg = CONFIG) {
   return { total, setores: por, alertas };
 }
 
-// Escolhe, para cada parte da planta, a melhor foto da rodada, e mede.
-// fotos: [{ id, s, t, proj: { idx, cab, vis } }]  (já contadas, com posição na planta)
-export function calcular(planta, fotos, cfg = CONFIG) {
-  const n = planta.partes.length;
-  const dono = new Array(n).fill(null), cab = new Float64Array(n), vis = new Float64Array(n), longe = new Float64Array(n).fill(Infinity);
+// Escolhe, para cada parte da planta, a foto que vale, e mede. Ninguém é contado duas vezes: cada parte usa uma foto só.
+// fotos:    [{ id, s, t, lado, setor, proj: { idx, cab, vis, int } }]  contadas e com posição na planta;
+//           lado = lado do piloto que tirou; setor = o setor pelo qual a foto vale (ausente numa foto "a mais")
+// inteiras: [{ id, setor, pessoas }]  foto sem GPS colocada num setor: a contagem da foto inteira vale pelo setor todo
+// opcoes.soComFoto: só entra na conta o setor que tem a foto dele. Setor sem foto fica pendente, sem medição, mesmo que
+//           apareça na foto de um vizinho.
+// Regra da escolha, em cada parte: o lado de cada piloto é medido pelas fotos dele. Primeiro a foto do próprio setor, se a
+// parte cabe inteira nela (proj.int, conta de geometria); depois outra foto do mesmo piloto em que ela caiba inteira; depois
+// a foto do mesmo piloto que vê mais da parte (pelo menos metade). A foto do outro piloto só entra onde as do piloto do lado
+// não conseguem medir. No empate, vale a que passou mais perto.
+export function calcular(planta, fotos, cfg = CONFIG, inteiras = [], opcoes = {}) {
+  const n = planta.partes.length, ladoDoSetor = {};
+  for (const s of planta.setores) ladoDoSetor[s.id] = s.lado;
+  const porInteira = new Map();
+  for (const x of inteiras) if (!porInteira.has(x.setor)) porInteira.set(x.setor, x);
+  const comFoto = new Set([...fotos.filter(f => f.setor).map(f => f.setor), ...porInteira.keys()]);
+  const pendente = id => Boolean(opcoes.soComFoto) && !comFoto.has(id);
+  const dono = new Array(n).fill(null), cab = new Float64Array(n), vis = new Float64Array(n), longe = new Float64Array(n).fill(Infinity), nota = new Float64Array(n).fill(-1);
   for (const f of fotos) {
     const p = f.proj;
     for (let k = 0; k < p.idx.length; k++) {
       const i = p.idx[k], parte = planta.partes[i];
+      if (pendente(parte.setor)) continue;
       const v = p.vis[k] >= VISTO_INTEIRO ? 1 : p.vis[k];
+      const vista = Math.min(1, p.vis[k]), mede = vista >= cfg.min_visivel;           // a foto consegue medir a parte?
+      const inteira = mede && (p.int ? p.int[k] === 1 : vista >= BEM_VISTO);
+      const meu = f.setor === parte.setor ? 2 : f.lado && f.lado === ladoDoSetor[parte.setor] ? 1 : 0;   // foto do setor, do mesmo piloto, ou do outro
+      const pontos = !mede ? vista : meu ? (inteira ? 40 + meu : 30 + vista) : (inteira ? 20 : 10 + vista);
       const dist = Math.hypot(parte.s - f.s, parte.t - f.t);
-      // vale a foto que vê a parte mais inteira; no empate, a que passou mais perto por cima dela
-      if (dono[i] === null || v > vis[i] + 1e-9 || (Math.abs(v - vis[i]) <= 1e-9 && dist < longe[i])) { dono[i] = f; cab[i] = p.cab[k]; vis[i] = v; longe[i] = dist; }
+      if (dono[i] === null || pontos > nota[i] + 1e-9 || (Math.abs(pontos - nota[i]) <= 1e-9 && dist < longe[i])) { dono[i] = f; cab[i] = p.cab[k]; vis[i] = v; longe[i] = dist; nota[i] = pontos; }
     }
   }
-  const medidas = [], porFoto = new Map(fotos.map(f => [f.id, { cabecas: 0, partes: 0, setores: new Set() }]));
+  // setor medido pela foto inteira: a densidade fica igual em todas as partes dele
+  const areaSetor = {};
+  for (const p of planta.partes) areaSetor[p.setor] = (areaSetor[p.setor] || 0) + p.area;
+  const medidas = [], porFoto = new Map([...fotos, ...inteiras].map(f => [f.id, { cabecas: 0, partes: 0, setores: new Set() }]));
+  const outro = {};                                  // por setor: área medida pela foto do outro piloto, e área medida
   for (let i = 0; i < n; i++) {
-    const p = planta.partes[i];
-    const m = dono[i] === null ? medir(p.quadrante, p.setor, p.area, null, 1, cfg) : medir(p.quadrante, p.setor, p.area, cab[i], vis[i], cfg);
+    const p = planta.partes[i], x = porInteira.get(p.setor);
+    let m;
+    if (x) { m = medir(p.quadrante, p.setor, p.area, x.pessoas * p.area / areaSetor[p.setor], 1, cfg); dono[i] = x; }
+    else m = dono[i] === null ? medir(p.quadrante, p.setor, p.area, null, 1, cfg, pendente(p.setor) ? 'setor sem foto' : '') : medir(p.quadrante, p.setor, p.area, cab[i], vis[i], cfg);
     medidas.push(m);
-    if (m.medido) { const x = porFoto.get(dono[i].id); x.cabecas += m.cabecas; x.partes++; x.setores.add(p.setor); }
+    if (m.medido) {
+      const u = porFoto.get(dono[i].id); u.cabecas += m.cabecas; u.partes++; u.setores.add(p.setor);
+      const o = outro[p.setor] || (outro[p.setor] = { deFora: 0, medida: 0 });
+      o.medida += p.area; if (dono[i].lado && dono[i].lado !== ladoDoSetor[p.setor]) o.deFora += p.area;
+    }
   }
-  const setores = {};
-  for (const s of planta.setores) setores[s.id] = { lotacao: s.lotacao };
-  return { medidas, resumo: resumir(medidas, setores, cfg), porFoto, dono };
+  const setores = {}, doOutroPiloto = {};
+  for (const s of planta.setores) { setores[s.id] = { lotacao: s.lotacao }; const o = outro[s.id]; doOutroPiloto[s.id] = o && o.medida ? o.deFora / o.medida : 0; }
+  return { medidas, resumo: resumir(medidas, setores, cfg), porFoto, dono, inteiras: porInteira, comFoto, doOutroPiloto };
+}
+
+// Subtotal de um grupo de setores (um lado da avenida, por exemplo), a partir do resumo da rodada.
+export function subtotal(resumo, ids) {
+  const t = { central: 0, minimo: 0, maximo: 0, cabecas: 0, area_medida: 0, area_total: 0, criticos: 0, atencao: 0 };
+  for (const id of ids) for (const k of Object.keys(t)) t[k] += resumo.setores[id][k];
+  t.cobertura = t.area_total ? t.area_medida / t.area_total : 0;
+  return t;
 }
 
 // ---- selo de integridade: SHA-256 do conteúdo da rodada, encadeado com o selo da rodada anterior.

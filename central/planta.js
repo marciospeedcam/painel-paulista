@@ -62,10 +62,15 @@ export function montarPlanta(mapa, geo) {
     }
   }
   const areaGrade = new Float32Array(partes.length), cs = new Float64Array(partes.length), ct = new Float64Array(partes.length);
+  const caixa = new Float32Array(partes.length * 4);           // por parte: s mínimo, s máximo, t mínimo, t máximo (o retângulo que a contém)
+  for (let k = 0; k < partes.length; k++) { caixa[4 * k] = caixa[4 * k + 2] = Infinity; caixa[4 * k + 1] = caixa[4 * k + 3] = -Infinity; }
   for (let j = 0; j < nt; j++) for (let i = 0; i < ns; i++) {
     const r = rotulo[j * ns + i];
     if (!r) continue;
     areaGrade[r - 1] += PASSO * PASSO; cs[r - 1] += (i + 0.5) * PASSO; ct[r - 1] += -T_MAX + (j + 0.5) * PASSO;
+    const o = 4 * (r - 1), s0 = i * PASSO, t0 = -T_MAX + j * PASSO;
+    if (s0 < caixa[o]) caixa[o] = s0; if (s0 + PASSO > caixa[o + 1]) caixa[o + 1] = s0 + PASSO;
+    if (t0 < caixa[o + 2]) caixa[o + 2] = t0; if (t0 + PASSO > caixa[o + 3]) caixa[o + 3] = t0 + PASSO;
   }
   partes.forEach((p, i) => { const n = areaGrade[i] / (PASSO * PASSO) || 1; p.s = cs[i] / n; p.t = ct[i] / n; });
 
@@ -158,7 +163,7 @@ export function montarPlanta(mapa, geo) {
   return {
     mapa, geo, partes, linhas, colunas, lado, comprimento, ns, nt, passo: PASSO, tMax: T_MAX, rotulo, areaGrade, gradeComFolga,
     paraXY, paraGps, xyParaEixo, eixoParaXY, sDeD, dDeS, azimuteEm, gpsParaPlanta, plantaParaGps,
-    setores: mapa.setores,
+    caixa, setores: mapa.setores,
   };
 }
 
@@ -252,10 +257,15 @@ export function projetar(planta, pose, red, tolerancia) {
     }
   }
   tocadas.sort((p, q) => p - q);
+  // A parte cabe inteira na foto? Conta de geometria: os quatro cantos do retângulo da parte caem dentro da imagem.
+  // (A fração "vis" vem da soma dos blocos e oscila uns 10% numa parte pequena; para escolher a foto vale a geometria.)
+  const dentro = (s, t) => { const [u, v] = pose.paraPixel(s, t); return u >= 0 && u <= pose.W && v >= 0 && v <= pose.H; };
+  const cabe = i => { const c = planta.caixa, o = 4 * i; return dentro(c[o], c[o + 2]) && dentro(c[o + 1], c[o + 2]) && dentro(c[o], c[o + 3]) && dentro(c[o + 1], c[o + 3]); };
   return {
     idx: tocadas,
     cab: tocadas.map(i => Math.round(cab[i] * 100) / 100),
     vis: tocadas.map(i => Math.round(Math.min(1, cob[i] / planta.areaGrade[i]) * 1000) / 1000),
+    int: tocadas.map(i => (cabe(i) ? 1 : 0)),
   };
 }
 
@@ -282,6 +292,34 @@ export function tracosNaFoto(planta, pose) {
     if (linha.length > 1) malha.push(linha);
   }
   return { quadras, malha };
+}
+
+// O setor de um lado em que cai a posição s (o mais próximo, se s estiver fora de todos).
+export function setorDoLado(planta, lado, s) {
+  let melhor = null, dist = Infinity;
+  for (const st of planta.setores) {
+    if (st.lado !== lado) continue;
+    const d = s < st.s_ini ? st.s_ini - s : s > st.s_fim ? s - st.s_fim : 0;
+    if (d < dist) { dist = d; melhor = st; }
+  }
+  return melhor;
+}
+
+// Rota de uma foto por setor: onde o drone para em cada setor, e se uma foto só cobre o setor na altura escolhida.
+// Setor comprido demais para uma foto ganha mais de um ponto. A proa atravessada deixa o lado maior da foto ao longo da avenida.
+export function rotaPorSetor(planta, altura, focal35) {
+  const f = focal35 || 24, ladoMaior = altura * DIAG_35MM * 0.8 / f, ladoMenor = ladoMaior * 0.75, FOLGA = 6;   // 3 m de sobra em cada ponta
+  const setores = planta.setores.map(st => {
+    const d0 = planta.dDeS(st.s_ini), d1 = planta.dDeS(st.s_fim), comprimento = d1 - d0, t = st.lado === 'MASP' ? 12.5 : -12.5;
+    const n = Math.max(1, Math.ceil((comprimento + FOLGA) / ladoMaior));
+    const pontos = [];
+    for (let k = 0; k < n; k++) {
+      const d = d0 + (k + 0.5) * comprimento / n, [x, y] = planta.eixoParaXY(d, t), [lat, lon] = planta.paraGps(x, y);
+      pontos.push({ lat, lon, proa: (planta.azimuteEm(d) + 270) % 360 });
+    }
+    return { id: st.id, lado: st.lado, comprimento, cabe: n === 1, fotos: n, cobre: Math.min(1, ladoMaior / (comprimento + FOLGA)), alturaParaCaber: (comprimento + FOLGA) * f / (DIAG_35MM * 0.8), pontos };
+  });
+  return { setores, ladoMaior, ladoMenor, cabeca: 0.2 / (ladoMaior / 5280) };
 }
 
 // Pontos sugeridos para a rota de cada drone: n pontos por lado, no meio da faixa de público.
