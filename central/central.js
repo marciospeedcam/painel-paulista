@@ -4,10 +4,10 @@
 import { lerFoto, distanciaKm } from './fotos.js';
 import { Motor } from './motor.js';
 import { temChave, guardarChave, testar, gravarJson, lerJson, gravarArquivos } from './publicar.js';
-import { carregarPlanta, poseDaFoto, reduzir, projetar, tracosNaFoto, rotaPorSetor, setorDoLado, ondeFica, ladrilhosDaArea, DIAG_35MM } from './planta.js';
+import { carregarPlanta, poseDaFoto, reduzir, projetar, tracosNaFoto, rotaPorSetor, setorDoLado, ondeFica, ladrilhosDaArea, aberturaDaLente, CAMERAS } from './planta.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor } from './rodada.js';
 
-const VERSAO = '0.7.0';
+const VERSAO = '0.7.1';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -52,6 +52,8 @@ const PADRAO = {
   tipo: 'teste',                 // 'teste' ou 'oficial': vai junto com cada rodada publicada
   sozinho: false,                // publicar sozinho quando a rodada estiver completa
   altura_rota: 120,              // altura de voo usada na tabela de pontos
+  camera: 'mavic3',              // câmera dos drones, para a tabela de pontos e o tempo; muda sozinha com as fotos, até alguém escolher à mão
+  cameraEscolhida: false,
   tempo_rodada: 5,               // minutos: tempo máximo combinado para contar as 18 fotos de uma rodada
   rapida: false,                 // contagem rápida: menos detalhe, para a rodada caber no tempo
   filtro: true,                  // filtro de presença: a contagem só vale onde o motor reconhece gente (tira sombra, telhado, brita)
@@ -86,6 +88,7 @@ function arrumarCfg(c) {
   n.aeronaves.forEach((a, i) => { const v = (c.aeronaves || [])[i] || {}; if (typeof v.modelo === 'string') a.modelo = v.modelo; a.serie = String(v.serie || ''); });
   n.tempo_rodada = numero(c.tempo_rodada, [1, 60], 5);
   n.rapida = c.rapida === true;
+  n.camera = CAMERAS[c.camera] ? c.camera : PADRAO.camera; n.cameraEscolhida = c.cameraEscolhida === true;
   n.filtro = c.filtro !== false;
   n.v = 5;
   return n;
@@ -215,9 +218,9 @@ const motor = new Motor(e => {
 // setor, contando só os ladrilhos que tocam a área de público, como na operação.
 const memoLadrilhos = new Map();
 function ladrilhosPorFoto(altura, padrao) {
-  const chave = [altura, padrao, cfg.encaixe.folga, Boolean(planta), SEM_ATALHO].join('|');
+  const chave = [altura, padrao, cfg.camera, cfg.encaixe.folga, Boolean(planta), SEM_ATALHO].join('|');
   if (memoLadrilhos.has(chave)) return memoLadrilhos.get(chave);
-  const W = 5280, H = 3956, gsd = altura * DIAG_35MM * 0.8 / (24 * W);
+  const c = CAMERAS[cfg.camera], W = c.largura, H = c.altura, gsd = altura * aberturaDaLente(c) / W;
   let fator = Math.max(1, Math.min(3.3, padrao / gsd));
   if (Math.abs(fator - 1) < 0.04) fator = 1;
   let media = Math.ceil(W / fator / NUCLEO_MOTOR) * Math.ceil(H / fator / NUCLEO_MOTOR);
@@ -225,7 +228,7 @@ function ladrilhosPorFoto(altura, padrao) {
     let soma = 0;
     for (const st of planta.setores) {
       const sm = (st.s_ini + st.s_fim) / 2, [lat, lon] = planta.plantaParaGps(sm, st.lado === 'MASP' ? 12.5 : -12.5);
-      const pose = poseDaFoto(planta, { latitude: lat, longitude: lon, altura_rel_m: altura, focal_35mm: 24, largura: W, altura: H, camera_inclinacao: -90, camera_direcao: (planta.azimuteEm(planta.dDeS(sm)) + 270) % 360 }, {});
+      const pose = poseDaFoto(planta, { ...c, latitude: lat, longitude: lon, altura_rel_m: altura, camera_inclinacao: -90, camera_direcao: (planta.azimuteEm(planta.dDeS(sm)) + 270) % 360 }, {});
       soma += ladrilhosDaArea(planta, pose, W, H, fator, NUCLEO_MOTOR, cfg.encaixe.folga + SOBRA_LADRILHO).total;
     }
     media = soma / planta.setores.length;
@@ -248,7 +251,7 @@ function textoVelocidade(e) {
   const ganha = outra.rodada < 0.95 * agora.rodada;             // a contagem rápida só ajuda em foto com mais detalhe que 2,7 cm por ponto (voo abaixo de uns 100 m)
   let aviso = '';
   if (!cabe) {
-    aviso = `Neste computador, contar as 18 fotos de uma rodada leva cerca de ${minTxt(agora.rodada)} minutos (${tempoTxt(agora.porFoto)} por foto de 20 megapixels, voando a ${int(h)} m${cfg.rapida ? ', já na contagem rápida' : ''}). O combinado é no máximo ${int(cfg.tempo_rodada)} minutos por rodada. `
+    aviso = `Neste computador, contar as 18 fotos de uma rodada leva cerca de ${minTxt(agora.rodada)} minutos (${tempoTxt(agora.porFoto)} por foto do ${CAMERAS[cfg.camera].nome}, voando a ${int(h)} m${cfg.rapida ? ', já na contagem rápida' : ''}). O combinado é no máximo ${int(cfg.tempo_rodada)} minutos por rodada. `
       + (!cfg.rapida && ganha && outra.rodada <= cfg.tempo_rodada ? `Com a contagem rápida ligada (aba Cadastro) a rodada leva cerca de ${minTxt(outra.rodada)} minutos.`
         : e.modo === 'wasm' ? 'Este navegador não liberou a placa de vídeo: use o Chrome ou o Edge atualizados, num computador com placa de vídeo.'
           : !cfg.rapida && ganha ? `Mesmo com a contagem rápida seriam cerca de ${minTxt(outra.rodada)} minutos.` : 'Este computador não dá conta da rodada no tempo combinado.');
@@ -338,7 +341,7 @@ function escalaDaFoto(f) {
   if (!lado) return { fator: 1, gsd: 0, h: 0, origem: 'sem dados' };
   const daFoto = d.altura_rel_m !== null && d.altura_rel_m !== undefined && d.altura_rel_m + cfg.encaixe.decolagem > 5;
   const h = daFoto ? d.altura_rel_m + cfg.encaixe.decolagem : cfg.altura_rota;
-  const gsd = h * DIAG_35MM * 0.8 / ((d.focal_35mm || 24) * lado);
+  const gsd = h * aberturaDaLente(d) / lado;
   // fator: por quanto a foto é reduzida antes de contar. Foto com mais detalhe que o padrão (voo baixo, lente fechada) é reduzida.
   // Foto com menos detalhe (voo alto, cópia reduzida) é contada como está: ampliar triplicaria o tempo de contagem. Ela sai com aviso.
   const alvo = gsdPadrao() / gsd;
@@ -617,14 +620,16 @@ async function importar(lista, origem, destino) {
     escolhidas: todos.length, novas: 0, repetidas: 0, reabertas: 0, ignoradas: todos.length - arqs.length, semDados: 0, bytes: 0, fim: null,
   };
   const refaz = destino ? null : refazendo();    // rodada reiniciada há pouco: estas fotos refazem essa rodada
-  const antiga = destino && destino.troca ? destino.troca : null; let trocada = null, mesma = false;
+  const antiga = destino && destino.troca ? destino.troca : null, lidas = []; let trocada = null, mesma = false;
   for (const [i, a] of arqs.entries()) {
     carga({ titulo: 'Lendo o cartão', feito: i, total: arqs.length, detalhe: `Foto ${i + 1} de ${arqs.length}: ${a.name}` });
     let d = null;
     try { d = await lerFoto(a); } catch { /* arquivo ilegível: conta como ignorado */ }
     if (!d) { lote.ignoradas++; continue; }
+    lidas.push(d);
     const ja = d.sha256 && fotos.find(f => f.d.sha256 === d.sha256);
     if (ja) {
+      if (d.quando !== null && ja.d.data_hora === d.data_hora && ja.d.quando !== d.quando) { ja.d.quando = d.quando; ja.d.fuso = d.fuso; }      // importada antes da versão 0.7.1, sem o fuso do drone
       const fechada = !ja.arq;
       if (fechada) { ja.arq = a; if (ja.situacao === 'sem-arquivo') ja.situacao = CELULAR ? 'espera' : 'fila'; }
       if (antiga) {                                // troca de foto por uma que já estava no histórico: ela passa a valer por este setor
@@ -668,12 +673,22 @@ async function importar(lista, origem, destino) {
   lote.resumo = resumo.join(', ');
   if (antiga) lote.resumo = mesma ? 'a foto escolhida é a mesma que já vale pelo setor: nada mudou' : trocada ? `foto do setor ${nomeSetor(destino.setor)} trocada: saiu ${antiga.d.arquivo}, entrou ${trocada.d.arquivo}` : lote.resumo;
   $('fotosSub').textContent = lote.resumo + '. Toque numa foto para ver os dados dela.';
+  seguirCamera(lidas);
   salvarHist(); organizar(); desenhar(); desenharDetalhe(); desenharCadastroAchadas(); fazerMiniaturas();
   const paraContar = fotos.some(f => f.situacao === 'fila' && !f.descartada && f.arq);
   if (!paraContar) {
     lote.fim = lote.fim || Date.now(); salvarHist(); desenharCartoes();
     carga({ titulo: CELULAR ? 'Cartão lido' : 'Cartão carregado', feito: 1, total: 1, fim: true, detalhe: `Cartão ${lote.id}: ${lote.resumo}.` + (CELULAR ? ' Toque numa foto para contar.' : '') });
   } else processarFila();
+}
+
+// A câmera da tabela de pontos e do tempo de contagem segue a das fotos importadas, até alguém escolher à mão no Cadastro.
+const cameraDe = d => Object.keys(CAMERAS).find(k => (d.modelo || '').toUpperCase() === CAMERAS[k].modelo.toUpperCase()) || '';
+function seguirCamera(lidas) {
+  const achou = lidas.map(cameraDe).filter(Boolean).pop();
+  if (!achou || achou === cfg.camera || cfg.cameraEscolhida) return;
+  cfg.camera = achou; salvarCfg(); $('cadCamera').value = achou; desenharRota();
+  if (motor.estado.fase === 'pronto') motor.muda({});
 }
 
 async function fazerMiniaturas() {
@@ -920,7 +935,7 @@ async function desenharDetalhe() {
   if (f.situacao === 'contada' && MOTOR_V && f.motorV !== MOTOR_V) avisos.unshift('Contada com o motor antigo. Para usar o motor atual, toque em "Contar esta foto de novo"' + (f.arq ? '.' : ' (antes, importe a foto de novo).'));
   if (f.situacao === 'contada' && f.filtro && (f.semFiltro || 0) >= 30 && (f.semFiltro - f.pessoas) >= 0.25 * f.semFiltro) avisos.push(`O filtro de presença tirou ${int(f.semFiltro - f.pessoas)} de ${int(f.semFiltro)} nesta foto: é o que o motor contava em sombra, árvore, telhado ou chão. Se nesta foto havia mesmo esse tanto de gente, corrija o número à mão (ou desligue o filtro no Cadastro e conte de novo).`);
   if (f.situacao === 'contada' && f.escala && f.escala.origem === 'cadastro') avisos.push(`A foto não traz a altura de voo: a contagem usou a altura do Cadastro (${int(f.escala.h)} m). Se ela foi tirada de outra altura, acerte a altura no Cadastro e conte de novo.`);
-  if (f.situacao === 'contada' && f.escala && f.escala.rapida) avisos.push('Contada no modo de contagem rápida: com menos detalhe, o motor deixa passar mais gente isolada. Em multidão o total muda pouco. Confira as marcações.');
+  if (f.situacao === 'contada' && f.escala && f.escala.rapida) avisos.push('Contada no modo de contagem rápida: com menos detalhe, o motor deixa passar mais gente isolada. No teste com multidão o total saiu 13% menor. Se der tempo, use a contagem completa.');
   if (f.situacao === 'contada' && f.escala && f.escala.cm >= 2.3) avisos.push(`Pouco detalhe para contar gente espalhada: cada ponto desta foto cobre ${dec(f.escala.cm)} cm de chão (o motor trabalha bem até 2 cm), e uma pessoa ocupa poucos pontos. Nessa escala o motor deixa passar gente isolada e pode tomar luz ou enfeite por gente. Voe entre 60 e 70 m e importe o arquivo original do cartão, não uma cópia reduzida. Confira as marcações.`);
   $('detAvisos').innerHTML = avisos.map(a => `<li>${esc(a)}</li>`).join('');
   const expo = d.exposicao_s ? (d.exposicao_s >= 1 ? d.exposicao_s + ' s' : '1/' + Math.round(1 / d.exposicao_s) + ' s') : '';
@@ -1131,7 +1146,7 @@ function marcarSalvo(ok) {
 }
 function desenharCadastro() {
   $('cadEmpresa').value = cfg.empresa; $('cadEvento').value = cfg.evento; $('cadContratante').value = cfg.contratante;
-  $('cadTipo').value = cfg.tipo; $('cadSozinho').checked = cfg.sozinho; $('cadAlturaRota').value = cfg.altura_rota; $('cadRapida').checked = cfg.rapida; $('cadFiltro').checked = cfg.filtro;
+  $('cadTipo').value = cfg.tipo; $('cadSozinho').checked = cfg.sozinho; $('cadAlturaRota').value = cfg.altura_rota; $('cadCamera').value = cfg.camera; $('cadRapida').checked = cfg.rapida; $('cadFiltro').checked = cfg.filtro;
   for (const k of Object.keys(LIMITES)) $('enc-' + k).value = String(cfg.encaixe[k]).replace('.', ',');
   $('cadEquipe').innerHTML = '<tr><th>Função</th><th>Nome completo</th><th>Registro ou observação (opcional)</th></tr>' + cfg.equipe.map((p, i) =>
     `<tr><td>${esc(p.funcao)}</td><td><input type="text" data-eq="${i}|nome" value="${esc(p.nome)}" aria-label="Nome: ${esc(p.funcao)}" autocomplete="off"></td>
@@ -1141,19 +1156,25 @@ function desenharCadastro() {
      <td><input type="text" data-ae="${i}|serie" value="${esc(a.serie)}" aria-label="Número de série: ${esc(a.apelido)}" autocomplete="off" spellcheck="false"></td></tr>`).join('');
   desenharCadastroAchadas(); desenharRota();
 }
+// Modelo que as fotos daquela série mostram, quando é diferente do cadastro. Só o Mavic 4 Pro tem câmera que identifica o modelo sozinha.
+function modeloDasFotos(a) {
+  const s = a.serie.trim(), nome = 'DJI ' + CAMERAS.mavic4.nome;
+  return s && !/mavic\s*4/i.test(a.modelo) && fotos.some(f => chaveDrone(f) === s && cameraDe(f.d) === 'mavic4') ? nome : '';
+}
 function desenharCadastroAchadas() {
   const vistas = [...new Set(fotos.map(chaveDrone).filter(k => temSerie(k) && !cadastrada(k) && !deTeste(k)))];
   const livres = cfg.aeronaves.filter(a => !a.serie.trim());
   $('cadAchadas').innerHTML = vistas.map(s =>
     `<div class="linha"><span class="nota">Série lida nas fotos e ainda fora do cadastro: <b>${esc(s)}</b>.</span>` +
     (livres.length ? '<span class="nota">Ela é:</span>' + livres.map(a => `<button type="button" class="bt" data-cadastrar="${esc(s)}|${esc(a.apelido)}">${esc(a.apelido)}</button>`).join('') : '<span class="nota">Para usar, troque o número de série de uma aeronave acima.</span>') + '</div>').join('');
+  $('cadAchadas').innerHTML += cfg.aeronaves.filter(modeloDasFotos).map(a => `<div class="linha"><span class="nota">As fotos da série <b>${esc(a.serie)}</b> são de um <b>${esc(modeloDasFotos(a))}</b>, e no cadastro ${esc(a.apelido)} está como ${esc(a.modelo || 'sem modelo')}.</span><button type="button" class="bt" data-modelo="${esc(a.apelido)}">Corrigir o modelo</button></div>`).join('');
 }
 // Uma foto por setor na altura escolhida: quanto da área de público fica medida? (faz a conta com fotos imaginárias no meio de cada setor)
 function coberturaUmaPorSetor(altura) {
-  const W = 5280, H = 3956, w8 = W / 8, h8 = Math.ceil(H / 8);
+  const c = CAMERAS[cfg.camera], W = c.largura, H = c.altura, w8 = Math.ceil(W / 8), h8 = Math.ceil(H / 8);
   const fs = planta.setores.map((st, k) => {
     const s = (st.s_ini + st.s_fim) / 2, [lat, lon] = planta.plantaParaGps(s, st.lado === 'MASP' ? 12.5 : -12.5);
-    const pose = poseDaFoto(planta, { latitude: lat, longitude: lon, altura_rel_m: altura, focal_35mm: 24, largura: W, altura: H, camera_inclinacao: -90, camera_direcao: (planta.azimuteEm(planta.dDeS(s)) + 270) % 360 }, {});
+    const pose = poseDaFoto(planta, { ...c, latitude: lat, longitude: lon, altura_rel_m: altura, camera_inclinacao: -90, camera_direcao: (planta.azimuteEm(planta.dDeS(s)) + 270) % 360 }, {});
     return { id: k + 1, s: pose.s, t: pose.t, lado: st.lado, setor: st.id, proj: projetar(planta, pose, reduzir(new Float32Array(w8 * h8), w8, h8, pose.gsd), cfg.encaixe.folga) };
   });
   const res = calcular(planta, fs, CONFIG, [], { soComFoto: true }).resumo;
@@ -1162,8 +1183,8 @@ function coberturaUmaPorSetor(altura) {
 // Rota de uma foto por setor: pontos de cada piloto e o quanto a altura escolhida cobre.
 function desenharRota() {
   if (!planta) { $('rotaTxt').textContent = 'A planta ainda não foi carregada.'; $('rotaTab').innerHTML = ''; return; }
-  const h = cfg.altura_rota, r = rotaPorSetor(planta, h, 24), cob = coberturaUmaPorSetor(h);
-  $('rotaTxt').textContent = `A ${int(h)} m de altura, com a lente de 24 mm e a aeronave atravessada na avenida, cada foto cobre ${int(r.ladoMaior)} × ${int(r.ladoMenor)} m, e a cabeça de uma pessoa fica com cerca de ${dec(r.cabeca, 0)} pontos na foto. Com uma foto no meio de cada setor (18 por rodada), ${pct(cob.total)} da área de público fica medida.` +
+  const h = cfg.altura_rota, r = rotaPorSetor(planta, h, CAMERAS[cfg.camera]), cob = coberturaUmaPorSetor(h);
+  $('rotaTxt').textContent = `A ${int(h)} m de altura, com a câmera do ${CAMERAS[cfg.camera].nome} (${CAMERAS[cfg.camera].lente} mm) e a aeronave atravessada na avenida, cada foto cobre ${int(r.ladoMaior)} × ${int(r.ladoMenor)} m, e a cabeça de uma pessoa fica com cerca de ${dec(r.cabeca, 0)} pontos na foto. Com uma foto no meio de cada setor (18 por rodada), ${pct(cob.total)} da área de público fica medida.` +
     (cob.parciais.length ? ` Ficam com um pedaço sem medição: ${cob.parciais.map(p => `${nomeSetor(p.id)} (${Math.round(p.cobertura * 100)}% medido)`).join(', ')}.` : ' Todos os setores ficam cobertos por inteiro.');
   $('rotaAviso').hidden = cob.total >= 0.985;
   $('rotaAviso').textContent = 'Nesta altura, uma foto por setor deixa parte da avenida sem medição. Para fechar: voar mais alto (quem manda na altura é a autorização de voo) ou tirar as fotos a mais que a tabela mostra nos setores compridos. O aplicativo junta as fotos sem contar ninguém duas vezes.';
@@ -1584,7 +1605,13 @@ document.addEventListener('click', e => {
   if (cad) {
     const [serie, apelidoAlvo] = cad.dataset.cadastrar.split('|');
     const a = cfg.aeronaves.find(a => a.apelido === apelidoAlvo && !a.serie.trim());
-    if (a) { a.serie = serie; desenharCadastro(); mudouCadastro(); }
+    if (a) { a.serie = serie; const m4 = modeloDasFotos(a); if (m4) a.modelo = m4; desenharCadastro(); mudouCadastro(); }
+    return;
+  }
+  const mod = e.target.closest('[data-modelo]');
+  if (mod) {                                     // o modelo do cadastro não é o que as fotos mostram: corrigir com um toque
+    const a = cfg.aeronaves.find(a => a.apelido === mod.dataset.modelo), m4 = a && modeloDasFotos(a);
+    if (m4) { a.modelo = m4; desenharCadastro(); mudouCadastro(); }
     return;
   }
   const falta = e.target.closest('[data-setor]');
@@ -1666,6 +1693,7 @@ $('cadTipo').onchange = e => { cfg.tipo = e.target.value === 'oficial' ? 'oficia
 $('cadSozinho').onchange = e => { cfg.sozinho = e.target.checked; mudouCadastro(); };
 $('cadRapida').onchange = e => { cfg.rapida = e.target.checked; mudouCadastro(); if (motor.estado.fase === 'pronto') motor.muda({}); };
 $('cadFiltro').onchange = e => { cfg.filtro = e.target.checked; mudouCadastro(); desenhar(); desenharDetalhe(); };
+$('cadCamera').onchange = e => { cfg.camera = CAMERAS[e.target.value] ? e.target.value : 'mavic3'; cfg.cameraEscolhida = true; mudouCadastro(); if (motor.estado.fase === 'pronto') motor.muda({}); };
 $('cadAlturaRota').onchange = e => { cfg.altura_rota = numero(e.target.value, [30, 150], 120); e.target.value = cfg.altura_rota; mudouCadastro(); if (motor.estado.fase === 'pronto') motor.muda({}); };
 for (const k of Object.keys(LIMITES)) $('enc-' + k).onchange = e => { cfg.encaixe[k] = numero(e.target.value, LIMITES[k], PADRAO.encaixe[k]); e.target.value = String(cfg.encaixe[k]).replace('.', ','); mudouCadastro(true); };
 $('btSalvarCad').onclick = () => marcarSalvo(salvarCfg());

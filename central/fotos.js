@@ -164,6 +164,16 @@ export async function lerFoto(arquivo) {
     f.voo_direcao = num(d.FlightYawDegree);
     if (f.latitude === null) { f.latitude = num(d.GpsLatitude); f.longitude = num(d.GpsLongitude || d.GpsLongtitude); }
   }
+  // Fuso: quando a câmera não grava o fuso no lugar padrão, ele vem na data do bloco do fabricante (o Mavic 4 Pro do voo de teste
+  // estava em +08:00, e a hora aparecia 11 horas adiantada). Se a hora do arquivo mostrar que o relógio era o de Brasília, vale Brasília.
+  if (!f.fuso && r.xmp) {
+    const c = /xmp:CreateDate\s*=\s*"(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(Z|[+-]\d{2}:?\d{2})"/.exec(r.xmp);
+    if (c && f.data_hora === `${c[1]}:${c[2]}:${c[3]} ${c[4]}`) {
+      const zona = c[5] === 'Z' ? '+00:00' : c[5], daqui = instante(f.data_hora, '-03:00'), perto = Math.abs((arquivo.lastModified || 0) - daqui) < 5 * 60000;
+      if (!perto) f.fuso = zona;
+      if (!perto && instante(f.data_hora, zona) !== daqui) f.avisos.push(`relógio do drone no fuso ${zona}: a hora foi convertida para a de Brasília`);
+    }
+  }
   f.quando = instante(f.data_hora, f.fuso);
   f.tem_dados = Boolean(f.modelo || f.serie_aeronave || f.latitude !== null);
   if (!f.tem_dados) {

@@ -10,6 +10,8 @@ Componentes de terceiros usados nesta página:
   fotos de drone dos conjuntos de exemplo do OpenDroneMap bellus, aukerman, caliterra e seneca (CC0, domínio público),
   dos conjuntos sheffield cross (domínio público) e sheffield park 1 (licença BSD de 2 cláusulas, © 2017 Piero Toffanin),
   e fotos de teste da própria MKAS Drone. https://github.com/OpenDroneMap · https://github.com/pierotofy
+  Na versão 4 do motor, as fotos de dia do voo de teste da MKAS Drone serviram para acertar quando a camada fecha,
+  não para treinar.
   A base pública de pesquisa VisDrone2019-DET e fotos de exemplo de multidão foram usadas só para medir o resultado,
   não para treinar.
 - ONNX Runtime Web 1.31.1 (pasta ort/). Microsoft. Licença MIT. https://github.com/microsoft/onnxruntime

@@ -6,6 +6,21 @@ const PASSO = 0.5;                 // metros por célula da grade de rótulos
 const T_MAX = 30;                  // a malha de quadrantes vai de t = +30 a t = -30
 const RAD = Math.PI / 180;
 export const DIAG_35MM = 43.2666;         // diagonal do quadro de 35 mm, em milímetros
+
+// Câmeras que o sistema conhece, para a tabela de pontos e o tempo de contagem (tamanho da foto normal, de 20 ou 25 megapixels).
+export const CAMERAS = {
+  mavic3: { nome: 'Mavic 3 Pro', lente: 24, largura: 5280, altura: 3956, focal_35mm: 24, modelo: 'L2D-20c' },
+  mavic4: { nome: 'Mavic 4 Pro', lente: 28, largura: 6144, altura: 4096, focal_35mm: 28, modelo: 'L3D-100c' },
+};
+// O quanto a câmera abre: metros de chão que o lado maior da foto cobre para cada metro de altura.
+// Mavic 4 Pro (câmera L3D-100c, foto 3:2): vale o ângulo do fabricante (72° na diagonal) e a lente gravada na foto (14,45 mm num sensor
+// de 17,3 mm); pela distância equivalente (28 mm num quadro 4:3) a conta daria 3% a mais. As outras: distância equivalente, quadro 4:3.
+const ABERTURA_M4 = 1.203;
+export function aberturaDaLente(d) {
+  const f = d.focal_35mm || 24, W = Math.max(d.largura || 0, d.altura || 0), H = Math.min(d.largura || 0, d.altura || 0);
+  if (/L3D-100c/i.test(d.modelo || '') && Math.abs(f - 28) < 1) { const forma = H ? W / H : 1.5; return forma < 1.45 ? ABERTURA_M4 / 1.5 * forma : ABERTURA_M4; }
+  return DIAG_35MM * 0.8 / f;
+}
 export const TOLERANCIA_PADRAO = 5; // metros de folga na lateral, para o erro do GPS não tirar gente da borda
 
 export async function carregarPlanta(base) {
@@ -192,7 +207,7 @@ export function poseDaFoto(planta, d, ajuste) {
   const fora = 90 + incl;                                   // graus fora do prumo
   if (Math.abs(fora) > 20) return { ok: false, motivo: 'câmera inclinada demais para medir' };
   const W = d.largura, H = d.altura;
-  const gsd = h * DIAG_35MM * 0.8 / (d.focal_35mm * Math.max(W, H));   // metros por pixel (sensor 4:3, corte mantém o lado maior)
+  const gsd = h * aberturaDaLente(d) / Math.max(W, H);   // metros por pixel
   const psi = (giro + (aj.giro || 0)) * RAD, cos = Math.cos(psi), sin = Math.sin(psi);
   const frente = h * Math.tan(fora * RAD);                  // câmera um pouco fora do prumo: o centro da foto anda para a frente
   const [x0, y0] = planta.paraXY(d.latitude, d.longitude);
@@ -331,8 +346,8 @@ export function setorDoLado(planta, lado, s) {
 
 // Rota de uma foto por setor: onde o drone para em cada setor, e se uma foto só cobre o setor na altura escolhida.
 // Setor comprido demais para uma foto ganha mais de um ponto. A proa atravessada deixa o lado maior da foto ao longo da avenida.
-export function rotaPorSetor(planta, altura, focal35) {
-  const f = focal35 || 24, ladoMaior = altura * DIAG_35MM * 0.8 / f, ladoMenor = ladoMaior * 0.75, FOLGA = 6;   // 3 m de sobra em cada ponta
+export function rotaPorSetor(planta, altura, camera) {
+  const c = camera || CAMERAS.mavic3, abre = aberturaDaLente(c), ladoMaior = altura * abre, ladoMenor = ladoMaior * c.altura / c.largura, FOLGA = 6;   // 3 m de sobra em cada ponta
   const setores = planta.setores.map(st => {
     const d0 = planta.dDeS(st.s_ini), d1 = planta.dDeS(st.s_fim), comprimento = d1 - d0, t = st.lado === 'MASP' ? 12.5 : -12.5;
     const n = Math.max(1, Math.ceil((comprimento + FOLGA) / ladoMaior));
@@ -341,9 +356,9 @@ export function rotaPorSetor(planta, altura, focal35) {
       const d = d0 + (k + 0.5) * comprimento / n, [x, y] = planta.eixoParaXY(d, t), [lat, lon] = planta.paraGps(x, y);
       pontos.push({ lat, lon, proa: (planta.azimuteEm(d) + 270) % 360 });
     }
-    return { id: st.id, lado: st.lado, comprimento, cabe: n === 1, fotos: n, cobre: Math.min(1, ladoMaior / (comprimento + FOLGA)), alturaParaCaber: (comprimento + FOLGA) * f / (DIAG_35MM * 0.8), pontos };
+    return { id: st.id, lado: st.lado, comprimento, cabe: n === 1, fotos: n, cobre: Math.min(1, ladoMaior / (comprimento + FOLGA)), alturaParaCaber: (comprimento + FOLGA) / abre, pontos };
   });
-  return { setores, ladoMaior, ladoMenor, cabeca: 0.2 / (ladoMaior / 5280) };
+  return { setores, ladoMaior, ladoMenor, cabeca: 0.2 / (ladoMaior / c.largura) };
 }
 
 // Pontos sugeridos para a rota de cada drone: n pontos por lado, no meio da faixa de público.

@@ -7,7 +7,6 @@
 import * as ort from './ort/ort.webgpu.min.mjs';
 
 const MEDIA = [0.485, 0.456, 0.406], DESVIO = [0.229, 0.224, 0.225];
-const COR_MEDIA = 'rgb(124,116,104)';      // vira zero depois de normalizar: serve de moldura neutra na borda da foto
 const NUCLEO = 512, MARGEM = 64;           // em pixels, múltiplos de 16
 let CEL = 8;                               // pontos da imagem (na escala padrão) em cada célula do mapa: vem de motor.json
 let manifesto = null;
@@ -133,6 +132,24 @@ async function iniciar(op) {
 
 const teto16 = v => Math.ceil(v / 16) * 16;
 
+// Completa a moldura do ladrilho, na borda da foto, com o espelho da própria foto. Até a versão 0.7.0 a moldura era lisa, e a
+// rede inventava gente nas primeiras linhas da foto. A foto ocupa as colunas l..r-1 e as linhas t..b-1 do ladrilho.
+function espelhar(px, tw, th, l, t, r, b) {
+  if (l === 0 && t === 0 && r === tw && b === th) return;
+  const w = r - l, h = b - t, u = new Uint32Array(px.buffer, px.byteOffset, tw * th);
+  const volta = (i, n) => { if (n === 1) return 0; const p = 2 * (n - 1); i = ((i % p) + p) % p; return i < n ? i : p - i; };
+  for (let y = t; y < b; y++) {
+    const o = y * tw;
+    for (let x = 0; x < l; x++) u[o + x] = u[o + l + volta(x - l, w)];
+    for (let x = r; x < tw; x++) u[o + x] = u[o + l + volta(x - l, w)];
+  }
+  for (let y = 0; y < th; y++) {
+    if (y >= t && y < b) continue;
+    const de = (t + volta(y - t, h)) * tw;
+    u.copyWithin(y * tw, de, de + tw);
+  }
+}
+
 // Soma do mapa numa janela k x k em volta de cada célula (k ímpar; fora do mapa conta zero).
 function somaJanela(dens, w, h, k) {
   const r = (k - 1) >> 1, tmp = new Float32Array(w * h), S = new Float32Array(w * h);
@@ -205,12 +222,12 @@ async function contar(id, imagem, op) {
       const x0 = ix * NUCLEO, y0 = iy * NUCLEO;
       const cw = Math.min(NUCLEO, Wc - x0), ch = Math.min(NUCLEO, Hc - y0);
       const tw = teto16(cw) + 2 * MARGEM, th = teto16(ch) + 2 * MARGEM;
-      ctx.fillStyle = COR_MEDIA; ctx.fillRect(0, 0, tw, th);
-      // o pedaço da foto (na escala padrão) que cabe neste ladrilho, com a margem em volta; fora da foto fica a moldura neutra
+      // o pedaço da foto (na escala padrão) que cabe neste ladrilho, com a margem em volta; fora da foto entra o espelho dela
       const ax = Math.max(0, x0 - MARGEM), ay = Math.max(0, y0 - MARGEM);
       const bx = Math.min(Wc, x0 - MARGEM + tw), by = Math.min(Hc, y0 - MARGEM + th);
       ctx.drawImage(imagem, ax * fx, ay * fy, (bx - ax) * fx, (by - ay) * fy, ax - (x0 - MARGEM), ay - (y0 - MARGEM), bx - ax, by - ay);
       const px = ctx.getImageData(0, 0, tw, th).data;
+      espelhar(px, tw, th, ax - (x0 - MARGEM), ay - (y0 - MARGEM), bx - (x0 - MARGEM), by - (y0 - MARGEM));
       const r = await rodar(sessao, tensor(px, tw, th), !temFiltro);
       const m = MARGEM / CEL, cwd = Math.ceil(cw / CEL), chd = Math.ceil(ch / CEL);
       for (let yy = 0; yy < chd; yy++) {

@@ -1,18 +1,20 @@
 {
-  "v": 3,
+  "v": 4,
   "nome": "DM-Count (pesos NWPU) na escala padrão, com filtro de presença e piso de confiança",
   "partes": [
     "dmcount_nwpu.1.bin",
     "dmcount_nwpu.2.bin",
     "dmcount_nwpu.3.bin",
-    "porta-3b.bin"
+    "porta-4a.bin"
   ],
-  "confere": "confere-3b.json",
+  "confere": "confere-4a.json",
   "saida": "mu_p",
   "porta": {
-    "nome": "3b",
-    "fecha": -3.0,
-    "abre": -1.0,
+    "nome": "4a",
+    "abre_poucos": -1.0,
+    "abre_muitos": 1.0,
+    "poucos": 2.0,
+    "muitos": 5.0,
     "janela": 13
   },
   "cel": 8,
