@@ -4,6 +4,14 @@ Componentes de terceiros usados nesta página:
 
 - DM-Count: modelo de contagem de multidão e pesos treinados (pasta modelo/).
   CVLab, Stony Brook University. Licença MIT. https://github.com/cvlab-stonybrook/DM-Count
+  Os pesos foram treinados pelos autores na base acadêmica NWPU-Crowd: vale conferir esse ponto antes do uso comercial.
+- Filtro de presença (arquivo modelo/porta-*.bin): camada pequena treinada para este projeto, em cima do DM-Count.
+  Em cada lugar da foto ela diz se a contagem do motor é mesmo de gente. Foi treinada só com fotos de uso livre:
+  fotos de drone dos conjuntos de exemplo do OpenDroneMap bellus, aukerman, caliterra e seneca (CC0, domínio público),
+  dos conjuntos sheffield cross (domínio público) e sheffield park 1 (licença BSD de 2 cláusulas, © 2017 Piero Toffanin),
+  e fotos de teste da própria MKAS Drone. https://github.com/OpenDroneMap · https://github.com/pierotofy
+  A base pública de pesquisa VisDrone2019-DET e fotos de exemplo de multidão foram usadas só para medir o resultado,
+  não para treinar.
 - ONNX Runtime Web 1.31.1 (pasta ort/). Microsoft. Licença MIT. https://github.com/microsoft/onnxruntime
 - Eixo da Av. Paulista e posição das ruas transversais (arquivo georef.json): OpenStreetMap, base de 22/12/2026.
   © colaboradores do OpenStreetMap. Licença ODbL. https://www.openstreetmap.org/copyright

@@ -337,7 +337,18 @@ async function ler() {
   try { pub = await pegar("publicado.json", true); } catch (e) { if (e.status !== 404) throw e; }
   if (pub && Array.isArray(pub.rodadas) && pub.rodadas.length) {
     if (!mapaFixo) mapaFixo = await pegar("mapa.json", true);
-    for (const r of pub.rodadas) if (detalhes.has(r.selo)) Object.assign(r, detalhes.get(r.selo));
+    pub.revisoes_rodada = [];
+    for (const r of pub.rodadas) {
+      const revs = Array.isArray(r.revisoes) ? r.revisoes : [];
+      if (revs.length) {                             // os números que valem são os da última revisão
+        const v = revs[revs.length - 1];
+        r.original = { total: r.total, selo: r.selo, arquivo: r.arquivo, hora: r.hora, pendentes: r.pendentes };
+        let de = r.total.central, seloDe = r.selo;
+        for (const x of revs) { pub.revisoes_rodada.push({ rodada: r.n, k: x.k, quando: x.publicada_em, de, para: x.total.central, motivo: Array.isArray(x.motivo) ? x.motivo : [], selo_anterior: seloDe }); de = x.total.central; seloDe = x.selo; }
+        Object.assign(r, { total: v.total, selo: v.selo, arquivo: v.arquivo, hora: v.hora || r.hora, pendentes: v.pendentes, situacao: "revisado", revisao: v });
+      }
+      if (detalhes.has(r.selo)) Object.assign(r, detalhes.get(r.selo));
+    }
     return Object.assign(pub, { mapa: mapaFixo });
   }
   if (!demoDados) demoDados = await pegar("dados.json", true);
@@ -362,7 +373,7 @@ async function carregar() {
   try {
     const d = await ler(), op = await lerOperacao();
     if (op) d.operacao = Object.assign({}, d.operacao, op);
-    const a = d.gerado_em + "|" + d.rodadas.length + "|" + (d.rodadas.length ? d.rodadas[d.rodadas.length - 1].selo : "") + "|" + (op ? op.atualizado_em : "");
+    const a = d.gerado_em + "|" + d.rodadas.length + "|" + d.rodadas.map(x => x.selo).join(",") + "|" + (op ? op.atualizado_em : "");
     $("estado").classList.remove("falha");
     $("estadoTxt").textContent = "Dados de " + HM(d.gerado_em) + " · atualiza sozinho";
     if (a === assin) { if (Dd.rodadas[sel] && !Dd.rodadas[sel].dens) desenhar(); return; }
@@ -518,7 +529,7 @@ function resumoGeral() {
 function heroi(r) {
   const t = r.total;
   $("hRot").textContent = "Público presente às " + HM(r.hora) + (Dd.simulado ? " (simulado)" : Dd.teste ? " (teste)" : "") + (t.cobertura < 0.95 ? " · só na parte medida da avenida" : "");
-  $("hSit").textContent = r.situacao === "revisado" ? "Revisado" : "Preliminar · revisão por amostragem";
+  $("hSit").textContent = r.situacao === "revisado" ? "Revisado" + (r.revisao ? " · revisão " + r.revisao.k + (r.original ? " (antes: " + C100(r.original.total.central) + ")" : "") : "") : "Preliminar · revisão por amostragem";
   $("hNum").textContent = C100(t.central);
   $("hFaixa").textContent = "entre " + C100(t.min) + " e " + C100(t.max) + " pessoas";
   if (sel > 0) {
@@ -732,7 +743,9 @@ function historico() {
     if (lac) { const l = H("tr", "lac", null, tb), td = H("td", null, "Lacuna de medição das " + HM(lac.ini) + " às " + HM(lac.fim) + ". " + lac.motivo + ". Sem estimativa nesse período.", l); td.colSpan = 10; }
   }
   const ul = $("revs"); ul.textContent = "";
-  if (!(Dd.revisoes || []).length) H("li", null, "Nenhuma revisão registrada.", ul);
+  const RR = Dd.revisoes_rodada || [];
+  if (!(Dd.revisoes || []).length && !RR.length) H("li", null, "Nenhuma revisão registrada.", ul);
+  for (const v of RR) H("li", null, "Rodada " + v.rodada + ": revisão " + v.k + " publicada às " + new Date(v.quando).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }).replace(":", "h") + ". Total de " + C100(v.de) + " para " + C100(v.para) + " pessoas." + (v.motivo.length ? " O que mudou: " + v.motivo.join("; ") + "." : "") + " A publicação anterior continua guardada (selo " + String(v.selo_anterior).slice(0, 12) + ").", ul);
   for (const v of Dd.revisoes || []) H("li", null, "Rodada " + v.rodada + ", quadrante " + v.quadrante + ": de " + D1(v.de) + " para " + D1(v.para) + " pessoas por m². " + v.por + ", às " + HM(v.hora) + ". Motivo: " + v.motivo + ". O valor original continua guardado." + (Dd.simulado ? " (exemplo)" : ""), ul);
 }
 $("hTab").addEventListener("click", e => { const tr = e.target.closest("tr[data-i]"); if (tr) ir(+tr.dataset.i); });

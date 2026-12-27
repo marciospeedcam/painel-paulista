@@ -102,6 +102,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
     <input id="entArquivos" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" multiple hidden>
     <input id="entPasta" type="file" webkitdirectory multiple hidden>
     <input id="entFalta" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" hidden>
+    <input id="entTroca" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" hidden>
   </div>
   <div class="carga" id="carga" hidden role="status" aria-live="polite">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M7 3h7.5L19 7.5V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M9.5 3.4v3.4M12 3.4v3.4M14.5 5.2v2"/></svg>
@@ -221,6 +222,8 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
         <button class="bt" id="btCalor" type="button" hidden aria-pressed="true">Mapa de calor: ligado</button>
         <button class="bt" id="btPontos" type="button" hidden aria-pressed="true">Marcações: ligadas</button>
         <button class="bt" id="btGrade" type="button" hidden aria-pressed="true">Planta sobre a foto: ligada</button>
+        <button class="bt forte" id="btCorrigirTopo" type="button" hidden>Corrigir contagem</button>
+        <button class="bt" id="btTrocar" type="button" hidden>Trocar a foto deste setor</button>
         <button class="bt" id="btDescartar" type="button" hidden>Descartar esta foto</button>
       </div>
     </div>
@@ -291,6 +294,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
     <label class="campo">Folga na borda da área de público, em metros <input id="enc-folga" type="text" inputmode="decimal" autocomplete="off"></label>
   </div>
   <label class="marca-cx"><input id="cadSozinho" type="checkbox"><span>Publicar sozinho no link de resultados quando a rodada estiver completa: os 18 setores com foto contada. Desligado, alguém confere e aperta "Publicar".</span></label>
+  <label class="marca-cx"><input id="cadFiltro" type="checkbox" checked><span id="cadFiltroTxt">Filtro de presença: a contagem só vale onde o motor reconhece gente. Tira a multidão que não existe, que o motor via em plantação e telhado em fileiras, sombra de árvore, mato e brita. Nos testes: num recorte de campo sem ninguém, de 193 para 0; numa foto de drone de um terreno quase vazio, de 165 para 54; na foto de multidão (380 à mão) ficou em 382, e nas fotos noturnas não tirou gente. Ainda escapa objeto solto com cara de gente (carro, móvel de jardim, entulho, bolas): confira as marcações e corrija à mão. Deixe ligado. Cada foto mostra quanto o filtro tirou; se numa foto de multidão de verdade ele tirar gente, desligue aqui e conte as fotos de novo.</span></label>
   <label class="marca-cx"><input id="cadRapida" type="checkbox"><span id="cadRapidaTxt">Contagem rápida: conta cada foto com uma vez e meia menos detalhe (2,7 cm de chão por ponto, em vez de 1,8) e leva menos da metade do tempo. É para quando a rodada não cabe no tempo combinado neste computador. Nos testes o total mudou pouco: 3% a menos numa foto de multidão, e o mesmo erro médio em 300 recortes de fotos de drone com pessoas marcadas à mão. Gente isolada à noite pode escapar um pouco mais: numa das três fotos de teste o motor achou 5 pessoas onde na contagem completa achava 8. Só faz diferença em voo abaixo de uns 100 m; acima disso a foto já tem menos detalhe que isso.</span></label>
 </section>
 <section class="cartao" aria-labelledby="tRotaS">
@@ -347,6 +351,18 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .tab-rel .bt{min-height:32px;padding:3px 10px;font-size:13px}
 .perigo{border-color:color-mix(in srgb,var(--crit) 40%,var(--fio))}
 .rel-acoes{position:sticky;top:0;z-index:2;background:var(--bg);padding:8px 0;display:flex;flex-wrap:wrap;gap:8px}
+.rel-rodada{display:contents}.rel-rodada[hidden]{display:none}
+.rel-painel{display:flex;flex-wrap:wrap;gap:10px 12px;align-items:end;border:1px solid var(--fio);background:var(--sup);border-radius:10px;padding:12px 14px;margin:0 0 10px}.rel-painel[hidden]{display:none}
+.rel-painel .campo{min-width:240px}.rel-painel .nota{flex-basis:100%}
+.rel-msg{margin:0 0 10px;color:var(--tinta);font-weight:600}.rel-msg:empty{display:none}
+.rel-versoes{border:1px solid var(--fio);background:var(--sup);border-radius:10px;padding:10px 14px;margin:0 0 10px;font-size:14px}.rel-versoes[hidden]{display:none}
+.rel-versoes .linha{margin-top:6px}
+.rel-estado{display:inline-flex;align-items:center;gap:6px;font-size:13px;border-radius:999px;padding:3px 10px;background:var(--sup2);color:var(--tinta)}
+.rel-estado.mudou{background:color-mix(in srgb,var(--aten) 22%,var(--sup));font-weight:650}
+.refazer{border:1px solid var(--aten);background:color-mix(in srgb,var(--aten) 12%,var(--sup));border-radius:10px;padding:10px 14px;margin:0 0 12px;font-size:14px;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.foto.anulada{opacity:.62}
+.rodada.piscar{animation:piscar 1.6s ease-out 1}@keyframes piscar{0%{box-shadow:0 0 0 3px var(--acento)}100%{box-shadow:0 0 0 3px transparent}}
+@media (prefers-reduced-motion:reduce){.rodada.piscar{animation:none;outline:3px solid var(--acento)}}
 #relatorio{background:#fff;color:#111;border:1px solid var(--fio);border-radius:10px;padding:28px 30px;font-size:13px;line-height:1.4}
 #relatorio h2{font-size:20px;margin:2px 0}#relatorio h3{font-size:14px;margin:20px 0 6px;border-bottom:1.5px solid #111;padding-bottom:3px}
 #relatorio .r-marca{font-size:11.5px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;color:#0d2f5e}
@@ -388,7 +404,20 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
   <div class="rel-acoes">
     <button class="bt" id="btRelVoltar" type="button">‹ Voltar</button>
     <button class="bt forte" id="btRelImprimir" type="button">Imprimir ou salvar em PDF</button>
+    <span class="rel-rodada" id="relRodadaAcoes" hidden>
+      <button class="bt" id="btRelReabrir" type="button">Reabrir e editar a rodada</button>
+      <button class="bt" id="btRelTroca" type="button" aria-expanded="false" aria-controls="relTrocaCx">Trocar a foto de um setor</button>
+      <button class="bt" id="btRelReiniciar" type="button">Reiniciar a rodada</button>
+    </span>
+    <button class="bt" id="btRelAtual" type="button" hidden>Ver a versão atual</button>
   </div>
+  <div class="rel-painel" id="relTrocaCx" hidden>
+    <label class="campo">Setor da foto que vai ser trocada <select id="relTrocaSetor"></select></label>
+    <button class="bt forte" id="btRelTrocaEscolher" type="button">Escolher a foto nova</button>
+    <span class="nota">Só este setor muda. As outras fotos e contagens da rodada ficam como estão, e o relatório seguinte sai como versão revisada.</span>
+  </div>
+  <p class="nota rel-msg" id="relMsg" role="status"></p>
+  <div class="rel-versoes" id="relVersoes" hidden></div>
   <article id="relatorio"></article>
 </div>
 </div>
@@ -397,7 +426,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .rodape{font-size:12.5px;color:var(--tinta2);text-align:center;margin:18px 0 0}
 @media print{
   @page{size:A4 landscape;margin:12mm}
-  body{background:#fff}.topo,.abas,.rodape,.rel-acoes,#aba-operacao,#aba-cadastro,#relLista{display:none!important}
+  body{background:#fff}.topo,.abas,.rodape,.rel-acoes,.rel-painel,.rel-msg,.rel-versoes,#aba-operacao,#aba-cadastro,#relLista{display:none!important}
   main{max-width:none;padding:0}#aba-relatorios,#relVisao{display:block!important}
   #relatorio{border:0;padding:0;font-size:11.5px}#relatorio table{font-size:10.5px}#relatorio tr{break-inside:avoid}#relatorio h3{break-after:avoid}
 }

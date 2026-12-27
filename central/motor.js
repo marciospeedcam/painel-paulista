@@ -33,7 +33,7 @@ export class Motor {
         else if (m.tipo === 'aviso') this.estado.avisos.push(m.texto);
         else if (m.tipo === 'pronto') {
           const onde = m.modo === 'webgpu' ? 'placa de vídeo' : `processador, ${m.nucleos} ${m.nucleos === 1 ? 'núcleo' : 'núcleos'}`;
-          this.muda({ fase: 'pronto', modo: m.modo, nucleos: m.nucleos, v: m.v, msLadrilho: m.msLadrilho, nucleo: m.nucleo, texto: `Motor pronto (${onde})` });
+          this.muda({ fase: 'pronto', modo: m.modo, nucleos: m.nucleos, v: m.v, msLadrilho: m.msLadrilho, nucleo: m.nucleo, filtro: Boolean(m.filtro), texto: `Motor pronto (${onde})` });
           ok(this.estado);
         } else if (m.tipo === 'erro' && !m.id) falha(new Error(m.texto));
         else if (m.id && this.espera.has(m.id)) {

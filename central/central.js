@@ -7,7 +7,7 @@ import { temChave, guardarChave, testar, gravarJson, lerJson, gravarArquivos } f
 import { carregarPlanta, poseDaFoto, reduzir, projetar, tracosNaFoto, rotaPorSetor, setorDoLado, ondeFica, ladrilhosDaArea, DIAG_35MM } from './planta.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor } from './rodada.js';
 
-const VERSAO = '0.6.1';
+const VERSAO = '0.7.0';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -54,6 +54,7 @@ const PADRAO = {
   altura_rota: 120,              // altura de voo usada na tabela de pontos
   tempo_rodada: 5,               // minutos: tempo máximo combinado para contar as 18 fotos de uma rodada
   rapida: false,                 // contagem rápida: menos detalhe, para a rodada caber no tempo
+  filtro: true,                  // filtro de presença: a contagem só vale onde o motor reconhece gente (tira sombra, telhado, brita)
   encaixe: { decolagem: 0, ao_longo: 0, atraves: 0, giro: 0, folga: 5 },
   equipe: [
     { funcao: 'Coordenador geral da operação', nome: '', obs: '' },
@@ -85,6 +86,7 @@ function arrumarCfg(c) {
   n.aeronaves.forEach((a, i) => { const v = (c.aeronaves || [])[i] || {}; if (typeof v.modelo === 'string') a.modelo = v.modelo; a.serie = String(v.serie || ''); });
   n.tempo_rodada = numero(c.tempo_rodada, [1, 60], 5);
   n.rapida = c.rapida === true;
+  n.filtro = c.filtro !== false;
   n.v = 5;
   return n;
 }
@@ -97,6 +99,7 @@ const guardado = ler('central-hist');
 const lotes = Array.isArray(guardado.lotes) ? guardado.lotes : [];
 const fotos = (Array.isArray(guardado.fotos) ? guardado.fotos : []).map(r => ({
   ...r, arq: null, mini: '', red: null, pose: null, semLugar: '', andamento: 0, setor: null, lado: null, extra: false, setorManual: r.setorManual || null,
+  anulada: r.anulada || null, troca: r.troca || null, substitui: r.substitui || null,
   manual: r.manual && typeof r.manual.valor === 'number' ? r.manual : null, correcoes: Array.isArray(r.correcoes) ? r.correcoes : [],
   motorV: r.motorV || (typeof r.pessoas === 'number' ? 1 : 0), escala: r.escala || null,
   situacao: typeof r.pessoas === 'number' ? 'contada' : 'sem-arquivo',
@@ -110,16 +113,23 @@ function salvarHist() {
       lote: f.lote || 0, setorManual: f.setorManual || null, quandoManual: f.quandoManual, descartada: Boolean(f.descartada),
       proj: f.proj || null, assin: f.assin || '',
       manual: f.manual || null, correcoes: f.correcoes || [], motorV: f.motorV || 0, escala: f.escala || null, marcas: f.marcas || 0, ladr: f.ladr || null,     // a correção manual e o histórico dela ficam com a foto
+      anulada: f.anulada || null, troca: f.troca || null, substitui: f.substitui || null, refaz: f.refaz || undefined, semFiltro: typeof f.semFiltro === 'number' ? f.semFiltro : undefined, filtro: f.filtro === undefined ? undefined : Boolean(f.filtro),       // rodada reiniciada, foto trocada e a contagem antes do filtro de presença
     })),
   });
   $('avisoCheio').hidden = ok;
   return ok;
 }
+// Relatórios emitidos: cada rodada guarda as versões do relatório dela (o que valia em cada uma e o que mudou de uma para a outra),
+// as trocas de foto e os reinícios. Nada daqui se apaga ao reabrir ou reiniciar a rodada: é o histórico dela.
+let registro = ler('central-rev');
+if (!Array.isArray(registro.rodadas)) registro = { seq: 0, rodadas: [] };
+const salvarReg = () => gravar('central-rev', registro);
 // O que este aparelho sabe que já está no link de resultados (a fonte de verdade é o repositório).
 let publicado = ler('central-pub');
 if (!Array.isArray(publicado.rodadas)) publicado = { rodadas: [] };
 
 let selecionada = null, calor = true, grade = true, marcas = true, corrAberta = false, ocupado = false, faltaAlvo = null, rodadas = [], corrida = null, planta = null, ligada = false, publicando = false;
+let reinicioArmado = null, reaberta = null, relIni = null, relVersaoVista = null;      // confirmação do reinício; rodada reaberta para edição; relatório aberto
 
 // ---------- mapas reduzidos das fotos: ficam no banco do navegador, fora do histórico pequeno
 let bancoP = null, semBanco = false;
@@ -148,6 +158,34 @@ async function pegaRed(id) {
 }
 async function limpaRed() {
   try { const b = await banco(); await new Promise(ok => { const t = b.transaction('red', 'readwrite'); t.objectStore('red').clear(); t.oncomplete = ok; t.onerror = ok; t.onabort = ok; }); } catch { /* sem banco: nada a limpar */ }
+}
+// As versões emitidas de cada relatório de rodada ficam guardadas inteiras (o texto do relatório), num banco à parte.
+let bancoRelP = null;
+function bancoRel() {
+  if (!bancoRelP) bancoRelP = new Promise((ok, falha) => {
+    try {
+      const p = indexedDB.open('central-relatorios', 1);
+      p.onupgradeneeded = () => p.result.createObjectStore('rel');
+      p.onsuccess = () => ok(p.result); p.onerror = () => falha(p.error);
+    } catch (e) { falha(e); }
+  });
+  return bancoRelP;
+}
+async function guardaRel(chave, html) {
+  try {
+    const b = await bancoRel();
+    await new Promise((ok, falha) => { const t = b.transaction('rel', 'readwrite'); t.objectStore('rel').put(html, chave); t.oncomplete = ok; t.onerror = () => falha(t.error); t.onabort = () => falha(t.error); });
+    return true;
+  } catch { return false; }
+}
+async function pegaRel(chave) {
+  try {
+    const b = await bancoRel();
+    return await new Promise((ok, falha) => { const q = b.transaction('rel').objectStore('rel').get(chave); q.onsuccess = () => ok(q.result || null); q.onerror = () => falha(q.error); });
+  } catch { return null; }
+}
+async function limpaRel() {
+  try { const b = await bancoRel(); await new Promise(ok => { const t = b.transaction('rel', 'readwrite'); t.objectStore('rel').clear(); t.oncomplete = ok; t.onerror = ok; t.onabort = ok; }); } catch { /* sem banco: nada a limpar */ }
 }
 
 // ---------- motor
@@ -352,11 +390,14 @@ function ladoPeloCadastro(chave) {             // Drone 01 cobre o lado MASP; Dr
   return i === 0 ? 'MASP' : i === 1 ? 'Al. Santos' : null;
 }
 const lente = d => d.focal_35mm ? `${Math.round(d.focal_35mm)} mm` : (d.lente || 'não informada');
-const rodadaDe = f => rodadas.find(r => r.fotos.includes(f)) || null;
+const rodadaDe = f => (f && rodadas.find(r => r.fotos.includes(f))) || null;
+// A foto foi contada com outro motor, ou com o filtro de presença diferente do que está no Cadastro?
+const desatualizada = f => Boolean(MOTOR_V) && (f.motorV !== MOTOR_V || (Boolean(motor.estado.filtro) && f.filtro !== undefined && Boolean(f.filtro) !== (cfg.filtro !== false)));
 
 function organizar() {
   rodadas = [];
-  const comHora = fotos.filter(f => tempo(f) !== null).sort((a, b) => tempo(a) - tempo(b) || a.id - b.id);
+  for (const f of fotos) if (f.anulada) { f.setor = null; f.lado = null; f.extra = false; }     // rodada reiniciada: fora das rodadas, só no histórico
+  const comHora = fotos.filter(f => !f.anulada && tempo(f) !== null).sort((a, b) => tempo(a) - tempo(b) || a.id - b.id);
   let atual = null;
   for (const f of comHora) {
     const t = tempo(f), k = chaveDrone(f);
@@ -365,7 +406,7 @@ function organizar() {
     if (!atual || (t - atual.fim > INTERVALO_RODADA && !atrasado)) { atual = { ini: t, fim: t, fotos: [], drones: new Set() }; rodadas.push(atual); }
     atual.fotos.push(f); atual.fim = t; atual.drones.add(k);
   }
-  const semHora = fotos.filter(f => tempo(f) === null);
+  const semHora = fotos.filter(f => !f.anulada && tempo(f) === null);
   if (semHora.length) rodadas.push({ ini: null, fim: null, fotos: semHora, drones: new Set() });
   for (const r of rodadas) {
     for (const f of r.fotos) { f.setor = null; f.lado = null; f.extra = false; }
@@ -434,11 +475,122 @@ function organizar() {
     r.pendentes = r.lados.flatMap(L => L.pendentes);
     r.medidos = r.lados.reduce((s, L) => s + L.medidos, 0);
     r.completa = r.medidos === N_SETORES;
-    r.pub = r.ini === null ? null : publicado.rodadas.find(p => p.t0 <= r.fim && p.t1 >= r.ini) || null;
+    r.pub = r.ini === null ? null : publicado.rodadas.find(p => (p.t0 <= r.fim && p.t1 >= r.ini) || (p.revisoes || []).some(v => v.t0 <= r.fim && v.t1 >= r.ini)) || null;
   }
+  ligarRegistro();
 }
 // "Miqueias: MASP 07, MASP 09 · Igor: Alameda Santos 03"
 const textoPendentes = r => r.lados.filter(L => L.pendentes.length).map(L => `${piloto(L.id)}: ${L.pendentes.map(nomeSetor).join(', ')}`).join(' · ');
+
+// ---------- registro das rodadas: versões do relatório, trocas de foto e reinícios
+const JANELA_REFAZER = 60 * 60000;             // depois de reiniciar uma rodada, as fotos importadas na hora seguinte refazem essa rodada
+function regNovo(r) { const e = { id: ++registro.seq, t0: r.ini, t1: r.fim, versoes: [], eventos: [], refazer: null }; registro.rodadas.push(e); return e; }
+const regDe = (r, criar) => !r || r.ini === null ? null : (r.reg || (criar ? (r.reg = regNovo(r)) : null));
+function evento(e, tipo, texto) { if (e) { e.eventos.push({ quando: Date.now(), tipo, texto }); salvarReg(); } }
+const refazendo = () => registro.refazendo && Date.now() - registro.refazendo.quando <= JANELA_REFAZER && registro.rodadas.some(e => e.id === registro.refazendo.id && e.refazer) ? registro.refazendo.id : null;
+// Liga cada rodada ao registro dela, pelo horário das fotos (como na publicação). A rodada nova feita depois de um reinício
+// herda o registro da reiniciada: o relatório dela sai como versão revisada.
+function ligarRegistro() {
+  const usados = new Set(); let mudou = false;
+  for (const r of rodadas) {
+    r.reg = null;
+    if (r.ini === null) continue;
+    const e = registro.rodadas.find(e => !usados.has(e) && e.t0 <= r.fim && e.t1 >= r.ini) || registro.rodadas.find(e => !usados.has(e) && e.refazer && r.fotos.some(f => f.refaz === e.id)) || null;
+    if (!e) continue;
+    r.reg = e; usados.add(e);
+    if (e.refazer && r.fotos.some(f => !f.descartada)) {
+      e.eventos.push({ quando: Date.now(), tipo: 'refeita', texto: `Rodada refeita com ${plural(r.fotos.filter(f => !f.descartada).length, 'foto', 'fotos')} das ${hora(r.ini)}` + (e.refazer.titulo && e.refazer.titulo !== r.titulo ? ` (antes: ${e.refazer.titulo})` : '') });
+      e.refazer = null; if (registro.refazendo && registro.refazendo.id === e.id) registro.refazendo = null; mudou = true;
+    }
+    if (e.t0 !== r.ini || e.t1 !== r.fim) { e.t0 = r.ini; e.t1 = r.fim; mudou = true; }
+    if (r.pub) { if (e.pubN !== r.pub.n) { e.pubN = r.pub.n; mudou = true; } }
+    else if (e.pubN) r.pub = publicado.rodadas.find(p => p.n === e.pubN) || null;       // rodada refeita em outro horário: continua sendo a mesma rodada publicada
+  }
+  if (mudou) salvarReg();
+}
+// O que o relatório da rodada diz, setor a setor. Serve para saber se o relatório mudou e para dizer o que mudou.
+function retrato(r) {
+  const t = r.calc ? r.calc.resumo.total : null;
+  const setores = medicoesDa(r).map(m => {
+    const f = r.vaga.get(m.setor) || null, v = r.calc ? r.calc.resumo.setores[m.setor] : null, tem = v && v.area_medida > 0;
+    return { s: m.setor, arq: m.arq, selo: f && f.d.sha256 ? f.d.sha256.slice(0, 12) : '', sit: m.situacao, p: tem ? Math.round(v.central) : null, ...(m.manual ? { man: m.manual.valor, auto: m.manual.auto, org: m.manual.origem } : {}) };
+  });
+  return { total: t ? Math.round(t.central) : null, min: t ? Math.round(t.minimo) : null, max: t ? Math.round(t.maximo) : null, medidos: r.medidos, completa: r.completa, setores };
+}
+const mostra = p => p === null || p === undefined ? '—' : cem(p);
+const marcaDe = ret => JSON.stringify([mostra(ret.total), ret.setores.map(x => [x.s, x.selo || x.arq, x.sit, mostra(x.p), x.man ?? ''])]);
+// O que mudou de uma versão do relatório para a seguinte, em frases.
+function mudancas(antes, agora, e) {
+  const L = e.eventos.filter(ev => ev.quando > antes.quando && (ev.tipo === 'reinicio' || ev.tipo === 'refeita' || ev.tipo === 'desfeito')).map(ev => ev.texto);
+  const pes = x => x.p === null || x.p === undefined ? 'sem contagem' : int(x.p) + (x.p === 1 ? ' pessoa' : ' pessoas');
+  for (const b of agora.setores) {
+    const a = antes.setores.find(x => x.s === b.s) || { s: b.s, arq: '', sit: 'pendente', p: null }, nome = nomeSetor(b.s);
+    if ((a.selo || a.arq || '') !== (b.selo || b.arq || '')) {
+      if (!a.arq) L.push(`${nome}: entrou a foto ${b.arq} (${pes(b)}); antes estava pendente`);
+      else if (!b.arq) L.push(`${nome}: ficou pendente (a foto ${a.arq}, com ${pes(a)}, saiu da conta)`);
+      else L.push(`${nome}: foto trocada, de ${a.arq} (${pes(a)}) para ${b.arq} (${pes(b)})`);
+    } else if (a.man !== b.man) {
+      if (a.man === undefined) L.push(`${nome}: contagem corrigida à mão para ${int(b.man)} (a automática dava ${int(b.auto)}; origem: ${b.org})`);
+      else if (b.man === undefined) L.push(`${nome}: restaurada a contagem automática, ${pes(b)} (a correção era ${int(a.man)})`);
+      else L.push(`${nome}: correção manual alterada de ${int(a.man)} para ${int(b.man)} (origem: ${b.org})`);
+    } else if (mostra(a.p) !== mostra(b.p) || a.sit !== b.sit) {
+      L.push(`${nome}: de ${pes(a)} para ${pes(b)}` + (a.sit !== b.sit ? ` (situação: ${a.sit} → ${b.sit})` : ' (contagem refeita, ou mudou a foto vizinha ou o encaixe na planta)'));
+    }
+  }
+  if (!L.length && mostra(antes.total) !== mostra(agora.total)) L.push(`Total: de ${mostra(antes.total)} para ${mostra(agora.total)}`);
+  return L;
+}
+// A versão do relatório da rodada: a última, se nada mudou; uma nova, se mudou. Com foto ainda sendo contada o relatório
+// sai como provisório e não gera versão.
+function versaoDoRelatorio(r) {
+  if (!r || r.ini === null || !r.calc || r.aContar) return { provisorio: true, e: r ? r.reg : null, v: null };
+  const e = regDe(r, true), ret = retrato(r), marca = marcaDe(ret), ult = e.versoes.at(-1) || null;
+  if (ult && ult.marca === marca) return { e, v: ult, nova: false };
+  const v = { n: e.versoes.length + 1, quando: Date.now(), marca, ...ret, mudou: ult ? mudancas(ult, ret, e) : [] };
+  e.versoes.push(v); e.t0 = r.ini; e.t1 = r.fim; salvarReg();
+  return { e, v, nova: true };
+}
+// Para a tela: a rodada tem relatório emitido? Mudou depois dele?
+function estadoRelatorio(r) {
+  const e = r.reg, ult = e ? e.versoes.at(-1) : null;
+  if (!ult) return e && e.eventos.length ? { n: 0, mudou: false, e } : null;
+  return { n: ult.n, quando: ult.quando, e, mudou: !r.calc || r.aContar > 0 || marcaDe(retrato(r)) !== ult.marca };
+}
+
+// Trocar a foto de um setor: a foto antiga sai da conta e fica no histórico, marcada como substituída; a nova entra no mesmo
+// setor e na mesma rodada. As outras fotos e contagens da rodada não mudam.
+let trocaAlvo = null;
+function pedirTroca(antiga) {
+  const r = antiga && rodadaDe(antiga);
+  if (!r || !antiga.setor) return;
+  trocaAlvo = { setor: antiga.setor, quando: tempo(antiga) ?? r.ini, troca: antiga };
+  $('entTroca').click();
+}
+// Reiniciar a rodada: todas as fotos dela saem da conta (ficam no histórico, como anuladas) e as correções manuais são desfeitas.
+// As fotos importadas em seguida refazem a rodada, e o relatório sai como versão revisada.
+function reiniciarRodada(r) {
+  if (!r || r.ini === null) return '';
+  const e = regDe(r, true), agora = Date.now(), vivas = r.fotos.filter(f => !f.anulada), total = r.calc ? Math.round(r.calc.resumo.total.central) : null;
+  for (const f of vivas) {
+    if (temManual(f)) f.correcoes.push({ acao: 'restaurada', quando: agora, setor: f.manual.setor || null, anterior: f.manual.valor, auto: Math.round(autoDaFoto(f) || 0), origem: 'rodada reiniciada' });
+    f.anulada = { quando: agora, reg: e.id, descartada: Boolean(f.descartada), manual: f.manual || null };
+    f.manual = null; f.descartada = true;
+  }
+  e.refazer = { quando: agora, fotos: vivas.length, total, titulo: r.titulo };
+  e.eventos.push({ quando: agora, tipo: 'reinicio', texto: `Rodada reiniciada às ${horaSeg(agora)} de ${dia(agora)}: ${plural(vivas.length, 'foto anulada', 'fotos anuladas')}` + (total !== null ? ` (o total era ${cem(total)})` : '') });
+  registro.refazendo = { id: e.id, quando: agora };
+  if (selecionada && selecionada.anulada) selecionada = null;
+  salvarReg(); salvarHist(); organizar(); desenhar(); desenharDetalhe();
+  return `${r.titulo}: reiniciada às ${hora(agora)}. ${plural(vivas.length, 'foto saiu', 'fotos saíram')} da conta e ${vivas.length === 1 ? 'ficou' : 'ficaram'} no histórico. As fotos que você importar agora refazem esta rodada, e o relatório sai como versão revisada.`;
+}
+function desfazerReinicio(id) {
+  const e = registro.rodadas.find(x => x.id === id);
+  if (!e || !e.refazer) return;
+  for (const f of fotos) if (f.anulada && f.anulada.reg === id) { f.descartada = f.anulada.descartada; f.manual = f.anulada.manual; f.anulada = null; }
+  e.refazer = null; if (registro.refazendo && registro.refazendo.id === id) registro.refazendo = null;
+  e.eventos.push({ quando: Date.now(), tipo: 'desfeito', texto: `Reinício desfeito às ${horaSeg(Date.now())}: as fotos voltaram para a conta` });
+  salvarReg(); salvarHist(); organizar(); desenhar(); desenharDetalhe();
+}
 
 // ---------- importação (cada importação vira um "cartão baixado")
 // Abre a foto já reduzida para a largura pedida. Tenta o caminho rápido e, se o navegador não tiver, o tradicional.
@@ -464,6 +616,8 @@ async function importar(lista, origem, destino) {
     id: ++nLote, quando: Date.now(), origem, pasta: caminho ? caminho.split('/').slice(0, -1).join('/') : '',
     escolhidas: todos.length, novas: 0, repetidas: 0, reabertas: 0, ignoradas: todos.length - arqs.length, semDados: 0, bytes: 0, fim: null,
   };
+  const refaz = destino ? null : refazendo();    // rodada reiniciada há pouco: estas fotos refazem essa rodada
+  const antiga = destino && destino.troca ? destino.troca : null; let trocada = null, mesma = false;
   for (const [i, a] of arqs.entries()) {
     carga({ titulo: 'Lendo o cartão', feito: i, total: arqs.length, detalhe: `Foto ${i + 1} de ${arqs.length}: ${a.name}` });
     let d = null;
@@ -471,8 +625,16 @@ async function importar(lista, origem, destino) {
     if (!d) { lote.ignoradas++; continue; }
     const ja = d.sha256 && fotos.find(f => f.d.sha256 === d.sha256);
     if (ja) {
-      if (ja.arq) lote.repetidas++;
-      else { ja.arq = a; lote.reabertas++; if (ja.situacao === 'sem-arquivo') ja.situacao = CELULAR ? 'espera' : 'fila'; }
+      const fechada = !ja.arq;
+      if (fechada) { ja.arq = a; if (ja.situacao === 'sem-arquivo') ja.situacao = CELULAR ? 'espera' : 'fila'; }
+      if (antiga) {                                // troca de foto por uma que já estava no histórico: ela passa a valer por este setor
+        if (ja === antiga) { mesma = true; lote.repetidas++; continue; }
+        ja.anulada = null; ja.descartada = false; ja.troca = null; ja.setorManual = destino.setor; ja.quandoManual = destino.quando; trocada = ja; lote.reabertas++;
+      } else if (ja.anulada) {                     // era de uma rodada reiniciada: volta para a conta, sem a correção manual antiga
+        ja.anulada = null; ja.descartada = false; ja.troca = null; ja.substitui = null; ja.setorManual = null;          // volta como foto nova: sem o setor nem a rodada em que tinha sido posta à mão
+        if (ja.d.quando !== null) ja.quandoManual = undefined;
+        if (refaz) ja.refaz = refaz; lote.reativadas = (lote.reativadas || 0) + 1;
+      } else if (fechada) lote.reabertas++; else lote.repetidas++;
       continue;
     }
     const f = { id: ++seq, arq: a, d, situacao: CELULAR ? 'espera' : 'fila', pessoas: null, mini: '', red: null, proj: null, pose: null, semLugar: '', setorManual: null, setor: null, lado: null, extra: false, descartada: false, andamento: 0, lote: lote.id };
@@ -480,7 +642,8 @@ async function importar(lista, origem, destino) {
       const km = distanciaKm(d.latitude, d.longitude, PAULISTA.lat, PAULISTA.lon);
       if (km > 1.5) d.avisos.push(`foto tirada a ${km < 10 ? km.toFixed(1).replace('.', ',') : Math.round(km)} km da Av. Paulista: fora da planta do evento`);
     }
-    if (destino) { f.setorManual = destino.setor; f.quandoManual = destino.quando; d.avisos.push('colocada à mão no setor ' + nomeSetor(destino.setor)); }
+    if (refaz) f.refaz = refaz;
+    if (destino) { f.setorManual = destino.setor; f.quandoManual = destino.quando; d.avisos.push((antiga ? 'entrou no lugar de ' + antiga.d.arquivo + ', no setor ' : 'colocada à mão no setor ') + nomeSetor(destino.setor)); if (antiga) trocada = f; }
     else if (d.quando === null && cfg.tipo === 'teste') { f.quandoManual = lote.quando; d.avisos.push('sem data e hora gravadas: no teste vale a hora em que foi importada'); }
     if (!d.tem_dados) lote.semDados++;
     lote.bytes += a.size; lote.novas++;
@@ -488,12 +651,22 @@ async function importar(lista, origem, destino) {
     fotos.push(f);
     if (!selecionada) selecionada = f;
   }
+  if (antiga && trocada) {                         // a antiga sai da conta e fica no histórico, com o nome da que entrou
+    const agora = Date.now(), rr = rodadaDe(antiga);
+    antiga.descartada = true; antiga.troca = { quando: agora, por: trocada.d.arquivo, porId: trocada.id };
+    trocada.substitui = { arquivo: antiga.d.arquivo, id: antiga.id, quando: agora };
+    evento(regDe(rr, true), 'troca', `${nomeSetor(destino.setor)}: foto ${antiga.d.arquivo} trocada por ${trocada.d.arquivo} às ${horaSeg(agora)}`);
+    if (selecionada && selecionada !== trocada && !semBanco) selecionada.red = null;
+    selecionada = trocada; corrAberta = false;            // a foto que entrou fica selecionada, para acompanhar a contagem dela
+  }
   lotes.push(lote);
   const resumo = [plural(lote.novas, 'foto nova', 'fotos novas')];
+  if (lote.reativadas) resumo.push(plural(lote.reativadas, 'voltou do histórico', 'voltaram do histórico'));
   if (lote.repetidas) resumo.push(plural(lote.repetidas, 'repetida ignorada', 'repetidas ignoradas'));
   if (lote.reabertas) resumo.push(plural(lote.reabertas, 'já estava no histórico', 'já estavam no histórico'));
   if (lote.semDados) resumo.push(plural(lote.semDados, 'sem dados do drone', 'sem dados do drone'));
   lote.resumo = resumo.join(', ');
+  if (antiga) lote.resumo = mesma ? 'a foto escolhida é a mesma que já vale pelo setor: nada mudou' : trocada ? `foto do setor ${nomeSetor(destino.setor)} trocada: saiu ${antiga.d.arquivo}, entrou ${trocada.d.arquivo}` : lote.resumo;
   $('fotosSub').textContent = lote.resumo + '. Toque numa foto para ver os dados dela.';
   salvarHist(); organizar(); desenhar(); desenharDetalhe(); desenharCadastroAchadas(); fazerMiniaturas();
   const paraContar = fotos.some(f => f.situacao === 'fila' && !f.descartada && f.arq);
@@ -553,7 +726,7 @@ async function processarFila() {
         // foto na avenida: conta só os ladrilhos que tocam a área de público (com a folga do encaixe e mais 4 m); o resto é telhado e rua vizinha
         const L = antes && !SEM_ATALHO ? ladrilhosDaArea(planta, antes, f.d.largura, f.d.altura, escala.fator, NUCLEO_MOTOR, cfg.encaixe.folga + SOBRA_LADRILHO) : null;
         const parte = L && L.total > 0 && L.total < L.nx * L.ny;
-        const r = await motor.contar(f.id, b, { fator: escala.fator, ladrilhos: parte ? L.usar : null }, a => {
+        const r = await motor.contar(f.id, b, { fator: escala.fator, ladrilhos: parte ? L.usar : null, semFiltro: cfg.filtro === false }, a => {
           f.andamento = a.feito / a.total; f.parcial = a.soma;
           f.falta = a.feito ? (a.ms / a.feito) * (a.total - a.feito) : 0;
           atualizarAndamento(f); mostrarCorrida(f);
@@ -564,7 +737,7 @@ async function processarFila() {
         red.pts = r.pts || null;                    // marcações: onde o motor viu gente espalhada (x, y na foto, e quantas pessoas)
         const noBanco = await guardaRed(f.id, red);
         // a correção manual da foto, se houver, continua valendo: contar de novo só troca o número automático
-        Object.assign(f, { pessoas: r.soma, red: noBanco && selecionada !== f ? null : red, ms: performance.now() - t0, modo: r.modo, situacao: 'contada', andamento: 1,
+        Object.assign(f, { pessoas: r.soma, semFiltro: typeof r.semFiltro === 'number' ? r.semFiltro : r.soma, filtro: Boolean(r.filtro), red: noBanco && selecionada !== f ? null : red, ms: performance.now() - t0, modo: r.modo, situacao: 'contada', andamento: 1,
           ladr: parte ? { nx: L.nx, ny: L.ny, usar: Array.from(L.usar).join('') } : null,
           motorV: r.v || MOTOR_V, escala: { fator: Math.round(r.fator * 1000) / 1000, alvo: Math.round(escala.alvo * 1000) / 1000, h: Math.round(escala.h), cm: Math.round(escala.gsd * 1000) / 10, origem: escala.origem, ...(escala.rapida ? { rapida: true } : {}) }, marcas: r.pts ? r.pts.length / 3 : 0 });
         await encaixar(f, red);
@@ -594,7 +767,8 @@ async function processarFila() {
 
 // ---------- telas: cartão e contagem
 function textoSituacao(f) {
-  if (f.descartada) return ['—', 'descartada'];
+  if (f.anulada) return ['—', 'anulada'];
+  if (f.descartada) return ['—', f.troca ? 'trocada' : 'descartada'];
   if (f.situacao === 'contada') return [int(oficial(f)), manualVale(f) ? 'manual' : 'pessoas'];
   if (f.situacao === 'contando') return [Math.round(100 * f.andamento) + '%', f.falta > 20000 ? `faltam ${Math.ceil(f.falta / 60000)} min` : 'contando'];
   if (f.situacao === 'erro') return ['!', 'não contou'];
@@ -615,9 +789,23 @@ function textoAlerta(a) {
   if (a.tipo === 'quadrantes') return `${nomeSetor(a.setor)}: ${plural(a.n, 'quadrante', 'quadrantes')} com 4 ou mais pessoas por m² (pior: ${a.pior}, com ${dec(a.dens_max)})`;
   return `${nomeSetor(a.setor)}: ${pct(a.ocupacao)} da lotação`;
 }
+// No link de resultados vale a última revisão publicada da rodada; sem revisão, a publicação original (que nunca muda).
+const vigente = p => (p && Array.isArray(p.revisoes) && p.revisoes.length ? p.revisoes.at(-1) : p);
+function fnv(txt) { let h = 0x811c9dc5; for (let i = 0; i < txt.length; i++) { h ^= txt.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(16).padStart(8, '0'); }
+// A rodada daqui está diferente do que está valendo no link?
+function mudouDepoisDePublicar(r) {
+  if (!r.pub || !r.calc || r.aContar) return false;
+  const v = vigente(r.pub);
+  return v.marca ? v.marca !== fnv(marcaDe(retrato(r))) : Math.round(r.calc.resumo.total.central) !== v.total.central;
+}
 // O que dizer sobre a publicação de uma rodada, e se o botão fica ligado.
 function estadoPublicacao(r) {
-  if (r.pub) return { feito: true, texto: `Publicada no link de resultados como rodada ${r.pub.n}, às ${hora(r.pub.publicada_em || Date.now())}.` + (r.calc && Math.round(r.calc.resumo.total.central) !== r.pub.total.central ? ' Os números daqui mudaram depois; o link continua com o que foi publicado.' : '') };
+  if (r.pub) {
+    const v = vigente(r.pub), rev = v !== r.pub ? v : null, mudou = mudouDepoisDePublicar(r);
+    return { feito: true, revisar: mudou, podeRevisar: mudou && ligada && !publicando,
+      texto: `Publicada no link de resultados como rodada ${r.pub.n}, às ${hora(r.pub.publicada_em || Date.now())}.` + (rev ? ` Revisão ${rev.k} publicada às ${hora(rev.publicada_em)}.` : '') +
+        (mudou ? (ligada ? ' Os números daqui mudaram depois: publique a revisão para atualizar o link. A publicação anterior continua guardada lá.' : ' Os números daqui mudaram depois. Para publicar a revisão, ligue a chave de acesso no Cadastro.') : '') };
+  }
   if (!r.calc) return { texto: 'Nenhum setor medido ainda: não há o que publicar.' };
   if (r.aContar) return { texto: `Aguardando a contagem de ${plural(r.aContar, 'foto', 'fotos')}.` };
   if (!ligada) return { texto: 'Para publicar, ligue a chave de acesso no Cadastro.' };
@@ -655,7 +843,11 @@ function desenhar() {
       if (r.calc.resumo.alertas.length) extra = `<ul class="alertas">${r.calc.resumo.alertas.map(a => `<li class="${a.nivel === 'critico' ? 'crit' : 'aten'}"><b>${a.nivel === 'critico' ? 'Crítico' : 'Atenção'}</b> ${esc(textoAlerta(a))}</li>`).join('')}</ul>`;
     } else numero = `<div class="total"><b>${int(r.pessoas)}</b> pessoas nas fotos contadas${r.aContar ? ` · ${r.aContar} sem contar ainda` : ''}</div>`;
     const ep = estadoPublicacao(r);
-    const acoes = `<div class="pub${ep.feito ? ' feito' : ''}">${ep.feito ? '' : `<button type="button" class="bt forte" data-publicar="${ri}"${ep.pode ? '' : ' disabled'}>Publicar esta rodada no link de resultados</button>`}<button type="button" class="bt" data-relatorio="${ri}">Relatório ${r.completa ? 'completo' : 'parcial'} desta rodada</button><span class="nota">${esc(ep.texto)}</span></div>`;
+    const er = estadoRelatorio(r), revisar = Boolean(er && er.n && er.mudou && r.calc && !r.aContar);
+    const armado = reinicioArmado && reinicioArmado.ini === r.ini && Date.now() - reinicioArmado.quando < 8000;
+    const acoes = `<div class="pub${ep.feito ? ' feito' : ''}">${ep.feito ? '' : `<button type="button" class="bt forte" data-publicar="${ri}"${ep.pode ? '' : ' disabled'}>Publicar esta rodada no link de resultados</button>`}${ep.revisar ? `<button type="button" class="bt forte" data-revisar="${ri}"${ep.podeRevisar ? '' : ' disabled'}>Publicar a revisão no link de resultados</button>` : ''}<button type="button" class="bt${revisar ? ' forte' : ''}" data-relatorio="${ri}">${revisar ? `Gerar o relatório revisado (versão ${er.n + 1})` : `Relatório ${r.completa ? 'completo' : 'parcial'} desta rodada`}</button><button type="button" class="bt" data-reiniciar="${ri}">${armado ? 'Confirmar: reiniciar a rodada' : 'Reiniciar a rodada'}</button>${er && er.n ? `<span class="rel-estado${er.mudou ? ' mudou' : ''}">${er.mudou ? `Mudou depois do relatório versão ${er.n}` : `Relatório versão ${er.n}, das ${hora(er.quando)}`}</span>` : ''}<span class="nota">${esc(ep.texto)}</span></div>` +
+      (armado ? '<div class="nota forte-nota" role="status">Toque de novo para confirmar: as fotos desta rodada saem da conta e ficam no histórico.</div>' : '') +
+      (reaberta === r.ini ? '<div class="aviso bom" role="status">Rodada reaberta para edição. Toque num setor para trocar a foto ou corrigir a contagem dele; as outras fotos ficam como estão. Depois, gere o relatório de novo: ele sai como versão revisada.</div>' : '');
     const blocos = r.lados.map(L => {
       const fora = L.chaves.filter(k => temSerie(k) && !cadastrada(k) && !deTeste(k)), livres = cfg.aeronaves.filter(a => !a.serie.trim());
       return `<div class="lado ${L.classe}">
@@ -672,23 +864,26 @@ function desenhar() {
     if (r.extras) avisos.push(`<div class="nota">${plural(r.extras, 'foto a mais', 'fotos a mais')} no mesmo setor: ${r.extras === 1 ? 'ajuda' : 'ajudam'} a completar a área, sem contar ninguém duas vezes.</div>`);
     return `<div class="rodada" data-rodada="${ri}"><div class="rodada-cab"><h3>${r.titulo}</h3>${numero}</div>${extra}${acoes}${blocos}${avisos.join('')}</div>`;
   }).map((html, ri) => [rodadas[ri].ini, html]).sort((a, b) => (a[0] === null) - (b[0] === null) || b[0] - a[0]).map(x => x[1]).join('');     // a mais nova em cima
+  // rodadas reiniciadas à espera das fotos novas
+  const esperando = registro.rodadas.filter(e => e.refazer && !rodadas.some(r => r.reg === e));
+  if (esperando.length) caixa.innerHTML = esperando.map(e => `<div class="refazer" role="status"><span><b>${esc(e.refazer.titulo || 'Rodada')} reiniciada às ${hora(e.refazer.quando)}.</b> ${plural(e.refazer.fotos, 'foto ficou', 'fotos ficaram')} no histórico, fora da conta. ${refazendo() === e.id ? 'As fotos que você importar agora refazem esta rodada, e o relatório sai como versão revisada.' : 'Importe as fotos novas para refazer a rodada.'}</span><button type="button" class="bt" data-desfazer="${e.id}">Desfazer o reinício</button></div>`).join('') + caixa.innerHTML;
 
   const lista = $('lista');
   if (!fotos.length) lista.innerHTML = '<p class="vazio">As fotos aparecem aqui assim que você importar.</p>';
-  else lista.innerHTML = fotos.map(f => {
+  else lista.innerHTML = [...fotos].sort((a, b) => Boolean(a.anulada) - Boolean(b.anulada)).map(f => {
     const [a, b] = textoSituacao(f);
-    const onde = (f.descartada ? 'descartada' : f.setor ? `${nomeSetor(f.setor)} · ${piloto(f.lado)}` : f.extra ? `a mais · ${piloto(f.lado)}` : 'sem setor') + (manualVale(f) ? ' · corrigida à mão' : '');
+    const onde = (f.anulada ? 'anulada: rodada reiniciada' : f.descartada ? (f.troca ? 'substituída por ' + f.troca.por : 'descartada') : f.setor ? `${nomeSetor(f.setor)} · ${piloto(f.lado)}` : f.extra ? `a mais · ${piloto(f.lado)}` : 'sem setor') + (manualVale(f) ? ' · corrigida à mão' : '') + (f.substitui && !f.descartada ? ' · foto trocada' : '');
     const quando = horaFoto(f) !== null ? ` · ${hora(horaFoto(f))}` : '';
     const al = f.situacao === 'erro' ? 'não contou: ' + f.erro : f.d.avisos[0] || '';
-    return `<button type="button" class="foto${selecionada === f ? ' sel' : ''}${manualVale(f) ? ' man' : ''}" data-foto="${f.id}" data-abrir="${f.id}">
+    return `<button type="button" class="foto${selecionada === f ? ' sel' : ''}${manualVale(f) ? ' man' : ''}${f.anulada ? ' anulada' : ''}" data-foto="${f.id}" data-abrir="${f.id}">
       ${f.mini ? `<img src="${f.mini}" alt="">` : '<span class="sem"></span>'}
       <span><span class="nome">${esc(f.d.arquivo)}</span><span class="inf">${esc(onde)}${quando}</span>${al ? `<span class="alerta">${esc(al)}${f.d.avisos.length > 1 && f.situacao !== 'erro' ? ` (+${f.d.avisos.length - 1})` : ''}</span>` : ''}</span>
       <span class="num"><b>${a}</b><small>${b}</small></span></button>`;
   }).join('');
   // fotos contadas com o motor antigo: dá para contar de novo as que estão com o arquivo aberto
-  const antigas = MOTOR_V ? fotos.filter(f => f.situacao === 'contada' && !f.descartada && f.motorV !== MOTOR_V) : [], abertas = antigas.filter(f => f.arq);
+  const antigas = MOTOR_V ? fotos.filter(f => f.situacao === 'contada' && !f.descartada && desatualizada(f)) : [], abertas = antigas.filter(f => f.arq);
   $('avisoMotorAntigo').hidden = !antigas.length;
-  $('motorAntigoTxt').textContent = `${plural(antigas.length, 'foto foi contada', 'fotos foram contadas')} com o motor antigo.` + (abertas.length < antigas.length ? ` ${abertas.length ? 'Só ' + abertas.length + ' estão' : 'Nenhuma está'} com o arquivo aberto: importe as fotos de novo para poder contar.` : '');
+  $('motorAntigoTxt').textContent = `${plural(antigas.length, 'foto foi contada', 'fotos foram contadas')} ${antigas.every(f => f.motorV === MOTOR_V) ? 'com o filtro de presença ' + (cfg.filtro ? 'desligado' : 'ligado') + ', diferente do que está no Cadastro' : 'com o motor antigo'}.` + (abertas.length < antigas.length ? ` ${abertas.length ? 'Só ' + abertas.length + ' estão' : 'Nenhuma está'} com o arquivo aberto: importe as fotos de novo para poder contar.` : '');
   $('btRecontarAntigas').hidden = !abertas.length; $('btRecontarAntigas').disabled = ocupado;
   desenharCartoes();
 }
@@ -702,10 +897,12 @@ async function desenharDetalhe() {
   $('btCalor').hidden = !f || f.situacao !== 'contada'; $('btGrade').hidden = !f || !f.pose; $('btDescartar').hidden = !f; $('palco').hidden = !f || !f.arq;
   $('btPontos').hidden = !f || f.situacao !== 'contada' || !(f.motorV >= 2); $('palcoLegenda').hidden = true;
   desenharCorrecao();
+  if (!f) $('btTrocar').hidden = true;
   $('detSetor').hidden = !f || f.descartada || tempo(f) === null;
   if (!f) { $('detSub').textContent = 'Escolha uma foto na lista.'; $('detAvisos').innerHTML = ''; $('detDados').innerHTML = ''; return; }
   const d = f.d;
   $('btDescartar').textContent = f.descartada ? 'Voltar a usar esta foto' : 'Descartar esta foto';
+  $('btTrocar').hidden = f.descartada || !f.setor || !rodadaDe(f);
   $('detSub').textContent = d.arquivo + (f.situacao === 'contada' ? ` · ${pessoasTxt(oficial(f))}` + (manualVale(f) ? ' (corrigida à mão)' : '') : '');
   if (!$('detSetor').hidden) {                     // o operador pode dizer de que setor a foto é (obrigatório para foto sem GPS na operação oficial)
     $('detSetorTxt').textContent = f.pose ? 'Esta foto vale por qual setor?' : 'Esta foto não tem GPS na avenida. Ela vale por qual setor?';
@@ -713,10 +910,15 @@ async function desenharDetalhe() {
       LADOS.map(L => `<optgroup label="${esc(piloto(L.id))} · ${L.nome}">${L.setores.map(id => `<option value="${id}"${f.setorManual === id ? ' selected' : ''}>${nomeSetor(id)}</option>`).join('')}</optgroup>`).join('');
   }
   const avisos = [...d.avisos];
+  if (f.substitui) avisos.unshift(`Entrou no lugar de ${f.substitui.arquivo}, às ${horaSeg(f.substitui.quando)} de ${dia(f.substitui.quando)}. A foto antiga ficou no histórico, fora da conta.`);
+  if (f.troca && f.descartada) avisos.unshift(`Substituída por ${f.troca.por}, às ${horaSeg(f.troca.quando)} de ${dia(f.troca.quando)}: esta foto ficou só no histórico, fora da conta.`);
+  if (f.anulada) avisos.unshift(`A rodada desta foto foi reiniciada às ${horaSeg(f.anulada.quando)} de ${dia(f.anulada.quando)}: a foto ficou só no histórico, fora da conta. Para usá-la de novo, toque em "Voltar a usar esta foto".`);
   if (!f.arq) avisos.unshift('O arquivo desta foto não está aberto agora. Os dados e a contagem ficaram guardados; para ver a imagem, importe a foto de novo.');
   if (f.situacao === 'contada' && f.pose && f.semMapa) avisos.unshift('A contagem desta foto precisa ser refeita para entrar na planta (o encaixe mudou, ou o mapa dela não está mais guardado): toque em "Contar esta foto de novo"' + (f.arq ? '.' : ', depois de importar a foto de novo.'));
   if (f.situacao === 'contada' && !f.pose && f.setor) avisos.unshift('Sem GPS na avenida: a contagem da foto inteira vale pelo setor ' + nomeSetor(f.setor) + '.');
+  if (f.situacao === 'contada' && MOTOR_V && f.motorV === MOTOR_V && desatualizada(f)) avisos.unshift(`Contada com o filtro de presença ${f.filtro ? 'ligado' : 'desligado'}, e no Cadastro ele está ${cfg.filtro ? 'ligado' : 'desligado'}. Toque em "Contar esta foto de novo"` + (f.arq ? '.' : ' (antes, importe a foto de novo).'));
   if (f.situacao === 'contada' && MOTOR_V && f.motorV !== MOTOR_V) avisos.unshift('Contada com o motor antigo. Para usar o motor atual, toque em "Contar esta foto de novo"' + (f.arq ? '.' : ' (antes, importe a foto de novo).'));
+  if (f.situacao === 'contada' && f.filtro && (f.semFiltro || 0) >= 30 && (f.semFiltro - f.pessoas) >= 0.25 * f.semFiltro) avisos.push(`O filtro de presença tirou ${int(f.semFiltro - f.pessoas)} de ${int(f.semFiltro)} nesta foto: é o que o motor contava em sombra, árvore, telhado ou chão. Se nesta foto havia mesmo esse tanto de gente, corrija o número à mão (ou desligue o filtro no Cadastro e conte de novo).`);
   if (f.situacao === 'contada' && f.escala && f.escala.origem === 'cadastro') avisos.push(`A foto não traz a altura de voo: a contagem usou a altura do Cadastro (${int(f.escala.h)} m). Se ela foi tirada de outra altura, acerte a altura no Cadastro e conte de novo.`);
   if (f.situacao === 'contada' && f.escala && f.escala.rapida) avisos.push('Contada no modo de contagem rápida: com menos detalhe, o motor deixa passar mais gente isolada. Em multidão o total muda pouco. Confira as marcações.');
   if (f.situacao === 'contada' && f.escala && f.escala.cm >= 2.3) avisos.push(`Pouco detalhe para contar gente espalhada: cada ponto desta foto cobre ${dec(f.escala.cm)} cm de chão (o motor trabalha bem até 2 cm), e uma pessoa ocupa poucos pontos. Nessa escala o motor deixa passar gente isolada e pode tomar luz ou enfeite por gente. Voe entre 60 e 70 m e importe o arquivo original do cartão, não uma cópia reduzida. Confira as marcações.`);
@@ -725,7 +927,7 @@ async function desenharDetalhe() {
   const chave = chaveDrone(f);
   const direcao = d.camera_direcao ?? d.voo_direcao ?? null;
   $('detDados').innerHTML = [
-    linha('Setor', f.descartada ? 'descartada' : f.setor ? nomeSetor(f.setor) : f.extra ? 'a mais: outra foto, mais centrada, vale por este setor' : '', 'sem setor'),
+    linha('Setor', f.anulada ? 'anulada: rodada reiniciada' : f.descartada ? (f.troca ? 'substituída por ' + f.troca.por : 'descartada') : f.setor ? nomeSetor(f.setor) : f.extra ? 'a mais: outra foto, mais centrada, vale por este setor' : '', 'sem setor'),
     linha('Piloto', f.lado ? `${piloto(f.lado)} · ${ladoDe(f.lado).nome}` : '', 'sem lado definido'),
     linha('Aeronave', chave === 'sem-dados' ? '' : nomeDrone(chave) + (temSerie(chave) && !cadastrada(chave) && !deTeste(chave) ? ' (fora do cadastro)' : '')),
     linha('Série da aeronave', d.serie_aeronave),
@@ -750,6 +952,7 @@ async function desenharDetalhe() {
         linha('Contagem automática', `${pessoasTxt(reg.pessoas)} ${textoRegiao(reg)}` + (f.ms ? ` · contada em ${f.ms < 90000 ? Math.round(f.ms / 1000) + ' s' : (f.ms / 60000).toFixed(1).replace('.', ',') + ' min'} (${f.modo === 'webgpu' ? 'placa de vídeo' : 'processador'})` : '')),
         naPlanta && reg.tipo === 'setor' ? linha('Em toda a área de público da foto', `${pessoasTxt(somaProj(f))}, em ${plural(f.proj.idx.length, 'pedaço de quadrante', 'pedaços de quadrante')}`) : '',
         naPlanta ? linha(f.ladr ? 'Nos trechos contados da foto' : 'Na foto inteira', `${pessoasTxt(f.pessoas)} (inclui o que está fora da área de público; não entra na conta)` + (f.ladr ? ` · contados ${f.ladr.usar.split('1').length - 1} de ${f.ladr.nx * f.ladr.ny} ladrilhos, os que tocam a área de público` : '')) : '',
+        f.motorV >= 3 && f.filtro !== undefined ? linha('Filtro de presença', !f.filtro ? 'desligado no Cadastro: vale a contagem sem filtro' : (f.semFiltro || 0) - f.pessoas >= 0.5 ? `tirou ${pessoasTxt((f.semFiltro || 0) - f.pessoas)} ${f.ladr ? 'dos trechos contados' : 'da foto inteira'}: sem o filtro seriam ${int(f.semFiltro)}. É o que o motor tomava por gente em sombra, telhado, árvore ou chão` : 'ligado; não tirou nada nesta foto') : '',
         linha('Motor de contagem', f.motorV >= 2 ? `versão ${f.motorV}` + (f.escala ? (f.escala.rapida ? ' · contagem rápida' : '') + ` · foto ${f.escala.fator > 1.04 ? 'reduzida ' + dec(f.escala.fator, 2) + ' vezes, para a escala ' + (f.escala.rapida ? 'da contagem rápida' : 'padrão') : 'contada no tamanho original'} (altura ${f.escala.origem === 'foto' ? 'gravada na foto' : 'do Cadastro'}: ${int(f.escala.h)} m; ${dec(f.escala.cm || 0)} cm de chão por ponto)` : '') : 'versão antiga'),
       ];
     })()),
@@ -802,17 +1005,26 @@ async function desenharDetalhe() {
     // marcações: um círculo onde o motor viu uma pessoa (ou um grupinho). Em multidão fechada vale a mancha de calor.
     if (red && red.pts && marcas) {
       const k = tela.width / d.largura, n = red.pts.length / 3, raio = Math.max(4, tela.width / 300);
-      let feitas = 0, densas = 0;
+      let feitas = 0, densas = 0, somaDensas = 0;
+      const grandes = [];
       if (n <= MARCAS_MAX) for (let i = 0; i < n; i++) {
-        if (red.pts[3 * i + 2] >= 1.8) { densas++; continue; }
+        if (red.pts[3 * i + 2] >= 1.8) { densas++; somaDensas += red.pts[3 * i + 2]; grandes.push(i); continue; }
         ctx.beginPath(); ctx.arc(red.pts[3 * i] * k, red.pts[3 * i + 1] * k, raio, 0, 2 * Math.PI);
         ctx.lineWidth = Math.max(3, raio * 0.75); ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.stroke();
         ctx.lineWidth = Math.max(1.5, raio * 0.38); ctx.strokeStyle = '#ffe14a'; ctx.stroke();
         feitas++;
       }
+      // mancha que vale por mais de uma pessoa: o número dela vai escrito em cima, para ver de onde vem o total da foto
+      if (grandes.length && grandes.length <= 400) {
+        ctx.font = `700 ${Math.max(13, Math.round(tela.width / 78))}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        for (const i of grandes) {
+          const x = red.pts[3 * i] * k, y = red.pts[3 * i + 1] * k, txt = String(Math.round(red.pts[3 * i + 2]));
+          ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,.9)'; ctx.strokeText(txt, x, y); ctx.fillStyle = '#ffe14a'; ctx.fillText(txt, x, y);
+        }
+      }
       $('palcoLegenda').hidden = false;
-      $('palcoLegenda').textContent = n > MARCAS_MAX ? 'Gente demais para marcar uma a uma: nesta foto vale a mancha de calor.' : !n ? 'Nenhuma marcação: o motor não viu ninguém nesta foto.' : !feitas ? 'Multidão fechada: nesta foto vale a mancha de calor, sem círculos.' :
-        `${plural(feitas, 'marcação', 'marcações')} na foto inteira: cada círculo amarelo é uma pessoa (ou um grupinho junto) que o motor viu.` + (densas ? ' Onde a multidão é fechada não há círculo: ali vale a mancha de calor.' : '') + ' Círculo em cima de poste, placa ou sombra é contagem errada: corrija o número à mão.';
+      $('palcoLegenda').textContent = n > MARCAS_MAX ? 'Gente demais para marcar uma a uma: nesta foto vale a mancha de calor.' : !n ? 'Nenhuma marcação: o motor não viu ninguém nesta foto.' : !feitas ? `Multidão fechada: nesta foto vale a mancha de calor. ${plural(densas, 'mancha', 'manchas')}, que ${densas === 1 ? 'soma' : 'somam'} ${int(somaDensas)} pessoas; o número amarelo em cada uma diz quantas ela vale.` :
+        `${plural(feitas, 'círculo', 'círculos')} e ${plural(densas, 'mancha com número', 'manchas com número')} na foto inteira. Cada círculo amarelo é uma pessoa que o motor viu.` + (densas ? ` Número amarelo é uma mancha que vale por mais de uma pessoa (grupo ou multidão): o número diz quantas, e essas manchas somam ${int(somaDensas)}.` : '') + ' O total da foto é a soma dos círculos com os números: nada é contado duas vezes. Círculo ou número em cima de poste, placa, telhado ou sombra é contagem errada: corrija o número à mão.' + (feitas >= densas ? ' Com gente espalhada vista de cima o motor costuma contar a menos: nos testes com fotos de drone, cerca de 1 pessoa em cada 4 ficou sem marcação.' : '');
     }
   } catch { $('palco').hidden = true; }
 }
@@ -823,6 +1035,7 @@ async function desenharDetalhe() {
 function desenharCorrecao() {
   const f = selecionada, cx = $('detCorr');
   cx.hidden = !f || f.situacao !== 'contada' || f.descartada;
+  $('btCorrigirTopo').hidden = true;
   if (cx.hidden) { corrAberta = false; return; }
   const reg = regiaoDaFoto(f), vale = manualVale(f), onde = textoRegiao(reg);
   const pode = reg.tipo === 'foto' || (reg.tipo === 'setor' && reg.partes > 0);
@@ -841,10 +1054,11 @@ function desenharCorrecao() {
   }
   if (!pode) txt += reg.tipo === 'publico' ? ' Esta é uma foto a mais: a correção manual é feita na foto que responde pelo setor. Para corrigir por esta, escolha abaixo o setor dela.' : ' Esta foto não alcança o setor dela: não há onde aplicar uma correção.';
   const r = rodadaDe(f);
-  if (r && r.pub && temManual(f) && f.manual.quando > (r.pub.publicada_em || 0)) txt += ` A rodada já estava publicada (rodada ${r.pub.n}): o link de resultados continua com o número publicado.`;
+  if (r && r.pub && temManual(f) && f.manual.quando > (r.pub.publicada_em || 0)) txt += ` A rodada já estava publicada (rodada ${r.pub.n}): o link de resultados só muda quando você publicar a revisão, no botão da rodada.`;
   $('corrTit').textContent = vale ? 'Contagem corrigida manualmente' : 'Contagem desta foto';
   $('corrTxt').textContent = txt;
   $('btCorrigir').hidden = !pode || corrAberta;
+  $('btCorrigirTopo').hidden = !pode; $('btCorrigirTopo').textContent = vale ? 'Alterar a correção manual' : 'Corrigir contagem';
   $('btRestaurar').hidden = !temManual(f) || corrAberta;
   $('corrForm').hidden = !corrAberta || !pode;
   if (!$('corrForm').hidden) {
@@ -917,7 +1131,7 @@ function marcarSalvo(ok) {
 }
 function desenharCadastro() {
   $('cadEmpresa').value = cfg.empresa; $('cadEvento').value = cfg.evento; $('cadContratante').value = cfg.contratante;
-  $('cadTipo').value = cfg.tipo; $('cadSozinho').checked = cfg.sozinho; $('cadAlturaRota').value = cfg.altura_rota; $('cadRapida').checked = cfg.rapida;
+  $('cadTipo').value = cfg.tipo; $('cadSozinho').checked = cfg.sozinho; $('cadAlturaRota').value = cfg.altura_rota; $('cadRapida').checked = cfg.rapida; $('cadFiltro').checked = cfg.filtro;
   for (const k of Object.keys(LIMITES)) $('enc-' + k).value = String(cfg.encaixe[k]).replace('.', ',');
   $('cadEquipe').innerHTML = '<tr><th>Função</th><th>Nome completo</th><th>Registro ou observação (opcional)</th></tr>' + cfg.equipe.map((p, i) =>
     `<tr><td>${esc(p.funcao)}</td><td><input type="text" data-eq="${i}|nome" value="${esc(p.nome)}" aria-label="Nome: ${esc(p.funcao)}" autocomplete="off"></td>
@@ -1021,6 +1235,28 @@ function medicoesDa(r) {
   });
 }
 
+// A rodada no formato do link de resultados: setores, fotos, aeronaves e os dois lados, com o selo encadeado no anterior.
+async function rodadaParaOLink(r, n, anterior, extra) {
+  const porFoto = r.calc.porFoto;
+  const fotosRod = [...r.fotos].sort((a, b) => (a.setor || 99) - (b.setor || 99) || tempo(a) - tempo(b)).map(f => {
+    const u = porFoto.get(f.id);
+    const situacao = f.descartada ? (f.troca ? 'substituída por ' + f.troca.por : 'descartada pelo operador') : f.situacao !== 'contada' ? 'não foi contada' : !f.setor && !f.pose ? 'sem setor' : !u || !u.partes ? 'coberta por outra foto melhor' : 'usada';
+    return { arq: f.d.arquivo, aeronave: nomeDrone(chaveDrone(f)), lado: f.lado || '', piloto: f.lado ? nomePiloto(f.lado) : '', setor: f.setor ? nomeSetor(f.setor) : f.extra ? 'a mais' : '', hora: horaFoto(f) !== null ? horaSeg(horaFoto(f)) : '', camera: lente(f.d),
+      altura: f.pose ? Math.round(f.pose.h) : (f.d.altura_rel_m !== null ? Math.round(f.d.altura_rel_m) : 0),
+      quadras: u ? [...u.setores].sort((a, b) => a - b) : [], cabecas: u ? Math.round(u.cabecas) : 0, situacao, selo: f.d.sha256 ? f.d.sha256.slice(0, 16) : '', ...(manualVale(f) ? { manual: f.manual.valor } : {}) };
+  });
+  const aeronaves = r.lados.filter(L => L.chaves.length).map(L => {            // um registro por lado que teve foto
+    const todas = r.fotos.filter(f => f.lado === L.id);
+    return { nome: L.drones.join(', ') || L.drone, piloto: nomePiloto(L.id), faixa: L.id === 'MASP' ? 'lado MASP' : 'lado Alameda Santos', camera: lente((todas[0] || {}).d || {}), fotos: todas.length, usadas: todas.filter(f => (porFoto.get(f.id) || {}).partes > 0).length };
+  });
+  const lados = r.lados.map(L => ({ id: L.id, nome: L.nome, piloto: nomePiloto(L.id), drone: L.drones.join(', ') || L.drone, setores: L.setores, medidos: L.medidos, pendentes: L.pendentes.map(nomeSetor),
+    central: Math.round(L.sub.central), min: Math.round(L.sub.minimo), max: Math.round(L.sub.maximo), cobertura: Math.round(L.sub.cobertura * 10000) / 10000 }));
+  return paraPainel(n, (r.ini + r.fim) / 2, r.calc, anterior, {
+  completa: r.completa, ini: isoBrasilia(r.ini), fim: isoBrasilia(r.fim), lados, medicoes: medicoesDa(r), aeronaves, fotos: fotosRod,
+  encaixe: { versao: planta.geo.versao, ...cfg.encaixe }, origem: 'Central de operação ' + VERSAO, motor: MOTOR_V, correcoes: r.corrigidas.length, ...extra,
+  });
+}
+
 async function publicarRodada(r) {
   if (publicando || !r || !r.calc || r.pub) return { ok: false, texto: '' };
   publicando = true; desenhar();
@@ -1038,26 +1274,10 @@ async function publicarRodada(r) {
     // 2. a rodada, com número e selo encadeado na anterior
     const ult = indice.rodadas[indice.rodadas.length - 1];
     const n = ult ? ult.n + 1 : 1, agora = Date.now();
-    const porFoto = r.calc.porFoto;
-    const fotosRod = [...r.fotos].sort((a, b) => (a.setor || 99) - (b.setor || 99) || tempo(a) - tempo(b)).map(f => {
-      const u = porFoto.get(f.id);
-      const situacao = f.descartada ? 'descartada pelo operador' : f.situacao !== 'contada' ? 'não foi contada' : !f.setor && !f.pose ? 'sem setor' : !u || !u.partes ? 'coberta por outra foto melhor' : 'usada';
-      return { arq: f.d.arquivo, aeronave: nomeDrone(chaveDrone(f)), lado: f.lado || '', piloto: f.lado ? nomePiloto(f.lado) : '', setor: f.setor ? nomeSetor(f.setor) : f.extra ? 'a mais' : '', hora: horaFoto(f) !== null ? horaSeg(horaFoto(f)) : '', camera: lente(f.d),
-        altura: f.pose ? Math.round(f.pose.h) : (f.d.altura_rel_m !== null ? Math.round(f.d.altura_rel_m) : 0),
-        quadras: u ? [...u.setores].sort((a, b) => a - b) : [], cabecas: u ? Math.round(u.cabecas) : 0, situacao, selo: f.d.sha256 ? f.d.sha256.slice(0, 16) : '', ...(manualVale(f) ? { manual: f.manual.valor } : {}) };
-    });
-    const aeronaves = r.lados.filter(L => L.chaves.length).map(L => {            // um registro por lado que teve foto
-      const todas = r.fotos.filter(f => f.lado === L.id);
-      return { nome: L.drones.join(', ') || L.drone, piloto: nomePiloto(L.id), faixa: L.id === 'MASP' ? 'lado MASP' : 'lado Alameda Santos', camera: lente((todas[0] || {}).d || {}), fotos: todas.length, usadas: todas.filter(f => (porFoto.get(f.id) || {}).partes > 0).length };
-    });
-    const lados = r.lados.map(L => ({ id: L.id, nome: L.nome, piloto: nomePiloto(L.id), drone: L.drones.join(', ') || L.drone, setores: L.setores, medidos: L.medidos, pendentes: L.pendentes.map(nomeSetor),
-      central: Math.round(L.sub.central), min: Math.round(L.sub.minimo), max: Math.round(L.sub.maximo), cobertura: Math.round(L.sub.cobertura * 10000) / 10000 }));
-    const rod = await paraPainel(n, (r.ini + r.fim) / 2, r.calc, ult ? ult.selo : '', {
-      situacao: 'preliminar', teste, completa: r.completa, ini: isoBrasilia(r.ini), fim: isoBrasilia(r.fim), lados, medicoes: medicoesDa(r), aeronaves, fotos: fotosRod,
-      encaixe: { versao: planta.geo.versao, ...cfg.encaixe }, origem: 'Central de operação ' + VERSAO, motor: MOTOR_V, correcoes: r.corrigidas.length,
-    });
+    const rod = await rodadaParaOLink(r, n, ult ? ult.selo : '', { situacao: 'preliminar', teste });
     const arquivo = `rodadas/rodada-${doisDig(n)}-${rod.selo.slice(0, 8)}.json`;
-    indice.rodadas.push({ n, hora: rod.hora, t0: r.ini, t1: r.fim, total: rod.total, situacao: rod.situacao, pendentes: r.pendentes.length, selo: rod.selo, selo_anterior: rod.selo_anterior, arquivo, publicada_em: agora });
+    const ret = retrato(r);
+    indice.rodadas.push({ n, hora: rod.hora, t0: r.ini, t1: r.fim, total: rod.total, situacao: rod.situacao, pendentes: r.pendentes.length, selo: rod.selo, selo_anterior: rod.selo_anterior, arquivo, publicada_em: agora, marca: fnv(marcaDe(ret)) });
     Object.assign(indice, { versao: 1, evento: cfg.evento, simulado: false, teste, gerado_em: isoBrasilia(agora), origem: 'Central de operação ' + VERSAO });
     if (teste) delete indice.proxima;
     else { const h = new Date(r.fim - 3 * 3600000).getUTCHours(); indice.proxima = isoBrasilia(r.fim + (h >= 22 || h < 1 ? 20 : 40) * 60000); }   // contrato: 40 min, e 20 min entre 22h e 1h
@@ -1065,12 +1285,44 @@ async function publicarRodada(r) {
     res = await gravarArquivos([{ caminho: arquivo, texto: JSON.stringify(rod) }, { caminho: 'publicado.json', texto: JSON.stringify(indice) }], `Rodada ${n} publicada pela Central de operação`);
     if (res.ok) {
       publicado = { ...indice, gravou: true }; gravar('central-pub', publicado);
+      const e = regDe(r, true); e.pubN = n; e.pub = { n, quando: agora, ...ret }; salvarReg();          // o que foi para o link, para dizer depois o que mudou numa revisão
       res.texto = `Rodada ${n} publicada às ${hora(agora)}${r.completa ? '' : ', parcial (' + plural(r.pendentes.length, 'setor pendente', 'setores pendentes') + ')'}. O link de resultados mostra em cerca de um minuto.`;
       estadoLigacao(true, 'Ligada: este aparelho já publicou no link de resultados.');
     }
     return res;
   } catch (e) {
     return (res = { ok: false, texto: 'Não consegui publicar: ' + String(e && e.message || e) });
+  } finally {
+    publicando = false; organizar(); desenhar();
+    if (res && res.texto) { $('pubAviso').hidden = false; $('pubAviso').className = 'aviso' + (res.ok ? ' bom' : ''); $('pubAviso').textContent = res.texto; }
+  }
+}
+// Revisão de uma rodada já publicada: a publicação anterior não se apaga nem se altera. A revisão entra como um registro novo,
+// com o selo encadeado no da versão que ela substitui, e o link passa a mostrar os números revisados, marcados como revisão.
+async function publicarRevisao(r) {
+  if (publicando || !r || !r.calc || !r.pub || r.aContar) return { ok: false, texto: '' };
+  publicando = true; desenhar();
+  let res;
+  try {
+    const atual = await lerJson('publicado.json');
+    if (!atual.ok) return (res = { ok: false, texto: atual.texto });
+    const indice = atual.existe && Array.isArray(atual.json.rodadas) ? atual.json : null, p = indice && indice.rodadas.find(x => x.n === r.pub.n);
+    if (!p) return (res = { ok: false, texto: `A rodada ${r.pub.n} não está mais no link de resultados. Publique a rodada de novo.` });
+    const antes = vigente(p), agora = Date.now(), k = (p.revisoes || []).length + 1, e = regDe(r, true), ret = retrato(r);
+    const motivo = e.pub && e.pub.setores ? mudancas(e.pub, ret, e) : [];
+    const rod = await rodadaParaOLink(r, p.n, antes.selo, { situacao: 'revisado', teste: Boolean(indice.teste), revisao: { k, substitui: antes.selo, publicada_em: isoBrasilia(agora), total_anterior: antes.total.central, motivo } });
+    const arquivo = `rodadas/rodada-${doisDig(p.n)}-rev${k}-${rod.selo.slice(0, 8)}.json`;
+    p.revisoes = [...(p.revisoes || []), { k, hora: rod.hora, t0: r.ini, t1: r.fim, total: rod.total, situacao: 'revisado', pendentes: r.pendentes.length, selo: rod.selo, selo_anterior: rod.selo_anterior, arquivo, publicada_em: agora, marca: fnv(marcaDe(ret)), total_anterior: antes.total.central, motivo }];
+    Object.assign(indice, { gerado_em: isoBrasilia(agora), origem: 'Central de operação ' + VERSAO });
+    res = await gravarArquivos([{ caminho: arquivo, texto: JSON.stringify(rod) }, { caminho: 'publicado.json', texto: JSON.stringify(indice) }], `Rodada ${p.n}: revisão ${k} publicada pela Central de operação`);
+    if (res.ok) {
+      publicado = { ...indice, gravou: true }; gravar('central-pub', publicado);
+      e.pubN = p.n; e.pub = { n: p.n, quando: agora, ...ret }; e.eventos.push({ quando: agora, tipo: 'revisao', texto: `Revisão ${k} da rodada ${p.n} publicada no link de resultados às ${horaSeg(agora)}: total de ${cem(antes.total.central)} para ${cem(rod.total.central)}` }); salvarReg();
+      res.texto = `Revisão ${k} da rodada ${p.n} publicada às ${hora(agora)}: o total foi de ${cem(antes.total.central)} para ${cem(rod.total.central)}. A publicação anterior continua guardada no link. Ele mostra a revisão em cerca de um minuto.`;
+    }
+    return res;
+  } catch (err) {
+    return (res = { ok: false, texto: 'Não consegui publicar a revisão: ' + String(err && err.message || err) });
   } finally {
     publicando = false; organizar(); desenhar();
     if (res && res.texto) { $('pubAviso').hidden = false; $('pubAviso').className = 'aviso' + (res.ok ? ' bom' : ''); $('pubAviso').textContent = res.texto; }
@@ -1089,13 +1341,14 @@ async function despublicar() {
   const rods = atual.existe && Array.isArray(atual.json.rodadas) ? atual.json.rodadas : [];
   if (!rods.length) { publicado = { rodadas: [], gravou: publicado.gravou }; gravar('central-pub', publicado); organizar(); desenhar(); return 'Não há rodadas publicadas no link de resultados.'; }
   if (!atual.json.teste) return 'As rodadas publicadas são da operação oficial. O histórico oficial não se apaga.';
-  const r = await gravarArquivos([{ caminho: 'publicado.json', texto: JSON.stringify(indiceVazio()) }, ...rods.filter(x => /^rodadas\/[\w.-]+\.json$/.test(x.arquivo || '')).map(x => ({ caminho: x.arquivo, apagar: true }))], 'Rodadas de teste tiradas do link de resultados');
+  const r = await gravarArquivos([{ caminho: 'publicado.json', texto: JSON.stringify(indiceVazio()) }, ...rods.flatMap(x => [x, ...(x.revisoes || [])]).filter(x => /^rodadas\/[\w.-]+\.json$/.test(x.arquivo || '')).map(x => ({ caminho: x.arquivo, apagar: true }))], 'Rodadas de teste tiradas do link de resultados');
   if (r.ok) { publicado = { rodadas: [], gravou: true }; gravar('central-pub', publicado); organizar(); desenhar(); }
   return r.ok ? `${plural(rods.length, 'rodada de teste tirada', 'rodadas de teste tiradas')} do link às ${hora(Date.now())}. O link volta a mostrar a demonstração em cerca de um minuto.` : r.texto;
 }
 // Apaga deste aparelho as fotos importadas, as contagens e os cartões. O cadastro fica.
 function zerarAparelho() {
   motor.parar(); fotos.length = 0; lotes.length = 0; seq = 0; nLote = 0; selecionada = null; faltaAlvo = null; limpaRed();
+  registro = { seq: 0, rodadas: [] }; salvarReg(); limpaRel(); reinicioArmado = null; reaberta = null; relIni = null; trocaAlvo = null;
   salvarHist(); organizar(); desenhar(); desenharDetalhe(); desenharCadastroAchadas(); carga(null);
   $('pubAviso').hidden = true;
   $('fotosSub').textContent = 'Toque numa foto para ver os dados dela.';
@@ -1107,7 +1360,7 @@ function dadosDoLote(l) {
   const drones = [...new Set(fs.map(f => nomeDrone(chaveDrone(f))))];
   const tempos = fs.map(f => f.d.quando).filter(t => t !== null).sort((a, b) => a - b);
   const contadas = fs.filter(f => f.situacao === 'contada');
-  const origem = l.origem === 'pasta' ? 'pasta ' + (l.pasta || 'escolhida') : l.origem === 'arrastadas' ? 'fotos arrastadas' : l.origem === 'ponto' ? 'foto escolhida para um setor' : 'fotos escolhidas';
+  const origem = l.origem === 'pasta' ? 'pasta ' + (l.pasta || 'escolhida') : l.origem === 'arrastadas' ? 'fotos arrastadas' : l.origem === 'ponto' ? 'foto escolhida para um setor' : l.origem === 'troca' ? 'foto trocada num setor' : 'fotos escolhidas';
   const situacao = !fs.length ? 'nenhuma foto nova' : contadas.length === fs.length ? 'contagem concluída' + (l.fim ? ' às ' + hora(l.fim) : '') : `${contadas.length} de ${fs.length} contadas`;
   const periodo = !tempos.length ? 'sem horário gravado' : dia(tempos[0]) + ', ' + hora(tempos[0]) + (tempos.length > 1 && tempos.at(-1) !== tempos[0] ? ' a ' + hora(tempos.at(-1)) : '');
   const extras = [l.repetidas ? plural(l.repetidas, 'repetida', 'repetidas') : '', l.reabertas ? plural(l.reabertas, 'reaberta', 'reabertas') : '', l.semDados ? plural(l.semDados, 'sem dados', 'sem dados') : '', l.ignoradas ? plural(l.ignoradas, 'arquivo ignorado', 'arquivos ignorados') : ''].filter(Boolean).join(', ');
@@ -1129,18 +1382,31 @@ const cabRelatorio = (titulo, agora) => `
     <h2>${titulo}</h2>
     <div class="r-sub">${esc(cfg.evento)}${cfg.contratante ? ' · Contratante: ' + esc(cfg.contratante) : ''} · ${cfg.tipo === 'oficial' ? 'operação oficial' : 'operação de teste'}</div>
     <div class="r-sub">Emitido em ${dia(agora)}, às ${hora(agora)}, pela Central de operação ${VERSAO}.</div>`;
-const notaMetodo = () => `<div class="r-nota">Público pelo método de Jacobs sobre a planta do evento. Cada foto entra no seu lugar pelo GPS, e o lado de cada piloto é medido pelas fotos dele: cada setor pela foto dele e, onde ela não alcança, pela foto vizinha do mesmo piloto. A foto do outro piloto só entra no pedaço que as dele não alcançam (setor comprido demais para uma foto), e isso fica escrito na situação do setor. Cada pedaço da avenida usa uma foto só: os setores não se sobrepõem nem são contados duas vezes. Setor sem foto fica pendente e não entra na soma. Foto sem GPS na avenida vale pela contagem da foto inteira no setor em que foi colocada. A coluna "Pessoas contadas" de cada foto traz as pessoas dentro do setor dela (ou a foto inteira, se ela está fora da planta). A contagem automática de uma foto pode ser corrigida à mão pelo operador: o número digitado passa a valer, e o setor sai marcado, com o número automático, a hora e a origem da correção.${cfg.tipo === 'teste' ? ' <b>Operação de teste:</b> não é a estimativa oficial de público do evento.' : ''}</div>`;
+const notaMetodo = () => `<div class="r-nota">Público pelo método de Jacobs sobre a planta do evento. Cada foto entra no seu lugar pelo GPS, e o lado de cada piloto é medido pelas fotos dele: cada setor pela foto dele e, onde ela não alcança, pela foto vizinha do mesmo piloto. A foto do outro piloto só entra no pedaço que as dele não alcançam (setor comprido demais para uma foto), e isso fica escrito na situação do setor. Cada pedaço da avenida usa uma foto só: os setores não se sobrepõem nem são contados duas vezes. Setor sem foto fica pendente e não entra na soma. Foto sem GPS na avenida vale pela contagem da foto inteira no setor em que foi colocada. A coluna "Pessoas contadas" de cada foto traz as pessoas dentro do setor dela (ou a foto inteira, se ela está fora da planta). A contagem automática de uma foto pode ser corrigida à mão pelo operador: o número digitado passa a valer, e o setor sai marcado, com o número automático, a hora e a origem da correção. Se a rodada muda depois de o relatório ter sido emitido (foto trocada, contagem corrigida, rodada reiniciada), o relatório seguinte sai como versão revisada; as versões anteriores ficam guardadas.${cfg.tipo === 'teste' ? ' <b>Operação de teste:</b> não é a estimativa oficial de público do evento.' : ''}</div>`;
 
+const obsDaFoto = f => [f.descartada ? (f.troca ? `substituída por ${f.troca.por} às ${horaSeg(f.troca.quando)}` : 'descartada') : '', f.substitui && !f.descartada ? `entrou no lugar de ${f.substitui.arquivo} às ${horaSeg(f.substitui.quando)}` : '', f.situacao === 'erro' ? 'não contou' : '', f.situacao !== 'contada' && f.situacao !== 'erro' && !f.descartada ? 'sem contar' : '', ...f.d.avisos].filter(Boolean).join('; ');
 // Relatório de uma rodada, completo (18 setores) ou parcial (com setores pendentes): os dois pilotos e os setores de cada um.
 function montarRelatorioRodada(r) {
-  const agora = Date.now(), med = medicoesDa(r), t = r.calc ? r.calc.resumo.total : null;
+  const ver = versaoDoRelatorio(r), e = ver.e, v = ver.v;
+  const agora = v ? v.quando : Date.now(), med = medicoesDa(r), t = r.calc ? r.calc.resumo.total : null;
+  const anuladas = e ? fotos.filter(f => f.anulada && f.anulada.reg === e.id) : [];
+  const linhaVersao = ver.provisorio
+    ? `<div class="r-nota"><b>Relatório provisório.</b> ${r.aContar ? `${plural(r.aContar, 'foto ainda está sendo contada', 'fotos ainda estão sendo contadas')}` : 'Nenhum setor medido ainda'}: esta folha não vale como versão do relatório. Abra o relatório de novo quando a contagem terminar.</div>`
+    : `<div class="r-sub"><b>Versão ${v.n} do relatório desta rodada.</b>${v.n > 1 ? ` <b>Relatório revisado:</b> substitui a versão ${v.n - 1}, emitida às ${horaSeg(e.versoes[v.n - 2].quando)} de ${dia(e.versoes[v.n - 2].quando)}. O que mudou está no quadro "Versões deste relatório".` : ''}</div>`;
+  const quadroVersoes = !e || !e.versoes.length ? '' : `<div class="r-bloco"><h3>Versões deste relatório</h3>
+    <table><tr><th>Versão</th><th>Emitida em</th><th class="n">Público</th><th class="n">Setores com foto</th><th>O que mudou em relação à versão anterior</th></tr>
+    ${e.versoes.map(x => `<tr><td>${x.n}${v && x.n === v.n ? ' (esta)' : ''}</td><td class="q">${dia(x.quando)}, ${horaSeg(x.quando)}</td><td class="n">${mostra(x.total)}</td><td class="n">${x.medidos} de ${N_SETORES}</td><td>${x.n === 1 ? 'primeira emissão' : (x.mudou || []).length ? x.mudou.map(esc).join('<br>') : 'sem mudança nos números'}</td></tr>`).join('')}</table></div>`;
+  const quadroAnuladas = !anuladas.length ? '' : `<div class="r-bloco"><h3>Fotos anuladas no reinício da rodada</h3>
+    <table><tr><th>Arquivo</th><th>Aeronave</th><th>Hora da foto</th><th class="n">Pessoas contadas</th><th>Anulada em</th><th>Selo</th></tr>
+    ${anuladas.map(f => `<tr><td class="q">${esc(f.d.arquivo)}</td><td class="q">${esc(nomeDrone(chaveDrone(f)))}</td><td class="q">${horaFoto(f) !== null ? horaSeg(horaFoto(f)) : '—'}</td><td class="n">${typeof f.pessoas === 'number' ? int(f.pessoas) : '—'}</td><td class="q">${dia(f.anulada.quando)}, ${horaSeg(f.anulada.quando)}</td><td class="mono">${f.d.sha256 ? f.d.sha256.slice(0, 12) : '—'}</td></tr>`).join('')}</table></div>`;
   const situacaoTxt = { pendente: '<b>pendente</b>', parcial: 'medido em parte', 'foto inteira': 'medido pela foto inteira', 'sem contar': 'foto sem contar', medido: 'medido' };
   const linhaSetor = m => {
     const v = r.calc ? r.calc.resumo.setores[m.setor] : null, st = planta ? planta.setores.find(x => x.id === m.setor) : null, tem = v && v.area_medida > 0;
     return `<tr><td>${m.nome}</td><td>${st ? esc(st.trecho) : ''}</td><td class="q">${m.hora || '—'}</td><td class="q">${esc(m.arq) || '—'}</td><td class="n">${tem ? cem(v.central) : '—'}</td><td class="n">${tem ? cem(v.minimo) : '—'}</td><td class="n">${tem ? cem(v.maximo) : '—'}</td><td class="n">${tem ? dec(v.densidade, 2) : '—'}</td><td class="n">${tem ? pct(v.ocupacao) : '—'}</td><td class="n">${v ? pct(v.cobertura) : '—'}</td><td>${situacaoTxt[m.situacao]}${m.do_outro_piloto >= 0.02 ? `; ${Math.round(100 * m.do_outro_piloto)}% da área pela foto do outro piloto` : ''}${m.manual ? `; <b>contagem corrigida à mão</b> (automática: ${int(m.manual.auto)})` : ''}</td></tr>`;
   };
   $('relatorio').innerHTML = cabRelatorio(`Relatório ${r.completa ? 'completo' : 'parcial'} da rodada`, agora) + `
-    <div class="r-sub"><b>${esc(r.titulo)}</b> · fotos das ${horaSeg(r.ini)} às ${horaSeg(r.fim)} · ${r.pub ? `publicada no link de resultados como rodada ${r.pub.n}, selo ${esc(r.pub.selo.slice(0, 16))}` : 'ainda não publicada'}</div>
+    <div class="r-sub"><b>${esc(r.titulo)}</b> · fotos das ${horaSeg(r.ini)} às ${horaSeg(r.fim)} · ${r.pub ? `publicada no link de resultados como rodada ${r.pub.n}, selo ${esc(vigente(r.pub).selo.slice(0, 16))}` + (vigente(r.pub) !== r.pub ? `; revisão ${vigente(r.pub).k} publicada às ${hora(vigente(r.pub).publicada_em)}` : '') : 'ainda não publicada'}</div>
+    ${linhaVersao}
     ${r.completa ? '' : `<div class="r-nota"><b>Relatório parcial.</b> ${r.pendentes.length ? `${plural(r.pendentes.length, 'setor pendente', 'setores pendentes')}: ${esc(textoPendentes(r))}.` : 'Há fotos ainda sem contar.'} O total abaixo soma só o que foi medido.</div>`}
     <h3>Resumo da rodada</h3>
     <div class="r-resumo">
@@ -1166,9 +1432,13 @@ function montarRelatorioRodada(r) {
     ${r.calc && r.calc.resumo.alertas.length ? `<h3>Alertas</h3><table><tr><th>Nível</th><th>O quê</th></tr>${r.calc.resumo.alertas.map(a => `<tr><td>${a.nivel === 'critico' ? 'Crítico' : 'Atenção'}</td><td>${esc(textoAlerta(a))}</td></tr>`).join('')}</table>` : ''}
     <h3>Fotos da rodada</h3>
     <table><tr><th>Setor</th><th>Piloto</th><th>Arquivo</th><th>Aeronave</th><th>Hora</th><th class="n">Altura</th><th class="n">Pessoas contadas</th><th>Observações</th><th>Selo</th></tr>${[...r.fotos].sort((a, b) => (a.setor || 99) - (b.setor || 99) || tempo(a) - tempo(b)).map(f =>
-      `<tr><td class="q">${f.descartada ? '—' : f.setor ? nomeSetor(f.setor) : f.extra ? 'a mais' : 'sem setor'}</td><td class="q">${f.lado ? esc(piloto(f.lado)) : '—'}</td><td class="q">${esc(f.d.arquivo)}</td><td class="q">${esc(nomeDrone(chaveDrone(f)))}</td><td class="q">${horaFoto(f) !== null ? horaSeg(horaFoto(f)) : '—'}</td><td class="n">${f.d.altura_rel_m !== null ? Math.round(f.d.altura_rel_m) + ' m' : '—'}</td><td class="n">${f.situacao === 'contada' ? int(oficial(f)) + (manualVale(f) ? ' (manual)' : '') : '—'}</td><td>${esc([f.descartada ? 'descartada' : '', f.situacao === 'erro' ? 'não contou' : '', f.situacao !== 'contada' && f.situacao !== 'erro' && !f.descartada ? 'sem contar' : '', ...f.d.avisos].filter(Boolean).join('; '))}</td><td class="mono">${f.d.sha256 ? f.d.sha256.slice(0, 12) : '—'}</td></tr>`).join('')}</table>
+      `<tr><td class="q">${f.descartada ? '—' : f.setor ? nomeSetor(f.setor) : f.extra ? 'a mais' : 'sem setor'}</td><td class="q">${f.lado ? esc(piloto(f.lado)) : '—'}</td><td class="q">${esc(f.d.arquivo)}</td><td class="q">${esc(nomeDrone(chaveDrone(f)))}</td><td class="q">${horaFoto(f) !== null ? horaSeg(horaFoto(f)) : '—'}</td><td class="n">${f.d.altura_rel_m !== null ? Math.round(f.d.altura_rel_m) + ' m' : '—'}</td><td class="n">${f.situacao === 'contada' ? int(oficial(f)) + (manualVale(f) ? ' (manual)' : '') : '—'}</td><td>${esc(obsDaFoto(f))}</td><td class="mono">${f.d.sha256 ? f.d.sha256.slice(0, 12) : '—'}</td></tr>`).join('')}</table>
+    ${quadroAnuladas}
+    ${quadroVersoes}
     ${notaMetodo()}
     <div class="r-assina"><div>${esc(piloto('MASP'))}<br>Piloto · Drone 01 · lado MASP</div><div>${esc(piloto('Al. Santos'))}<br>Piloto · Drone 02 · lado Alameda Santos</div><div>Analista de processamento</div></div>`;
+  if (ver.nova) guardaRel(`${e.id}|${v.n}`, $('relatorio').innerHTML);
+  return ver;
 }
 
 function montarRelatorio() {
@@ -1204,20 +1474,55 @@ function montarRelatorio() {
       const t = r.calc ? r.calc.resumo.total : null;
       return `<tr><td>${esc(r.titulo)}</td><td class="n">${t ? cem(t.central) : '—'}</td><td class="n">${t ? cem(t.minimo) : '—'}</td><td class="n">${t ? cem(t.maximo) : '—'}</td>${r.lados.map(L => `<td class="n">${L.sub ? cem(L.sub.central) : '—'}<br><span class="nota">${L.medidos} de ${L.setores.length}</span></td>`).join('')}<td class="n">${r.medidos} de ${N_SETORES}</td><td>${r.pendentes.length ? esc(r.pendentes.map(nomeSetor).join(', ')) : 'nenhum'}</td><td class="n">${t ? pct(t.cobertura) : '—'}</td><td>${r.pub ? `rodada ${r.pub.n}, selo ${esc(r.pub.selo.slice(0, 12))}` : t ? 'não publicada' : 'sem setor medido'}</td></tr>`;
     }).join('')}</table>` : '<p>Nenhuma rodada com horário.</p>'}
+    ${registro.rodadas.some(e => e.versoes.length || e.eventos.length) ? `<h3>Versões dos relatórios das rodadas, trocas de foto e reinícios</h3>
+    <table><tr><th>Rodada</th><th>Quando</th><th>O que foi</th><th class="n">Público</th><th>Detalhe</th></tr>${registro.rodadas.flatMap(e => {
+      const rr = rodadas.find(r => r.reg === e), nome = rr ? rr.titulo : (e.refazer && e.refazer.titulo) || 'Rodada das ' + hora(e.t0);
+      return [...e.versoes.map(x => ({ q: x.quando, o: `relatório versão ${x.n}` + (x.n > 1 ? ' (revisado)' : ''), p: mostra(x.total), d: x.n === 1 ? 'primeira emissão' : (x.mudou || []).join('; ') || 'sem mudança nos números' })),
+        ...e.eventos.map(ev => ({ q: ev.quando, o: { troca: 'foto trocada', reinicio: 'rodada reiniciada', refeita: 'rodada refeita', desfeito: 'reinício desfeito', reaberta: 'rodada reaberta', revisao: 'revisão publicada' }[ev.tipo] || ev.tipo, p: '', d: ev.texto }))]
+        .sort((a, b) => a.q - b.q).map(x => `<tr><td class="q">${esc(nome)}</td><td class="q">${dia(x.q)}, ${horaSeg(x.q)}</td><td>${esc(x.o)}</td><td class="n">${x.p}</td><td>${esc(x.d)}</td></tr>`);
+    }).join('')}</table>` : ''}
     ${fotos.some(f => (f.correcoes || []).length) ? `<h3>Correções manuais (registro completo)</h3>
     <table><tr><th>Quando</th><th>Rodada</th><th>Foto</th><th>Setor</th><th>O que foi feito</th><th class="n">Automática na hora</th><th>Origem</th><th>Vale agora?</th></tr>${fotos.flatMap(f => (f.correcoes || []).map(c => [c, f])).sort((a, b) => a[0].quando - b[0].quando).map(([c, f]) => { const r = rodadaDe(f), ultima = f.correcoes.at(-1) === c; return `<tr><td class="q">${dia(c.quando)}, ${horaSeg(c.quando)}</td><td class="q">${r && r.ini !== null ? hora(r.ini) : '—'}</td><td class="q">${esc(f.d.arquivo)}</td><td class="q">${c.setor ? nomeSetor(c.setor) : 'foto inteira'}</td><td>${c.acao === 'restaurada' ? `restaurada a automática (a correção era ${int(c.anterior)})` : `corrigida para <b>${int(c.valor)}</b>`}</td><td class="n">${int(c.auto)}</td><td>${esc(c.origem || '')}${c.obs ? ' · ' + esc(c.obs) : ''}</td><td>${ultima && c.acao === 'corrigida' ? (manualVale(f) ? 'sim' : 'não (a foto mudou de setor ou foi descartada)') : ultima ? 'vale a automática' : 'substituída'}</td></tr>`; }).join('')}</table>` : ''}
     <h3>Cartões baixados</h3>
     ${lotes.length ? tabelaCartoes('') : '<p>Nenhum cartão baixado.</p>'}
     <h3>Fotos</h3>
     ${fotos.length ? `<table><tr><th>Rodada</th><th>Setor</th><th>Piloto</th><th>Arquivo</th><th>Aeronave</th><th>Hora</th><th class="n">Altura</th><th class="n">Pessoas contadas</th><th>Observações</th><th>Selo</th></tr>${rodadas.map(r => [...r.fotos].sort((a, b) => (a.setor || 99) - (b.setor || 99) || (tempo(a) ?? 0) - (tempo(b) ?? 0)).map(f =>
-      `<tr><td>${r.ini === null ? 'sem horário' : hora(r.ini)}</td><td class="q">${f.descartada ? '—' : f.setor ? nomeSetor(f.setor) : f.extra ? 'a mais' : 'sem setor'}</td><td class="q">${f.lado ? esc(piloto(f.lado)) : '—'}</td><td class="q">${esc(f.d.arquivo)}</td><td class="q">${esc(nomeDrone(chaveDrone(f)))}</td><td class="q">${horaFoto(f) !== null ? hora(horaFoto(f)) : '—'}</td><td class="n">${f.d.altura_rel_m !== null ? Math.round(f.d.altura_rel_m) + ' m' : '—'}</td><td class="n">${f.situacao === 'contada' ? int(oficial(f)) + (manualVale(f) ? ' (manual)' : '') : '—'}</td><td>${esc([f.descartada ? 'descartada' : '', f.situacao === 'erro' ? 'não contou' : '', f.situacao !== 'contada' && f.situacao !== 'erro' && !f.descartada ? 'sem contar' : '', ...f.d.avisos].filter(Boolean).join('; '))}</td><td class="mono">${selo(f)}</td></tr>`).join('')).join('')}</table>` : '<p>Nenhuma foto importada.</p>'}
+      `<tr><td>${r.ini === null ? 'sem horário' : hora(r.ini)}</td><td class="q">${f.descartada ? '—' : f.setor ? nomeSetor(f.setor) : f.extra ? 'a mais' : 'sem setor'}</td><td class="q">${f.lado ? esc(piloto(f.lado)) : '—'}</td><td class="q">${esc(f.d.arquivo)}</td><td class="q">${esc(nomeDrone(chaveDrone(f)))}</td><td class="q">${horaFoto(f) !== null ? hora(horaFoto(f)) : '—'}</td><td class="n">${f.d.altura_rel_m !== null ? Math.round(f.d.altura_rel_m) + ' m' : '—'}</td><td class="n">${f.situacao === 'contada' ? int(oficial(f)) + (manualVale(f) ? ' (manual)' : '') : '—'}</td><td>${esc(obsDaFoto(f))}</td><td class="mono">${selo(f)}</td></tr>`).join('')).join('')}</table>` : '<p>Nenhuma foto importada.</p>'}
+    ${fotos.some(f => f.anulada) ? `<h3>Fotos anuladas (rodadas reiniciadas)</h3>
+    <table><tr><th>Arquivo</th><th>Aeronave</th><th>Hora da foto</th><th class="n">Pessoas contadas</th><th>Anulada em</th><th>Selo</th></tr>${fotos.filter(f => f.anulada).map(f => `<tr><td class="q">${esc(f.d.arquivo)}</td><td class="q">${esc(nomeDrone(chaveDrone(f)))}</td><td class="q">${horaFoto(f) !== null ? dia(horaFoto(f)) + ', ' + hora(horaFoto(f)) : '—'}</td><td class="n">${typeof f.pessoas === 'number' ? int(f.pessoas) : '—'}</td><td class="q">${dia(f.anulada.quando)}, ${horaSeg(f.anulada.quando)}</td><td class="mono">${selo(f)}</td></tr>`).join('')}</table>` : ''}
     <div class="r-assina"><div>Coordenador geral da operação</div><div>${esc(piloto('MASP'))}<br>Piloto · Drone 01</div><div>${esc(piloto('Al. Santos'))}<br>Piloto · Drone 02</div></div>`;
 }
 // Abre o relatório geral (true), o de uma rodada (a própria rodada) ou volta para a lista (false).
 function abrirRelatorio(qual) {
-  if (qual === true) montarRelatorio(); else if (qual) montarRelatorioRodada(qual);
+  let ver = null; relVersaoVista = null;
+  if (qual === true) { relIni = null; montarRelatorio(); } else if (qual) { relIni = qual.ini; ver = montarRelatorioRodada(qual); } else relIni = null;
   $('relLista').hidden = Boolean(qual); $('relVisao').hidden = !qual;
+  barraDoRelatorio(qual && qual !== true ? qual : null, ver);
+  if (ver && ver.nova) { desenhar(); }           // a rodada passou a ter relatório emitido: a primeira tela mostra a versão
   if (qual) scrollTo({ top: 0 });
+}
+const rodadaAberta = () => (relIni === null ? null : rodadas.find(r => r.ini === relIni) || null);
+// A barra do relatório de uma rodada: reabrir, trocar a foto de um setor, reiniciar, e as versões já emitidas.
+function barraDoRelatorio(r, ver) {
+  $('relRodadaAcoes').hidden = !r; $('btRelAtual').hidden = true; $('relTrocaCx').hidden = true; $('btRelTroca').setAttribute('aria-expanded', 'false');
+  const e = r ? r.reg : null, v = ver ? ver.v : null;
+  $('relMsg').textContent = !r ? '' : ver && ver.provisorio ? 'Relatório provisório: ainda há foto sendo contada, ou nenhum setor medido.' : ver && ver.nova && v.n > 1 ? `Relatório revisado gerado: versão ${v.n}. A versão ${v.n - 1} continua guardada.` : ver && ver.nova ? 'Relatório emitido: versão 1.' : v ? `Versão ${v.n}, emitida às ${horaSeg(v.quando)}. Nada mudou desde então.` : '';
+  const cx = $('relVersoes'); cx.hidden = !(e && e.versoes.length > 1);
+  if (!cx.hidden) cx.innerHTML = '<b>Versões emitidas deste relatório</b><div class="linha">' + e.versoes.map(x => `<button type="button" class="bt${v && x.n === v.n ? ' forte' : ''}" data-versao="${e.id}|${x.n}">Versão ${x.n} · ${hora(x.quando)} · ${mostra(x.total)} pessoas${x.n === e.versoes.length ? ' (atual)' : ''}</button>`).join('') + '</div>';
+}
+// Abre uma versão já emitida exatamente como saiu (o texto fica guardado neste aparelho).
+async function abrirVersao(id, n) {
+  const e = registro.rodadas.find(x => x.id === id), x = e && e.versoes.find(y => y.n === n);
+  if (!x) return;
+  if (n === e.versoes.length) { const r = rodadaAberta(); if (r) abrirRelatorio(r); return; }
+  const html = await pegaRel(`${id}|${n}`), ult = e.versoes.at(-1);
+  if (!html) { $('relMsg').textContent = `O texto da versão ${n} não está guardado neste aparelho. Os números dela estão no quadro "Versões deste relatório".`; return; }
+  relVersaoVista = { id, n };
+  $('relatorio').innerHTML = `<div class="r-nota"><b>Versão ${n}, substituída.</b> Vale a versão ${ult.n}, emitida em ${dia(ult.quando)} às ${horaSeg(ult.quando)}. Esta folha fica só como histórico.</div>` + html;
+  $('relRodadaAcoes').hidden = true; $('btRelAtual').hidden = false; $('relTrocaCx').hidden = true;
+  $('relMsg').textContent = `Mostrando a versão ${n}, de ${dia(x.quando)} às ${horaSeg(x.quando)}. Ela foi substituída pela versão ${ult.n}.`;
+  for (const b of $('relVersoes').querySelectorAll('[data-versao]')) b.classList.toggle('forte', b.dataset.versao === `${id}|${n}`);
+  scrollTo({ top: 0 });
 }
 
 // ---------- abas
@@ -1234,7 +1539,12 @@ $('btImportar').onclick = () => $('entArquivos').click();
 $('btPasta').onclick = () => $('entPasta').click();
 $('entArquivos').onchange = e => { importar(e.target.files, 'arquivos'); e.target.value = ''; };
 $('entPasta').onchange = e => { importar(e.target.files, 'pasta'); e.target.value = ''; };
-$('entFalta').onchange = e => { if (faltaAlvo) importar(e.target.files, 'ponto', faltaAlvo); faltaAlvo = null; e.target.value = ''; };
+$('entFalta').onchange = async e => {
+  const alvo = faltaAlvo, arqs = [...e.target.files], doRelatorio = !$('relVisao').hidden && !$('aba-relatorios').hidden; faltaAlvo = null; e.target.value = '';
+  if (!alvo || !arqs.length) return;
+  await importar(arqs, 'ponto', alvo);
+  if (doRelatorio) { reaberta = alvo.quando; irPara('operacao'); desenhar(); }
+};
 
 const solte = $('solte');
 for (const ev of ['dragenter', 'dragover']) solte.addEventListener(ev, e => { e.preventDefault(); solte.classList.add('sobre'); });
@@ -1250,6 +1560,26 @@ document.addEventListener('click', e => {
   if (pub) { publicarRodada(rodadas[+pub.dataset.publicar]); return; }
   const rel = e.target.closest('[data-relatorio]');
   if (rel) { const r = rodadas[+rel.dataset.relatorio]; irPara('relatorios'); abrirRelatorio(r); return; }
+  const rei = e.target.closest('[data-reiniciar]');
+  if (rei) {                                     // dois toques: o primeiro arma, o segundo (em até 8 segundos) reinicia
+    const r = rodadas[+rei.dataset.reiniciar];
+    if (!r) return;
+    if (reinicioArmado && reinicioArmado.ini === r.ini && Date.now() - reinicioArmado.quando < 8000) {
+      reinicioArmado = null; reaberta = null;
+      const txt = reiniciarRodada(r);
+      $('pubAviso').hidden = false; $('pubAviso').className = 'aviso'; $('pubAviso').textContent = txt;
+    } else {
+      const vez = reinicioArmado = { ini: r.ini, quando: Date.now() }; desenhar();
+      setTimeout(() => { if (reinicioArmado === vez) { reinicioArmado = null; desenhar(); } }, 8000);
+    }
+    return;
+  }
+  const desf = e.target.closest('[data-desfazer]');
+  if (desf) { desfazerReinicio(+desf.dataset.desfazer); $('pubAviso').hidden = true; return; }
+  const rev = e.target.closest('[data-revisar]');
+  if (rev) { publicarRevisao(rodadas[+rev.dataset.revisar]); return; }
+  const ver = e.target.closest('[data-versao]');
+  if (ver) { const [id, n] = ver.dataset.versao.split('|'); abrirVersao(+id, +n); return; }
   const cad = e.target.closest('[data-cadastrar]');
   if (cad) {
     const [serie, apelidoAlvo] = cad.dataset.cadastrar.split('|');
@@ -1286,16 +1616,28 @@ $('btCorrigir').onclick = () => {
   if (manualVale(f) && [...$('corrOrigem').options].some(o => o.value === f.manual.origem)) $('corrOrigem').value = f.manual.origem;
   desenharCorrecao(); $('corrValor').focus();
 };
+$('btCorrigirTopo').onclick = () => { $('btCorrigir').onclick(); $('detCorr').scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+$('btTrocar').onclick = () => { if (selecionada) pedirTroca(selecionada); };
+$('entTroca').onchange = async e => {
+  const alvo = trocaAlvo, arqs = [...e.target.files]; trocaAlvo = null; e.target.value = '';
+  if (!alvo || !arqs.length) return;
+  const doRelatorio = !$('relVisao').hidden && !$('aba-relatorios').hidden;
+  await importar(arqs.slice(0, 1), 'troca', alvo);
+  reaberta = tempo(alvo.troca) !== null ? (rodadaDe(selecionada) || {}).ini ?? null : null;
+  if (doRelatorio) { irPara('operacao'); desenhar(); desenharDetalhe(); $('tDet').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  else desenhar();
+};
 $('btCorrCancelar').onclick = () => { corrAberta = false; desenharCorrecao(); };
 $('corrForm').onsubmit = e => { e.preventDefault(); salvarCorrecao(); };
 $('btRestaurar').onclick = restaurarAutomatica;
 $('btRecorte').onclick = baixarRecorte;
 $('btRecontar').onclick = () => { if (selecionada) recontar([selecionada]); };
-$('btRecontarAntigas').onclick = () => recontar(fotos.filter(f => MOTOR_V && f.motorV !== MOTOR_V));
+$('btRecontarAntigas').onclick = () => recontar(fotos.filter(f => MOTOR_V && !f.descartada && desatualizada(f)));
 $('btGrade').onclick = () => { grade = !grade; $('btGrade').textContent = 'Planta sobre a foto: ' + (grade ? 'ligada' : 'desligada'); $('btGrade').setAttribute('aria-pressed', grade); desenharDetalhe(); };
 $('btDescartar').onclick = () => {
   if (!selecionada) return;
   selecionada.descartada = !selecionada.descartada;
+  if (!selecionada.descartada) { selecionada.anulada = null; selecionada.troca = null; }       // voltou para a conta: deixa de ser anulada ou trocada
   if (!selecionada.descartada && selecionada.arq && (selecionada.pessoas === null || selecionada.semMapa)) { selecionada.situacao = 'fila'; processarFila(); }
   salvarHist(); organizar(); desenhar(); desenharDetalhe();
 };
@@ -1323,6 +1665,7 @@ $('aba-cadastro').addEventListener('input', e => {
 $('cadTipo').onchange = e => { cfg.tipo = e.target.value === 'oficial' ? 'oficial' : 'teste'; mudouCadastro(); };
 $('cadSozinho').onchange = e => { cfg.sozinho = e.target.checked; mudouCadastro(); };
 $('cadRapida').onchange = e => { cfg.rapida = e.target.checked; mudouCadastro(); if (motor.estado.fase === 'pronto') motor.muda({}); };
+$('cadFiltro').onchange = e => { cfg.filtro = e.target.checked; mudouCadastro(); desenhar(); desenharDetalhe(); };
 $('cadAlturaRota').onchange = e => { cfg.altura_rota = numero(e.target.value, [30, 150], 120); e.target.value = cfg.altura_rota; mudouCadastro(); if (motor.estado.fase === 'pronto') motor.muda({}); };
 for (const k of Object.keys(LIMITES)) $('enc-' + k).onchange = e => { cfg.encaixe[k] = numero(e.target.value, LIMITES[k], PADRAO.encaixe[k]); e.target.value = String(cfg.encaixe[k]).replace('.', ','); mudouCadastro(true); };
 $('btSalvarCad').onclick = () => marcarSalvo(salvarCfg());
@@ -1343,6 +1686,34 @@ $('btDesligar').onclick = () => { guardarChave(''); $('ligaDet').textContent = '
 $('btRelGeral').onclick = () => abrirRelatorio(true);
 $('btRelVoltar').onclick = () => abrirRelatorio(false);
 $('btRelImprimir').onclick = () => print();
+$('btRelAtual').onclick = () => { const r = rodadaAberta(); abrirRelatorio(r || false); };
+$('btRelReabrir').onclick = () => {
+  const r = rodadaAberta();
+  if (!r) return;
+  reaberta = r.ini; evento(regDe(r, true), 'reaberta', `Rodada reaberta para edição às ${horaSeg(Date.now())}`);
+  irPara('operacao'); desenhar();
+  const el = document.querySelector(`[data-rodada="${rodadas.indexOf(r)}"]`);
+  if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('piscar'); }
+};
+$('btRelTroca').onclick = () => {
+  const r = rodadaAberta(), cx = $('relTrocaCx');
+  if (!r) return;
+  cx.hidden = !cx.hidden; $('btRelTroca').setAttribute('aria-expanded', String(!cx.hidden));
+  if (!cx.hidden) $('relTrocaSetor').innerHTML = r.lados.map(L => `<optgroup label="${esc(piloto(L.id))} · ${L.nome}">${L.setores.map(id => { const f = r.vaga.get(id); return `<option value="${id}">${nomeSetor(id)}: ${f ? esc(f.d.arquivo) + (f.situacao === 'contada' ? ' (' + int(oficial(f)) + ')' : '') : 'pendente, sem foto'}</option>`; }).join('')}</optgroup>`).join('');
+};
+$('btRelTrocaEscolher').onclick = () => {
+  const r = rodadaAberta(), id = parseInt($('relTrocaSetor').value, 10), f = r && r.vaga.get(id);
+  if (!r || !id) return;
+  if (f) pedirTroca(f); else { faltaAlvo = { quando: r.ini, setor: id }; $('entFalta').click(); }
+};
+doisToques($('btRelReiniciar'), 'Confirmar: reiniciar a rodada', $('relMsg'), async () => {
+  const r = rodadaAberta();
+  if (!r) return '';
+  const txt = reiniciarRodada(r);
+  abrirRelatorio(false); irPara('operacao');
+  $('pubAviso').hidden = false; $('pubAviso').className = 'aviso'; $('pubAviso').textContent = txt;
+  return '';
+});
 addEventListener('beforeprint', () => { if ($('relVisao').hidden) { irPara('relatorios'); abrirRelatorio(true); } });
 // Botões de dois toques: o primeiro arma, o segundo (em até 8 segundos) confirma.
 function doisToques(botao, textoArmado, onde, fazer, travado = () => false) {
@@ -1376,7 +1747,7 @@ doisToques($('btReset'), 'Confirmar: zerar o teste', $('resetTxt'), async () => 
 // ---------- partida
 addEventListener('hashchange', () => irPara(location.hash.slice(1)));
 if (CELULAR) { $('avisoLento').hidden = false; $('avisoLento').textContent = 'No celular a leitura dos dados da foto é na hora, mas a contagem é pesada e pode não terminar. Para contar, abra no computador.'; }
-window.central = { fotos, lotes, cfg, get rodadas() { return rodadas; }, get planta() { return planta; }, get publicado() { return publicado; }, motor, oficial, autoDaFoto, manualVale, escalaDaFoto, somaProj, get motorV() { return MOTOR_V; } };
+window.central = { fotos, lotes, cfg, get rodadas() { return rodadas; }, get planta() { return planta; }, get publicado() { return publicado; }, get registro() { return registro; }, motor, oficial, autoDaFoto, manualVale, escalaDaFoto, somaProj, estadoRelatorio, vigente, get motorV() { return MOTOR_V; } };
 salvarCfg();
 organizar(); desenhar(); desenharCadastro(); irPara(location.hash.slice(1)); conferirLigacao();
 if (fotos.length) $('fotosSub').textContent = `${plural(fotos.length, 'foto guardada', 'fotos guardadas')} do histórico deste aparelho. Toque numa foto para ver os dados dela.`;
