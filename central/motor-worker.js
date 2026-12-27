@@ -1,12 +1,14 @@
-// Motor de contagem (DM-Count, licença MIT) dentro do navegador.
-// Roda fora da tela principal, para a página não travar enquanto conta.
-// A foto é contada em ladrilhos; a soma do mapa de densidade é o número de pessoas.
+// Motor de contagem dentro do navegador. Roda fora da tela principal, para a página não travar enquanto conta.
+// A foto é levada para a escala padrão (pessoa com cerca de 28 pontos de largura) e contada em ladrilhos.
+// Do mapa de densidade sai o número de pessoas; onde o motor não tem confiança mínima de que há alguém, fica zero.
+// Qual rede usar, e com que piso de confiança, está em motor.json (trocar o motor não mexe neste programa).
 import * as ort from './ort/ort.webgpu.min.mjs';
 
 const MEDIA = [0.485, 0.456, 0.406], DESVIO = [0.229, 0.224, 0.225];
 const COR_MEDIA = 'rgb(124,116,104)';      // vira zero depois de normalizar: serve de moldura neutra na borda da foto
 const NUCLEO = 512, MARGEM = 64;           // em pixels, múltiplos de 16
-const PARTES = ['dmcount_nwpu.1.bin', 'dmcount_nwpu.2.bin', 'dmcount_nwpu.3.bin'];
+let CEL = 8;                               // pontos da imagem (na escala padrão) em cada célula do mapa: vem de motor.json
+let manifesto = null;
 const aqui = new URL('./', import.meta.url).href;
 
 ort.env.wasm.wasmPaths = aqui + 'ort/';
@@ -18,12 +20,15 @@ let sessao = null, modo = '', parar = false;
 const diga = (m, transf) => self.postMessage(m, transf || []);
 
 async function baixarModelo() {
+  const rm = await fetch(aqui + 'motor.json');
+  if (!rm.ok) throw new Error('não achei a descrição do motor (' + rm.status + ')');
+  manifesto = await rm.json(); CEL = manifesto.cel;
   let total = 0, feito = 0;
   const pedacos = [];
-  for (const nome of PARTES) {
+  for (const nome of manifesto.partes) {
     const r = await fetch(aqui + 'modelo/' + nome);
     if (!r.ok) throw new Error('não consegui baixar o motor (' + r.status + ')');
-    total += Number(r.headers.get('content-length')) || 28667299;
+    total += Number(r.headers.get('content-length')) || 22000000;
     pedacos.push(r);
   }
   const blocos = [];
@@ -61,7 +66,7 @@ async function rodar(s, t) {
 
 // Confere o motor num recorte conhecido antes de usar: o resultado tem que bater com o do programa.
 async function conferir(s) {
-  const ref = await (await fetch(aqui + 'modelo/confere.json')).json();
+  const ref = await (await fetch(aqui + 'modelo/' + manifesto.confere)).json();
   const rgb = new Uint8Array(await (await fetch(aqui + 'modelo/' + ref.entrada)).arrayBuffer());
   const L = ref.lado, px = new Uint8ClampedArray(L * L * 4);
   for (let i = 0, j = 0; i < L * L; i++, j += 4) { px[j] = rgb[3 * i]; px[j + 1] = rgb[3 * i + 1]; px[j + 2] = rgb[3 * i + 2]; px[j + 3] = 255; }
@@ -69,6 +74,15 @@ async function conferir(s) {
   let soma = 0;
   for (const v of r.dados) soma += v;
   return { soma, esperado: ref.soma, bate: Math.abs(soma - ref.soma) <= 0.02 * ref.soma };
+}
+
+// Mede a velocidade deste computador: o tempo de um ladrilho inteiro (640 x 640 pontos). É dele que sai o tempo por foto.
+async function medir(s) {
+  const L = NUCLEO + 2 * MARGEM, px = new Uint8ClampedArray(L * L * 4).fill(118);
+  await rodar(s, tensor(px, L, L));                       // a primeira vez num tamanho novo inclui a preparação
+  const t0 = performance.now();
+  await rodar(s, tensor(px, L, L));
+  return performance.now() - t0;
 }
 
 async function iniciar(op) {
@@ -90,8 +104,9 @@ async function iniciar(op) {
       const s = await prazo(ort.InferenceSession.create(modelo, { executionProviders: [ep], graphOptimizationLevel: 'all' }), 90000, 'demorou demais para ligar');
       const c = await prazo(conferir(s), 90000, 'demorou demais na conferência');
       if (!c.bate) throw new Error(`conferência não bateu (${c.soma.toFixed(2)} contra ${c.esperado})`);
+      const msLadrilho = await prazo(medir(s), 240000, 'demorou demais para medir a velocidade');
       sessao = s; modo = ep;
-      diga({ tipo: 'pronto', modo, nucleos: ep === 'wasm' ? nucleos : 0, conferencia: c.soma });
+      diga({ tipo: 'pronto', modo, nucleos: ep === 'wasm' ? nucleos : 0, conferencia: c.soma, v: manifesto.v, msLadrilho, nucleo: NUCLEO });
       return;
     } catch (e) {
       ultimoErro = String(e && e.message || e);
@@ -103,46 +118,104 @@ async function iniciar(op) {
 
 const teto16 = v => Math.ceil(v / 16) * 16;
 
-async function contar(id, imagem) {
+// Soma do mapa numa janela k x k em volta de cada célula (k ímpar; fora do mapa conta zero).
+function somaJanela(dens, w, h, k) {
+  const r = (k - 1) >> 1, tmp = new Float32Array(w * h), S = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const o = y * w; let a = 0;
+    for (let x = -r; x < w; x++) { if (x + r < w) a += dens[o + x + r]; if (x - r - 1 >= 0) a -= dens[o + x - r - 1]; if (x >= 0) tmp[o + x] = a; }
+  }
+  for (let x = 0; x < w; x++) {
+    let a = 0;
+    for (let y = -r; y < h; y++) { if (y + r < h) a += tmp[(y + r) * w + x]; if (y - r - 1 >= 0) a -= tmp[(y - r - 1) * w + x]; if (y >= 0) S[y * w + x] = a; }
+  }
+  return S;
+}
+// Piso de confiança: célula sem pelo menos "minimo" pessoa na janela em volta dela (uns 85 cm no chão) vira zero.
+// É o que deixa a foto sem ninguém dar zero, em vez de somar restos espalhados. Devolve a soma que ficou.
+function aplicarPiso(dens, w, h, k, minimo) {
+  const S = somaJanela(dens, w, h, k);
+  let soma = 0;
+  for (let i = 0; i < dens.length; i++) { if (S[i] < minimo) dens[i] = 0; else soma += dens[i]; }
+  return soma;
+}
+// Marcações: cada mancha separada do mapa (depois do piso) vira uma marcação no centro dela, com as pessoas que a mancha soma.
+// Gente espalhada dá manchas de cerca de uma pessoa; multidão fechada dá uma mancha grande, que a tela mostra só no mapa de calor.
+// Devolve [x, y, pessoas, ...] em pontos da foto original.
+function marcar(dens, w, h, cel) {
+  const visto = new Uint8Array(w * h), pilha = new Int32Array(w * h), pts = [];
+  for (let i0 = 0; i0 < dens.length; i0++) {
+    if (dens[i0] <= 0 || visto[i0]) continue;
+    let topo = 0, sx = 0, sy = 0, sm = 0;
+    pilha[topo++] = i0; visto[i0] = 1;
+    while (topo) {
+      const i = pilha[--topo], x = i % w, y = (i - x) / w, v = dens[i];
+      sx += v * x; sy += v * y; sm += v;
+      for (let b = Math.max(0, y - 1); b <= Math.min(h - 1, y + 1); b++) for (let a = Math.max(0, x - 1); a <= Math.min(w - 1, x + 1); a++) {
+        const j = b * w + a;
+        if (!visto[j] && dens[j] > 0) { visto[j] = 1; pilha[topo++] = j; }
+      }
+    }
+    if (sm >= 0.3) pts.push((sx / sm + 0.5) * cel, (sy / sm + 0.5) * cel, sm);
+  }
+  return new Float32Array(pts);
+}
+
+// op.fator: quantos pontos da foto original viram um ponto na escala padrão (maior que 1 reduz a foto; menor que 1 amplia).
+async function contar(id, imagem, op) {
   const W = imagem.width, H = imagem.height;
-  const w8 = Math.ceil(W / 8), h8 = Math.ceil(H / 8);
-  const dens = new Float32Array(w8 * h8);
-  const nx = Math.ceil(W / NUCLEO), ny = Math.ceil(H / NUCLEO), total = nx * ny;
+  let fator = op && op.fator > 0 ? op.fator : 1;
+  if (Math.abs(fator - 1) < 0.04) fator = 1;
+  const usar = op && op.ladrilhos ? op.ladrilhos : null;            // quais ladrilhos contar (os que tocam a área de público); sem isso, todos
+  const Wc = Math.max(16, Math.round(W / fator)), Hc = Math.max(16, Math.round(H / fator));      // tamanho da foto na escala padrão
+  const fx = W / Wc, fy = H / Hc;
+  const wd = Math.ceil(Wc / CEL), hd = Math.ceil(Hc / CEL);
+  const dens = new Float32Array(wd * hd);
+  const nx = Math.ceil(Wc / NUCLEO), ny = Math.ceil(Hc / NUCLEO);
+  if (usar && usar.length !== nx * ny) throw new Error('a lista de ladrilhos não bate com o tamanho da foto');
+  let total = 0;
+  for (let i = 0; i < nx * ny; i++) if (!usar || usar[i]) total++;
   const tela = new OffscreenCanvas(NUCLEO + 2 * MARGEM, NUCLEO + 2 * MARGEM);
   const ctx = tela.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
   const t0 = performance.now();
   let feito = 0, soma = 0;
   parar = false;
   for (let iy = 0; iy < ny; iy++) {
     for (let ix = 0; ix < nx; ix++) {
       if (parar) { imagem.close && imagem.close(); diga({ tipo: 'parado', id }); return; }
+      if (usar && !usar[iy * nx + ix]) continue;
       const x0 = ix * NUCLEO, y0 = iy * NUCLEO;
-      const cw = Math.min(NUCLEO, W - x0), ch = Math.min(NUCLEO, H - y0);
+      const cw = Math.min(NUCLEO, Wc - x0), ch = Math.min(NUCLEO, Hc - y0);
       const tw = teto16(cw) + 2 * MARGEM, th = teto16(ch) + 2 * MARGEM;
       ctx.fillStyle = COR_MEDIA; ctx.fillRect(0, 0, tw, th);
-      const sx = Math.max(0, x0 - MARGEM), sy = Math.max(0, y0 - MARGEM);
-      const ex = Math.min(W, x0 - MARGEM + tw), ey = Math.min(H, y0 - MARGEM + th);
-      ctx.drawImage(imagem, sx, sy, ex - sx, ey - sy, sx - (x0 - MARGEM), sy - (y0 - MARGEM), ex - sx, ey - sy);
+      // o pedaço da foto (na escala padrão) que cabe neste ladrilho, com a margem em volta; fora da foto fica a moldura neutra
+      const ax = Math.max(0, x0 - MARGEM), ay = Math.max(0, y0 - MARGEM);
+      const bx = Math.min(Wc, x0 - MARGEM + tw), by = Math.min(Hc, y0 - MARGEM + th);
+      ctx.drawImage(imagem, ax * fx, ay * fy, (bx - ax) * fx, (by - ay) * fy, ax - (x0 - MARGEM), ay - (y0 - MARGEM), bx - ax, by - ay);
       const px = ctx.getImageData(0, 0, tw, th).data;
       const r = await rodar(sessao, tensor(px, tw, th));
-      const m8 = MARGEM / 8, cw8 = Math.ceil(cw / 8), ch8 = Math.ceil(ch / 8);
-      for (let yy = 0; yy < ch8; yy++) {
-        const o = (y0 / 8 + yy) * w8 + x0 / 8, d = (m8 + yy) * r.largura + m8;
-        for (let xx = 0; xx < cw8; xx++) { const v = r.dados[d + xx]; dens[o + xx] = v; soma += v; }
+      const m = MARGEM / CEL, cwd = Math.ceil(cw / CEL), chd = Math.ceil(ch / CEL);
+      for (let yy = 0; yy < chd; yy++) {
+        const o = (y0 / CEL + yy) * wd + x0 / CEL, d = (m + yy) * r.largura + m;
+        for (let xx = 0; xx < cwd; xx++) { const v = r.dados[d + xx]; dens[o + xx] = v; soma += v; }
       }
       feito++;
       diga({ tipo: 'andamento', id, feito, total, soma, ms: performance.now() - t0 });
     }
   }
   imagem.close && imagem.close();
-  diga({ tipo: 'contada', id, soma, w8, h8, dens, modo, ms: performance.now() - t0 }, [dens.buffer]);
+  const bruta = soma, k = manifesto.janela;
+  soma = aplicarPiso(dens, wd, hd, k, manifesto.piso);
+  const pts = marcar(dens, wd, hd, CEL * fx);
+  diga({ tipo: 'contada', id, soma, bruta, wd, hd, cel: CEL * fx, fator: fx, nx, ny, ladrilhos: total, dens, pts, modo, v: manifesto.v, ms: performance.now() - t0 }, [dens.buffer, pts.buffer]);
 }
 
 self.onmessage = async e => {
   const m = e.data;
   try {
     if (m.tipo === 'iniciar') await iniciar(m.opcoes || {});
-    else if (m.tipo === 'contar') await contar(m.id, m.imagem);
+    else if (m.tipo === 'contar') await contar(m.id, m.imagem, m.opcoes || {});
     else if (m.tipo === 'parar') parar = true;
   } catch (erro) {
     diga({ tipo: 'erro', id: m.id, texto: String(erro && erro.message || erro) });

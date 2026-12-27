@@ -1,0 +1,9 @@
+{
+  "v": 2,
+  "nome": "DM-Count (pesos NWPU) na escala padrão, com piso de confiança",
+  "partes": ["dmcount_nwpu.1.bin", "dmcount_nwpu.2.bin", "dmcount_nwpu.3.bin"],
+  "confere": "confere.json",
+  "cel": 8,
+  "janela": 5,
+  "piso": 0.3
+}

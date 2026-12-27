@@ -74,6 +74,7 @@ export function resumir(medidas, setores, cfg = CONFIG) {
 // fotos:    [{ id, s, t, lado, setor, proj: { idx, cab, vis, int } }]  contadas e com posição na planta;
 //           lado = lado do piloto que tirou; setor = o setor pelo qual a foto vale (ausente numa foto "a mais")
 // inteiras: [{ id, setor, pessoas }]  foto sem GPS colocada num setor: a contagem da foto inteira vale pelo setor todo
+//           manual = número digitado pelo operador para "pessoas neste setor, nesta foto" (só vale em foto com setor)
 // opcoes.soComFoto: só entra na conta o setor que tem a foto dele. Setor sem foto fica pendente, sem medição, mesmo que
 //           apareça na foto de um vizinho.
 // Regra da escolha, em cada parte: o lado de cada piloto é medido pelas fotos dele. Primeiro a foto do próprio setor, se a
@@ -97,10 +98,23 @@ export function calcular(planta, fotos, cfg = CONFIG, inteiras = [], opcoes = {}
       const vista = Math.min(1, p.vis[k]), mede = vista >= cfg.min_visivel;           // a foto consegue medir a parte?
       const inteira = mede && (p.int ? p.int[k] === 1 : vista >= BEM_VISTO);
       const meu = f.setor === parte.setor ? 2 : f.lado && f.lado === ladoDoSetor[parte.setor] ? 1 : 0;   // foto do setor, do mesmo piloto, ou do outro
-      const pontos = !mede ? vista : meu ? (inteira ? 40 + meu : 30 + vista) : (inteira ? 20 : 10 + vista);
+      // a foto corrigida à mão responde por todos os pedaços do setor dela que ela mede: o número digitado vale para essa região inteira
+      const pontos = !mede ? vista : meu === 2 && temManual(f) ? 50 + vista : meu ? (inteira ? 40 + meu : 30 + vista) : (inteira ? 20 : 10 + vista);
       const dist = Math.hypot(parte.s - f.s, parte.t - f.t);
       if (dono[i] === null || pontos > nota[i] + 1e-9 || (Math.abs(pontos - nota[i]) <= 1e-9 && dist < longe[i])) { dono[i] = f; cab[i] = p.cab[k]; vis[i] = v; longe[i] = dist; nota[i] = pontos; }
     }
+  }
+  // correção manual: o número digitado substitui a contagem automática nos pedaços do setor medidos pela foto.
+  // Onde o motor enxergou boa parte do público, o número é repartido como o motor repartiu; senão, por igual pela área.
+  const manuais = new Map();
+  for (const f of fotos) {
+    if (!temManual(f) || !f.setor) continue;
+    const R = [];
+    for (let i = 0; i < n; i++) if (dono[i] === f && planta.partes[i].setor === f.setor && vis[i] >= cfg.min_visivel) R.push(i);
+    const auto = R.reduce((a, i) => a + cab[i] / vis[i], 0), area = R.reduce((a, i) => a + planta.partes[i].area, 0);
+    const peloMotor = auto >= 3 && auto >= 0.25 * f.manual;
+    for (const i of R) cab[i] = f.manual * (peloMotor ? (cab[i] / vis[i]) / auto : planta.partes[i].area / area) * vis[i];
+    manuais.set(f.id, { setor: f.setor, valor: f.manual, auto, partes: R.length, area, reparticao: peloMotor ? 'motor' : 'area', aplicada: R.length > 0 });
   }
   // setor medido pela foto inteira: a densidade fica igual em todas as partes dele
   const areaSetor = {};
@@ -121,7 +135,21 @@ export function calcular(planta, fotos, cfg = CONFIG, inteiras = [], opcoes = {}
   }
   const setores = {}, doOutroPiloto = {};
   for (const s of planta.setores) { setores[s.id] = { lotacao: s.lotacao }; const o = outro[s.id]; doOutroPiloto[s.id] = o && o.medida ? o.deFora / o.medida : 0; }
-  return { medidas, resumo: resumir(medidas, setores, cfg), porFoto, dono, inteiras: porInteira, comFoto, doOutroPiloto };
+  return { medidas, resumo: resumir(medidas, setores, cfg), porFoto, dono, inteiras: porInteira, comFoto, doOutroPiloto, manuais };
+}
+
+const temManual = f => typeof f.manual === 'number' && f.manual >= 0;
+
+// Quanto a contagem automática de uma foto dá dentro de um setor (só nos pedaços que a foto mede).
+// É a região em que vale a correção manual da foto. proj: { idx, cab, vis }.
+export function autoNoSetor(planta, proj, setor, cfg = CONFIG) {
+  let pessoas = 0, area = 0, partes = 0;
+  if (proj) for (let k = 0; k < proj.idx.length; k++) {
+    const p = planta.partes[proj.idx[k]], vista = Math.min(1, proj.vis[k]);
+    if (p.setor !== setor || vista < cfg.min_visivel) continue;
+    pessoas += proj.cab[k] / (vista >= VISTO_INTEIRO ? 1 : vista); area += p.area; partes++;
+  }
+  return { pessoas, area, partes };
 }
 
 // Subtotal de um grupo de setores (um lado da avenida, por exemplo), a partir do resumo da rodada.

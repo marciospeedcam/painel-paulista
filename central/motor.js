@@ -33,7 +33,7 @@ export class Motor {
         else if (m.tipo === 'aviso') this.estado.avisos.push(m.texto);
         else if (m.tipo === 'pronto') {
           const onde = m.modo === 'webgpu' ? 'placa de vídeo' : `processador, ${m.nucleos} ${m.nucleos === 1 ? 'núcleo' : 'núcleos'}`;
-          this.muda({ fase: 'pronto', modo: m.modo, nucleos: m.nucleos, texto: `Motor pronto (${onde})` });
+          this.muda({ fase: 'pronto', modo: m.modo, nucleos: m.nucleos, v: m.v, msLadrilho: m.msLadrilho, nucleo: m.nucleo, texto: `Motor pronto (${onde})` });
           ok(this.estado);
         } else if (m.tipo === 'erro' && !m.id) falha(new Error(m.texto));
         else if (m.id && this.espera.has(m.id)) {
@@ -48,12 +48,12 @@ export class Motor {
 
   muda(p) { Object.assign(this.estado, p); this.aoMudar(this.estado); }
 
-  // imagem: ImageBitmap da foto inteira. Devolve { soma, w8, h8, dens, modo, ms }.
-  async contar(id, imagem, andamento) {
+  // imagem: ImageBitmap da foto inteira. opcoes: { fator } (escala da foto). Devolve { soma, wd, hd, cel, fator, dens, pts, modo, ms }.
+  async contar(id, imagem, opcoes, andamento) {
     await this.ligar();
     return new Promise((ok, falha) => {
       this.espera.set(id, { ok, falha, andamento });
-      this.operario.postMessage({ tipo: 'contar', id, imagem }, [imagem]);
+      this.operario.postMessage({ tipo: 'contar', id, imagem, opcoes: opcoes || {} }, [imagem]);
     });
   }
 

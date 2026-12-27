@@ -25,7 +25,7 @@ main{max-width:1180px;margin:0 auto;padding:0 16px 40px;display:grid;gap:16px}
 h1,h2{margin:0;text-wrap:balance}h2{font-size:15px;font-weight:650}.sub{color:var(--tinta2);font-size:13px;margin:2px 0 0}
 button,select{font:inherit;color:inherit}button:focus-visible,select:focus-visible,tr:focus-visible,summary:focus-visible{outline:2px solid var(--acento);outline-offset:2px}
 .selo{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:650;white-space:nowrap}
-.selo svg{width:12px;height:12px;flex:none}.selo.crit{background:color-mix(in srgb,var(--crit) 16%,var(--sup));color:var(--tinta)}.selo.aten{background:color-mix(in srgb,var(--aten) 26%,var(--sup));color:var(--tinta)}.selo.neutro{background:var(--sup2);color:var(--tinta2)}
+.selo svg{width:12px;height:12px;flex:none}.selo.crit{background:color-mix(in srgb,var(--crit) 16%,var(--sup));color:var(--tinta)}.selo.aten{background:color-mix(in srgb,var(--aten) 26%,var(--sup));color:var(--tinta)}.selo.neutro{background:var(--sup2);color:var(--tinta2)}.selo.manual{background:color-mix(in srgb,#0b7a75 16%,var(--sup));color:var(--tinta);white-space:normal}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -266,6 +266,7 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
     <p>Cálculo: método de Jacobs. Público = soma de área útil × densidade em cada quadrante. Mínimo e máximo: <span id="nFaixa">0,5</span> pessoa por m² para menos e para mais nos quadrantes com gente. Totais arredondados na centena, setores na dezena.</p>
     <p>São 18 setores, pela planta do evento: 10 do lado MASP, medidos com o Drone 01, e 8 do lado Alameda Santos, medidos com o Drone 02. Cada rodada completa tem 18 fotos, uma por setor. O lado de cada piloto é medido pelas fotos dele; a foto do outro piloto só entra no pedaço que as dele não alcançam. O total é a soma dos dois lados, sem sobreposição. Setor sem foto fica como pendente e não entra na soma.</p>
     <p>Quadrante sem imagem válida fica como “sem medição” e não entra na soma.</p>
+    <p>A contagem automática de uma foto pode ser corrigida à mão pelo operador antes da publicação, quando ele confere a imagem e vê diferença. O setor corrigido sai marcado, com o número automático, a hora e a origem da correção.</p>
     <p>Selo desta rodada: <code id="nSelo">–</code></p>
   </div>
   <div class="so-impr assina"><span id="impResp">Responsável pela emissão:</span><span>Assinatura: ______________________________</span></div>
@@ -582,6 +583,7 @@ function setoresPorLado(r) {
       const ob = H("span", "obs", null, li);
       if (m && m.situacao === "pendente") H("span", "selo neutro", "pendente: sem foto do setor", ob);
       else if (m && m.hora) H("span", null, "medido às " + HMS(m.hora) + (m.situacao === "foto inteira" ? ", pela foto inteira" : ""), ob);
+      if (m && m.manual) H("span", "selo manual", "contagem corrigida à mão às " + HMS(m.manual.hora) + " (automática: " + N(m.manual.auto) + "; origem: " + m.manual.origem + ")", ob);
       if (niv) { const sl = H("span", "selo " + niv, null, ob); sl.innerHTML = ICO[niv]; sl.appendChild(document.createTextNode(niv === "crit" ? "Crítico: na lotação" : "Atenção: acima de 75%")); }
       if (v[6]) { const sl = H("span", "selo crit", null, ob); sl.innerHTML = ICO.crit; sl.appendChild(document.createTextNode(v[6] + (v[6] === 1 ? " quadrante com 4+ por m²" : " quadrantes com 4+ por m²"))); }
       if (!semMed && v[5] < 0.995) H("span", null, "medição parcial: " + P(v[5]) + " da área", ob);
@@ -747,7 +749,7 @@ function fotos(r) {
     const tr = H("tr", null, null, tb), ok = f.situacao === "usada";
     const pil = f.piloto || (f.lado ? pilotoDoLado(f.lado, r) : "");
     H("td", "e", f.setor || "–", tr); H("td", "e", pil || "–", tr); H("td", "e", f.aeronave, tr); H("td", "e", f.arq, tr); H("td", null, f.hora, tr); H("td", "e", f.camera, tr);
-    H("td", null, f.altura + " m", tr); H("td", "e", listaSetores(f.quadras || []) || "–", tr); H("td", null, ok ? N(f.cabecas) : "–", tr);
+    H("td", null, f.altura + " m", tr); H("td", "e", listaSetores(f.quadras || []) || "–", tr); H("td", null, ok ? N(f.cabecas) + (f.manual !== undefined ? " (corrigida à mão)" : "") : "–", tr);
     H("td", "e" + (ok ? "" : " ruim"), ok ? "Usada na contagem" : "Fora da conta: " + f.situacao, tr);
   }
 }

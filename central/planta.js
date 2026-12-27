@@ -5,7 +5,7 @@
 const PASSO = 0.5;                 // metros por célula da grade de rótulos
 const T_MAX = 30;                  // a malha de quadrantes vai de t = +30 a t = -30
 const RAD = Math.PI / 180;
-const DIAG_35MM = 43.2666;         // diagonal do quadro de 35 mm, em milímetros
+export const DIAG_35MM = 43.2666;         // diagonal do quadro de 35 mm, em milímetros
 export const TOLERANCIA_PADRAO = 5; // metros de folga na lateral, para o erro do GPS não tirar gente da borda
 
 export async function carregarPlanta(base) {
@@ -213,21 +213,22 @@ export function poseDaFoto(planta, d, ajuste) {
 }
 
 // Junta o mapa de densidade em blocos de cerca de meio metro no chão. É o que fica guardado de cada foto.
-export function reduzir(dens, w8, h8, gsd) {
-  // com a escala da foto: blocos de meio metro; sem ela (foto sem GPS): o que couber em cerca de 250 blocos de lado
-  const p = gsd ? Math.max(1, Math.min(16, Math.round(0.5 / (8 * gsd)))) : Math.max(1, Math.ceil(Math.max(w8, h8) / 256));
+// cel: quantos pontos da foto original cabem em cada célula do mapa (8 no motor antigo; no atual depende da escala da foto).
+export function reduzir(dens, w8, h8, gsd, cel = 8) {
+  // com a escala da foto: blocos de até meio metro; sem ela (foto sem GPS): o que couber em cerca de 250 blocos de lado
+  const p = gsd ? Math.max(1, Math.min(16, Math.floor(0.5 / (cel * gsd) + 1e-9))) : Math.max(1, Math.ceil(Math.max(w8, h8) / 256));   // blocos de até meio metro
   const w = Math.ceil(w8 / p), h = Math.ceil(h8 / p), dados = new Float32Array(w * h);
   for (let y = 0; y < h8; y++) {
     const o = Math.floor(y / p) * w, l = y * w8;
     for (let x = 0; x < w8; x++) dados[o + Math.floor(x / p)] += dens[l + x];
   }
-  return { w, h, p, dados };
+  return { w, h, p, lado: cel * p, dados };
 }
 
 // Leva a contagem da foto para a planta: quantas cabeças e quanta área caíram em cada parte.
-// red: mapa reduzido ({ w, h, p, dados }); cada bloco cobre 8*p pixels da foto.
+// red: mapa reduzido ({ w, h, p, lado, dados }); cada bloco cobre "lado" pontos da foto (8*p nos mapas do motor antigo).
 export function projetar(planta, pose, red, tolerancia) {
-  const K = 8, lado = 8 * red.p;
+  const K = 8, lado = red.lado || 8 * red.p;
   const nx = Math.ceil(red.w / K) + 1, ny = Math.ceil(red.h / K) + 1;
   const S = new Float64Array(nx * ny), T = new Float64Array(nx * ny);
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
@@ -267,6 +268,29 @@ export function projetar(planta, pose, red, tolerancia) {
     vis: tocadas.map(i => Math.round(Math.min(1, cob[i] / planta.areaGrade[i]) * 1000) / 1000),
     int: tocadas.map(i => (cabe(i) ? 1 : 0)),
   };
+}
+
+// Quais ladrilhos da contagem tocam a área de público, para não gastar tempo contando telhado e rua vizinha.
+// A foto (W x H pontos) é contada reduzida por "fator", em ladrilhos de "nucleo" pontos. Entra todo ladrilho que tenha
+// algum ponto da área de público, com a tolerância do encaixe e mais uma sobra de segurança.
+// Devolve { usar: Uint8Array(nx*ny), nx, ny, total }.
+export function ladrilhosDaArea(planta, pose, W, H, fator, nucleo, tolerancia) {
+  const Wc = Math.max(16, Math.round(W / fator)), Hc = Math.max(16, Math.round(H / fator));
+  const nx = Math.ceil(Wc / nucleo), ny = Math.ceil(Hc / nucleo), ladoX = nucleo * W / Wc, ladoY = nucleo * H / Hc, usar = new Uint8Array(nx * ny);
+  const grade = planta.gradeComFolga(tolerancia), { ns, nt, passo, tMax } = planta;
+  const ss = pose.cantos.map(c => c[0]), i0 = Math.max(0, Math.floor((Math.min(...ss) - 5) / passo)), i1 = Math.min(ns - 1, Math.ceil((Math.max(...ss) + 5) / passo));
+  for (let gj = 0; gj < nt; gj++) for (let gi = i0; gi <= i1; gi++) {
+    if (!grade[gj * ns + gi]) continue;
+    // os quatro cantos da célula, com um palmo de sobra: o bloco da contagem que cai nela pode estar no ladrilho vizinho
+    for (const ds of [-0.2, 1.2]) for (const dt of [-0.2, 1.2]) {
+      const [u, v] = pose.paraPixel((gi + ds) * passo, (gj + dt) * passo - tMax);
+      if (u < 0 || v < 0 || u >= W || v >= H) continue;
+      usar[Math.min(ny - 1, Math.floor(v / ladoY)) * nx + Math.min(nx - 1, Math.floor(u / ladoX))] = 1;
+    }
+  }
+  let total = 0;
+  for (const b of usar) total += b;
+  return { usar, nx, ny, total };
 }
 
 // Traços da planta por cima da foto: contorno das quadras e a malha de 10 m. Devolve listas de pontos em pixels da foto.

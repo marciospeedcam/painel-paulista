@@ -11,8 +11,8 @@
 <link rel="apple-touch-icon" href="icone-192.png">
 <style>
 /* Plano: tela do operador, densa e calma, com o mesmo desenho do link de resultados. Azul para densidade e ação; verde, amarelo e vermelho só para estado. Fonte do sistema, para abrir sem internet. */
-:root{color-scheme:light;--bg:#f4f6f8;--sup:#fff;--sup2:#eef1f4;--tinta:#171b21;--tinta2:#5b6470;--fio:#e2e6ea;--eixo:#c2c8cf;--acento:#257de0;--aten:#fbb315;--crit:#dc3c3d;--bom:#0a8f1f;--faixa:#0d2f5e;--faixa2:#cfe0f7;--masp:#257de0;--santos:#851a8d;--sombra:0 1px 2px rgba(15,25,40,.06)}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0b0d0f;--sup:#17191c;--sup2:#20242a;--tinta:#eef0f2;--tinta2:#9aa2ad;--fio:#2b3037;--eixo:#474e57;--acento:#338ced;--bom:#35c24f;--masp:#338ced;--santos:#9f37a7;--sombra:none}}
+:root{color-scheme:light;--bg:#f4f6f8;--sup:#fff;--sup2:#eef1f4;--tinta:#171b21;--tinta2:#5b6470;--fio:#e2e6ea;--eixo:#c2c8cf;--acento:#257de0;--aten:#fbb315;--crit:#dc3c3d;--bom:#0a8f1f;--faixa:#0d2f5e;--faixa2:#cfe0f7;--masp:#257de0;--santos:#851a8d;--manual:#0b7a75;--sombra:0 1px 2px rgba(15,25,40,.06)}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0b0d0f;--sup:#17191c;--sup2:#20242a;--tinta:#eef0f2;--tinta2:#9aa2ad;--fio:#2b3037;--eixo:#474e57;--acento:#338ced;--bom:#35c24f;--masp:#338ced;--santos:#9f37a7;--manual:#45c2bb;--sombra:none}}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--tinta);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:1180px;margin:0 auto;padding:0 16px 40px}
@@ -117,6 +117,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
     <div class="barra" id="motorBarra" aria-hidden="true"><i></i></div>
   </div>
   <div class="aviso" id="avisoLento" hidden></div>
+<div class="aviso" id="avisoTempo" hidden></div>
   <div class="aviso" id="avisoPlanta" hidden></div>
   <div class="aviso" id="avisoCheio" hidden>O histórico guardado neste aparelho encheu, e as fotos novas não estão sendo guardadas. Emita o relatório geral e use "Começar do zero" em Relatórios.</div>
   <div class="linha">
@@ -195,10 +196,22 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .dados .falta-dado{color:var(--tinta2)}
 .listaAvisos{margin:12px 0 0;padding:0;list-style:none;display:grid;gap:6px}
 .listaAvisos li{border-left:3px solid var(--aten);padding:2px 0 2px 10px;font-size:13.5px}
+.legenda{margin:8px 0 0}.legenda[hidden]{display:none}
+.corr{margin-top:12px;border:1px solid var(--fio);border-radius:10px;padding:12px;display:grid;gap:10px;background:var(--sup)}.corr[hidden]{display:none}
+.corr.man{border-color:var(--manual);border-left:5px solid var(--manual);background:color-mix(in srgb,var(--manual) 7%,var(--sup))}
+.corr-cab{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}.corr-cab>div:first-child{flex:1 1 260px}
+.corr-form{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));align-items:end}.corr-form[hidden]{display:none}
+.corr-form .linha,.corr-form .nota{grid-column:1/-1}.corr-form input,.corr-form select{width:100%}
+.corr-hist summary{cursor:pointer;font-size:13.5px;color:var(--tinta2)}.corr-hist[hidden]{display:none}
+.s-man{background:color-mix(in srgb,var(--manual) 16%,var(--sup));color:var(--manual)}
+.st.man{border-color:var(--manual);box-shadow:inset 0 0 0 1px var(--manual)}
+.st.man span::before{content:"✎ ";color:var(--manual);font-weight:700}
+.foto.man .num small{color:var(--manual);font-weight:650}.foto.man .num small::before{content:"✎ "}
 </style>
 <div class="duas">
   <section class="cartao" aria-labelledby="tFotos">
     <div><h2 id="tFotos">Fotos</h2><p class="sub" id="fotosSub">Toque numa foto para ver os dados dela.</p></div>
+    <div class="aviso" id="avisoMotorAntigo" hidden style="margin-top:12px"><span id="motorAntigoTxt"></span> <button class="bt" id="btRecontarAntigas" type="button">Contar de novo com o motor atual</button></div>
     <div class="lista" id="lista"><p class="vazio">As fotos aparecem aqui assim que você importar.</p></div>
   </section>
   <section class="cartao" aria-labelledby="tDet">
@@ -206,11 +219,32 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
       <div><h2 id="tDet">Foto selecionada</h2><p class="sub" id="detSub">Escolha uma foto na lista.</p></div>
       <div class="linha">
         <button class="bt" id="btCalor" type="button" hidden aria-pressed="true">Mapa de calor: ligado</button>
+        <button class="bt" id="btPontos" type="button" hidden aria-pressed="true">Marcações: ligadas</button>
         <button class="bt" id="btGrade" type="button" hidden aria-pressed="true">Planta sobre a foto: ligada</button>
         <button class="bt" id="btDescartar" type="button" hidden>Descartar esta foto</button>
       </div>
     </div>
     <div class="palco" id="palco" hidden><canvas id="tela"></canvas></div>
+    <p class="nota legenda" id="palcoLegenda" hidden></p>
+    <div class="corr" id="detCorr" hidden>
+      <div class="corr-cab">
+        <div><b id="corrTit">Contagem desta foto</b><div class="nota" id="corrTxt"></div></div>
+        <div class="linha">
+          <button class="bt forte" id="btCorrigir" type="button">Corrigir contagem manualmente</button>
+          <button class="bt" id="btRestaurar" type="button" hidden>Restaurar a contagem automática</button>
+        </div>
+      </div>
+      <form class="corr-form" id="corrForm" hidden novalidate>
+        <label class="campo"><span id="corrRotulo">Pessoas nesta foto</span><input id="corrValor" type="number" inputmode="numeric" min="0" max="500000" step="1" autocomplete="off"></label>
+        <label class="campo"><span>De onde veio o número</span><select id="corrOrigem"><option>SkyeBrowse</option><option>Contagem visual do operador</option><option>Outro programa ou método</option></select></label>
+        <label class="campo"><span>Observação (opcional)</span><input id="corrObs" type="text" maxlength="120" autocomplete="off"></label>
+        <div class="linha"><button class="bt forte" id="btCorrSalvar" type="submit">Salvar correção</button><button class="bt" id="btCorrCancelar" type="button">Cancelar</button><button class="bt" id="btRecorte" type="button" hidden>Baixar a foto só com este setor</button></div>
+        <p class="nota" id="corrErro" role="alert"></p>
+        <p class="nota" id="corrAjuda"></p>
+      </form>
+      <details class="corr-hist" id="corrHist" hidden><summary>Histórico de correções desta foto</summary><table class="dados" id="corrHistTab"></table></details>
+      <div class="linha"><button class="bt" id="btRecontar" type="button" hidden>Contar esta foto de novo</button><span class="nota" id="recontarTxt"></span></div>
+    </div>
     <label class="campo" id="detSetor" hidden style="margin-top:12px"><span id="detSetorTxt">Esta foto vale por qual setor?</span><select id="selSetor"></select></label>
     <ul class="listaAvisos" id="detAvisos"></ul>
     <table class="dados" id="detDados"></table>
