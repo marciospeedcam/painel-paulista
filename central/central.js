@@ -7,10 +7,12 @@ import { temChave, guardarChave, testar, gravarJson, lerJson, gravarArquivos } f
 import { carregarPlanta, poseDaFoto, reduzir, projetar, tracosNaFoto, rotaPorSetor, setorDoLado, ondeFica, ladrilhosDaArea, DIAG_35MM } from './planta.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor } from './rodada.js';
 
-const VERSAO = '0.6.0';
+const VERSAO = '0.6.1';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
+const GSD_RAPIDA = 0.027;                    // contagem rápida: 2,7 cm por ponto (uma vez e meia menos detalhe, pouco menos da metade do tempo)
+const gsdPadrao = () => (cfg.rapida ? GSD_RAPIDA : GSD_PADRAO);
 const MARCAS_MAX = 1500;                     // acima disso as marcações não são desenhadas uma a uma
 const SOBRA_LADRILHO = 4;                    // metros além da folga do encaixe, ao escolher os ladrilhos que tocam a área de público
 const SEM_ATALHO = new URLSearchParams(location.search).has('fotointeira');     // para diagnóstico: conta sempre a foto inteira
@@ -51,6 +53,7 @@ const PADRAO = {
   sozinho: false,                // publicar sozinho quando a rodada estiver completa
   altura_rota: 120,              // altura de voo usada na tabela de pontos
   tempo_rodada: 5,               // minutos: tempo máximo combinado para contar as 18 fotos de uma rodada
+  rapida: false,                 // contagem rápida: menos detalhe, para a rodada caber no tempo
   encaixe: { decolagem: 0, ao_longo: 0, atraves: 0, giro: 0, folga: 5 },
   equipe: [
     { funcao: 'Coordenador geral da operação', nome: '', obs: '' },
@@ -81,6 +84,7 @@ function arrumarCfg(c) {
   n.equipe.forEach((p, i) => { const v = (c.equipe || [])[i] || {}; p.nome = String(v.nome || p.nome || ''); p.obs = String(v.obs || ''); });   // piloto sem nome gravado fica com o da escala
   n.aeronaves.forEach((a, i) => { const v = (c.aeronaves || [])[i] || {}; if (typeof v.modelo === 'string') a.modelo = v.modelo; a.serie = String(v.serie || ''); });
   n.tempo_rodada = numero(c.tempo_rodada, [1, 60], 5);
+  n.rapida = c.rapida === true;
   n.v = 5;
   return n;
 }
@@ -158,6 +162,8 @@ const motor = new Motor(e => {
   if (e.fase === 'pronto') {
     if (e.v && e.v !== MOTOR_V) { MOTOR_V = e.v; setTimeout(() => { desenhar(); desenharDetalhe(); }, 0); }
     nota = textoVelocidade(e);
+    // sem placa de vídeo, a frase diz o motivo: é o que explica um computador bom contando devagar
+    if (e.modo === 'wasm' && Array.isArray(e.avisos) && e.avisos.length && !CELULAR) nota += ' ' + e.avisos.join('. ') + '.';
   }
   $('motorTxt').textContent = e.texto + nota;
   $('motorBarra').hidden = e.fase !== 'baixando';
@@ -166,23 +172,53 @@ const motor = new Motor(e => {
   $('estadoTxt').textContent = e.fase === 'pronto' ? 'Motor pronto' : e.fase === 'erro' ? 'Motor com problema' : 'Ligando o motor';
 });
 
-// Quanto tempo este computador leva para contar: sai da velocidade medida quando o motor liga (um ladrilho de 640 pontos).
-function ladrilhosPorFoto(altura) {
-  const fator = Math.max(1, Math.min(2.2, GSD_PADRAO / (altura * DIAG_35MM * 0.8 / (24 * 5280))));
-  return Math.ceil(5280 / fator / NUCLEO_MOTOR) * Math.ceil(3956 / fator / NUCLEO_MOTOR);
+// Quanto tempo este computador leva para contar: sai da velocidade medida quando o motor liga (um ladrilho de 640 pontos)
+// e de quantos ladrilhos uma foto de 20 megapixels leva. Com a planta carregada, a conta é a de uma foto no meio de cada
+// setor, contando só os ladrilhos que tocam a área de público, como na operação.
+const memoLadrilhos = new Map();
+function ladrilhosPorFoto(altura, padrao) {
+  const chave = [altura, padrao, cfg.encaixe.folga, Boolean(planta), SEM_ATALHO].join('|');
+  if (memoLadrilhos.has(chave)) return memoLadrilhos.get(chave);
+  const W = 5280, H = 3956, gsd = altura * DIAG_35MM * 0.8 / (24 * W);
+  let fator = Math.max(1, Math.min(3.3, padrao / gsd));
+  if (Math.abs(fator - 1) < 0.04) fator = 1;
+  let media = Math.ceil(W / fator / NUCLEO_MOTOR) * Math.ceil(H / fator / NUCLEO_MOTOR);
+  if (planta && !SEM_ATALHO) {
+    let soma = 0;
+    for (const st of planta.setores) {
+      const sm = (st.s_ini + st.s_fim) / 2, [lat, lon] = planta.plantaParaGps(sm, st.lado === 'MASP' ? 12.5 : -12.5);
+      const pose = poseDaFoto(planta, { latitude: lat, longitude: lon, altura_rel_m: altura, focal_35mm: 24, largura: W, altura: H, camera_inclinacao: -90, camera_direcao: (planta.azimuteEm(planta.dDeS(sm)) + 270) % 360 }, {});
+      soma += ladrilhosDaArea(planta, pose, W, H, fator, NUCLEO_MOTOR, cfg.encaixe.folga + SOBRA_LADRILHO).total;
+    }
+    media = soma / planta.setores.length;
+  }
+  memoLadrilhos.set(chave, media);
+  return media;
 }
-function tempoDeContagem(e) {
+function tempoDeContagem(e, altura, padrao) {
   if (!e || !e.msLadrilho) return null;
-  const porFoto = ladrilhosPorFoto(cfg.altura_rota) * e.msLadrilho / 1000;
+  const porFoto = ladrilhosPorFoto(altura, padrao) * e.msLadrilho / 1000;
   return { porFoto, rodada: porFoto * N_SETORES / 60 };
 }
+const tempoTxt = seg => (seg < 90 ? `${Math.max(1, Math.round(seg))} s` : `${dec(seg / 60)} min`);
+const minTxt = m => (m < 10 ? dec(m) : String(Math.round(m)));
 function textoVelocidade(e) {
-  const t = tempoDeContagem(e);
-  if (!t) return '';
-  const foto = t.porFoto < 90 ? `${Math.max(1, Math.round(t.porFoto))} s` : `${dec(t.porFoto / 60)} min`, cabe = t.rodada <= cfg.tempo_rodada;
-  $('avisoTempo').hidden = cabe;
-  $('avisoTempo').textContent = cabe ? '' : `Neste computador, contar as 18 fotos de uma rodada leva cerca de ${t.rodada < 10 ? dec(t.rodada) : Math.round(t.rodada)} minutos (${foto} por foto de 20 megapixels, voando a ${int(cfg.altura_rota)} m). O combinado é no máximo ${int(cfg.tempo_rodada)} minutos por rodada: para a operação, use um computador com placa de vídeo liberada no navegador (Chrome ou Edge atualizados).`;
-  return `. Velocidade medida neste computador: cerca de ${foto} por foto, ${t.rodada < 10 ? dec(t.rodada) : Math.round(t.rodada)} min para as 18 fotos de uma rodada` + (cabe ? ` (cabe nos ${int(cfg.tempo_rodada)} minutos).` : '.');
+  const h = cfg.altura_rota, agora = tempoDeContagem(e, h, gsdPadrao());
+  if (!agora) return '';
+  const cabe = agora.rodada <= cfg.tempo_rodada, outra = tempoDeContagem(e, h, cfg.rapida ? GSD_PADRAO : GSD_RAPIDA);
+  const a60 = h !== 60 ? tempoDeContagem(e, 60, gsdPadrao()) : null;
+  const ganha = outra.rodada < 0.95 * agora.rodada;             // a contagem rápida só ajuda em foto com mais detalhe que 2,7 cm por ponto (voo abaixo de uns 100 m)
+  let aviso = '';
+  if (!cabe) {
+    aviso = `Neste computador, contar as 18 fotos de uma rodada leva cerca de ${minTxt(agora.rodada)} minutos (${tempoTxt(agora.porFoto)} por foto de 20 megapixels, voando a ${int(h)} m${cfg.rapida ? ', já na contagem rápida' : ''}). O combinado é no máximo ${int(cfg.tempo_rodada)} minutos por rodada. `
+      + (!cfg.rapida && ganha && outra.rodada <= cfg.tempo_rodada ? `Com a contagem rápida ligada (aba Cadastro) a rodada leva cerca de ${minTxt(outra.rodada)} minutos.`
+        : e.modo === 'wasm' ? 'Este navegador não liberou a placa de vídeo: use o Chrome ou o Edge atualizados, num computador com placa de vídeo.'
+          : !cfg.rapida && ganha ? `Mesmo com a contagem rápida seriam cerca de ${minTxt(outra.rodada)} minutos.` : 'Este computador não dá conta da rodada no tempo combinado.');
+  }
+  $('avisoTempo').hidden = cabe; $('avisoTempo').textContent = aviso;
+  return `. Velocidade medida neste computador${cfg.rapida ? ', na contagem rápida' : ''}: cerca de ${tempoTxt(agora.porFoto)} por foto e ${minTxt(agora.rodada)} min para as 18 fotos de uma rodada, voando a ${int(h)} m`
+    + (cabe ? ` (cabe nos ${int(cfg.tempo_rodada)} minutos)` : '') + (a60 ? `; voando a 60 m, ${tempoTxt(a60.porFoto)} por foto e ${minTxt(a60.rodada)} min por rodada` : '') + '.'
+    + (cfg.rapida ? ` Na contagem completa: ${minTxt(outra.rodada)} min por rodada.` : cabe || !ganha ? '' : ` Na contagem rápida: ${minTxt(outra.rodada)} min por rodada.`);
 }
 
 // ---------- instalar como aplicativo e funcionar sem internet
@@ -267,10 +303,10 @@ function escalaDaFoto(f) {
   const gsd = h * DIAG_35MM * 0.8 / ((d.focal_35mm || 24) * lado);
   // fator: por quanto a foto é reduzida antes de contar. Foto com mais detalhe que o padrão (voo baixo, lente fechada) é reduzida.
   // Foto com menos detalhe (voo alto, cópia reduzida) é contada como está: ampliar triplicaria o tempo de contagem. Ela sai com aviso.
-  const alvo = GSD_PADRAO / gsd;
-  let fator = Math.max(1, Math.min(2.2, alvo));
+  const alvo = gsdPadrao() / gsd;
+  let fator = Math.max(1, Math.min(3.3, alvo));
   if (Math.abs(fator - 1) < 0.04) fator = 1;
-  return { fator, alvo, gsd, h, origem: daFoto ? 'foto' : 'cadastro' };
+  return { fator, alvo, gsd, h, origem: daFoto ? 'foto' : 'cadastro', rapida: Boolean(cfg.rapida) };
 }
 // Na avenida, o número da foto é o do setor dela (os pedaços do setor que a foto mede); a foto "a mais" mostra o que ela vê
 // da área de público; fora da planta, vale a foto inteira. É nessa mesma região que entra a correção manual.
@@ -530,7 +566,7 @@ async function processarFila() {
         // a correção manual da foto, se houver, continua valendo: contar de novo só troca o número automático
         Object.assign(f, { pessoas: r.soma, red: noBanco && selecionada !== f ? null : red, ms: performance.now() - t0, modo: r.modo, situacao: 'contada', andamento: 1,
           ladr: parte ? { nx: L.nx, ny: L.ny, usar: Array.from(L.usar).join('') } : null,
-          motorV: r.v || MOTOR_V, escala: { fator: Math.round(r.fator * 1000) / 1000, alvo: Math.round(escala.alvo * 1000) / 1000, h: Math.round(escala.h), cm: Math.round(escala.gsd * 1000) / 10, origem: escala.origem }, marcas: r.pts ? r.pts.length / 3 : 0 });
+          motorV: r.v || MOTOR_V, escala: { fator: Math.round(r.fator * 1000) / 1000, alvo: Math.round(escala.alvo * 1000) / 1000, h: Math.round(escala.h), cm: Math.round(escala.gsd * 1000) / 10, origem: escala.origem, ...(escala.rapida ? { rapida: true } : {}) }, marcas: r.pts ? r.pts.length / 3 : 0 });
         await encaixar(f, red);
         corrida.mp += megas(f); corrida.ms += f.ms; corrida.pessoas += f.pessoas; corrida.manuais += temManual(f) ? 1 : 0;
       } catch (e) {
@@ -682,6 +718,7 @@ async function desenharDetalhe() {
   if (f.situacao === 'contada' && !f.pose && f.setor) avisos.unshift('Sem GPS na avenida: a contagem da foto inteira vale pelo setor ' + nomeSetor(f.setor) + '.');
   if (f.situacao === 'contada' && MOTOR_V && f.motorV !== MOTOR_V) avisos.unshift('Contada com o motor antigo. Para usar o motor atual, toque em "Contar esta foto de novo"' + (f.arq ? '.' : ' (antes, importe a foto de novo).'));
   if (f.situacao === 'contada' && f.escala && f.escala.origem === 'cadastro') avisos.push(`A foto não traz a altura de voo: a contagem usou a altura do Cadastro (${int(f.escala.h)} m). Se ela foi tirada de outra altura, acerte a altura no Cadastro e conte de novo.`);
+  if (f.situacao === 'contada' && f.escala && f.escala.rapida) avisos.push('Contada no modo de contagem rápida: com menos detalhe, o motor deixa passar mais gente isolada. Em multidão o total muda pouco. Confira as marcações.');
   if (f.situacao === 'contada' && f.escala && f.escala.cm >= 2.3) avisos.push(`Pouco detalhe para contar gente espalhada: cada ponto desta foto cobre ${dec(f.escala.cm)} cm de chão (o motor trabalha bem até 2 cm), e uma pessoa ocupa poucos pontos. Nessa escala o motor deixa passar gente isolada e pode tomar luz ou enfeite por gente. Voe entre 60 e 70 m e importe o arquivo original do cartão, não uma cópia reduzida. Confira as marcações.`);
   $('detAvisos').innerHTML = avisos.map(a => `<li>${esc(a)}</li>`).join('');
   const expo = d.exposicao_s ? (d.exposicao_s >= 1 ? d.exposicao_s + ' s' : '1/' + Math.round(1 / d.exposicao_s) + ' s') : '';
@@ -713,7 +750,7 @@ async function desenharDetalhe() {
         linha('Contagem automática', `${pessoasTxt(reg.pessoas)} ${textoRegiao(reg)}` + (f.ms ? ` · contada em ${f.ms < 90000 ? Math.round(f.ms / 1000) + ' s' : (f.ms / 60000).toFixed(1).replace('.', ',') + ' min'} (${f.modo === 'webgpu' ? 'placa de vídeo' : 'processador'})` : '')),
         naPlanta && reg.tipo === 'setor' ? linha('Em toda a área de público da foto', `${pessoasTxt(somaProj(f))}, em ${plural(f.proj.idx.length, 'pedaço de quadrante', 'pedaços de quadrante')}`) : '',
         naPlanta ? linha(f.ladr ? 'Nos trechos contados da foto' : 'Na foto inteira', `${pessoasTxt(f.pessoas)} (inclui o que está fora da área de público; não entra na conta)` + (f.ladr ? ` · contados ${f.ladr.usar.split('1').length - 1} de ${f.ladr.nx * f.ladr.ny} ladrilhos, os que tocam a área de público` : '')) : '',
-        linha('Motor de contagem', f.motorV >= 2 ? `versão ${f.motorV}` + (f.escala ? ` · foto ${f.escala.fator > 1.04 ? 'reduzida ' + dec(f.escala.fator, 2) + ' vezes, para a escala padrão' : 'contada no tamanho original'} (altura ${f.escala.origem === 'foto' ? 'gravada na foto' : 'do Cadastro'}: ${int(f.escala.h)} m; ${dec(f.escala.cm || 0)} cm de chão por ponto)` : '') : 'versão antiga'),
+        linha('Motor de contagem', f.motorV >= 2 ? `versão ${f.motorV}` + (f.escala ? (f.escala.rapida ? ' · contagem rápida' : '') + ` · foto ${f.escala.fator > 1.04 ? 'reduzida ' + dec(f.escala.fator, 2) + ' vezes, para a escala ' + (f.escala.rapida ? 'da contagem rápida' : 'padrão') : 'contada no tamanho original'} (altura ${f.escala.origem === 'foto' ? 'gravada na foto' : 'do Cadastro'}: ${int(f.escala.h)} m; ${dec(f.escala.cm || 0)} cm de chão por ponto)` : '') : 'versão antiga'),
       ];
     })()),
   ].join('');
@@ -880,7 +917,7 @@ function marcarSalvo(ok) {
 }
 function desenharCadastro() {
   $('cadEmpresa').value = cfg.empresa; $('cadEvento').value = cfg.evento; $('cadContratante').value = cfg.contratante;
-  $('cadTipo').value = cfg.tipo; $('cadSozinho').checked = cfg.sozinho; $('cadAlturaRota').value = cfg.altura_rota;
+  $('cadTipo').value = cfg.tipo; $('cadSozinho').checked = cfg.sozinho; $('cadAlturaRota').value = cfg.altura_rota; $('cadRapida').checked = cfg.rapida;
   for (const k of Object.keys(LIMITES)) $('enc-' + k).value = String(cfg.encaixe[k]).replace('.', ',');
   $('cadEquipe').innerHTML = '<tr><th>Função</th><th>Nome completo</th><th>Registro ou observação (opcional)</th></tr>' + cfg.equipe.map((p, i) =>
     `<tr><td>${esc(p.funcao)}</td><td><input type="text" data-eq="${i}|nome" value="${esc(p.nome)}" aria-label="Nome: ${esc(p.funcao)}" autocomplete="off"></td>
@@ -1285,6 +1322,7 @@ $('aba-cadastro').addEventListener('input', e => {
 });
 $('cadTipo').onchange = e => { cfg.tipo = e.target.value === 'oficial' ? 'oficial' : 'teste'; mudouCadastro(); };
 $('cadSozinho').onchange = e => { cfg.sozinho = e.target.checked; mudouCadastro(); };
+$('cadRapida').onchange = e => { cfg.rapida = e.target.checked; mudouCadastro(); if (motor.estado.fase === 'pronto') motor.muda({}); };
 $('cadAlturaRota').onchange = e => { cfg.altura_rota = numero(e.target.value, [30, 150], 120); e.target.value = cfg.altura_rota; mudouCadastro(); if (motor.estado.fase === 'pronto') motor.muda({}); };
 for (const k of Object.keys(LIMITES)) $('enc-' + k).onchange = e => { cfg.encaixe[k] = numero(e.target.value, LIMITES[k], PADRAO.encaixe[k]); e.target.value = String(cfg.encaixe[k]).replace('.', ','); mudouCadastro(true); };
 $('btSalvarCad').onclick = () => marcarSalvo(salvarCfg());
@@ -1346,6 +1384,7 @@ carregarPlanta(import.meta.url).then(p => {
   const certo = p.setores.length === N_SETORES && LADOS.every(L => L.setores.every((id, k) => { const st = p.setores.find(x => x.id === id); return st && st.lado === L.id && (k === 0 || st.s_ini > p.setores.find(x => x.id === L.setores[k - 1]).s_ini); }));
   if (!certo) throw new Error('os setores da planta não batem com os do aplicativo');
   planta = p;
+  if (motor.estado.fase === 'pronto') motor.muda({});          // refaz a conta do tempo, agora com a planta
   return refazerEncaixe();
 }).catch(e => {
   planta = null;
