@@ -4,10 +4,10 @@
 import { lerFoto, distanciaKm } from './fotos.js';
 import { Motor } from './motor.js';
 import { temChave, guardarChave, testar, gravarJson, lerJson, gravarArquivos } from './publicar.js';
-import { carregarPlanta, poseDaFoto, reduzir, projetar, tracosNaFoto, rotaPorSetor, setorDoLado, ondeFica, ladrilhosDaArea, aberturaDaLente, CAMERAS } from './planta.js';
-import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor } from './rodada.js';
+import { carregarPlanta, poseDaFoto, reduzir, projetar, partesVistas, tracosNaFoto, rotaPorSetor, rotaPorTrecho, setorDoLado, ondeFica, ladrilhosDaArea, aberturaDaLente, CAMERAS } from './planta.js';
+import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.7.1';
+const VERSAO = '0.8.0';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -36,42 +36,64 @@ const dia = ms => new Date(ms).toLocaleDateString('pt-BR', { day: '2-digit', mon
 const mb = b => (b / 1048576).toLocaleString('pt-BR', { maximumFractionDigits: b < 10485760 ? 1 : 0 }) + ' MB';
 const plural = (n, um, varios) => `${int(n)} ${n === 1 ? um : varios}`;
 
-// ---------- os dois lados da avenida: um piloto e um drone em cada, com os setores de cada um (planta oficial)
+// ---------- os 18 setores da planta oficial: 10 do lado MASP e 8 do lado Alameda Santos
+const N_SETORES = 18;
 const LADOS = [
   { id: 'MASP', nome: 'Lado MASP', curto: 'MASP', drone: 'Drone 01', eq: 1, classe: 'l-masp', setores: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] },
   { id: 'Al. Santos', nome: 'Lado Alameda Santos', curto: 'Alameda Santos', drone: 'Drone 02', eq: 2, classe: 'l-santos', setores: [11, 12, 13, 14, 15, 16, 17, 18] },
 ];
-const N_SETORES = 18;
-const ladoDe = id => LADOS.find(l => l.id === id);
-const ladoDoSetor = id => (id <= 10 ? LADOS[0] : LADOS[1]);
+// ---------- como a avenida é dividida entre os dois pilotos
+// Por trecho (decisão do Márcio, 27/12): cada drone voa em cima do eixo e cobre os dois lados do trecho dele. O corte fica onde os
+// setores dos dois lados acabam juntos (Av. Prof. Otávio Mendes de um lado, Al. Casa Branca do outro): nenhum setor é partido ao meio.
+// Por lado (até a versão 0.7): um piloto em cada lado, uma foto por setor.
+const TRECHOS = [
+  { id: 'T1', nome: 'Trecho 1', curto: 'Trecho 1', ruas: 'da R. Haddock Lobo à Al. Casa Branca', drone: 'Drone 01', eq: 1, classe: 'l-trecho', setores: [1, 2, 3, 4, 5, 11, 12, 13, 14, 15] },
+  { id: 'T2', nome: 'Trecho 2', curto: 'Trecho 2', ruas: 'da Al. Casa Branca à Al. Joaquim Eugênio de Lima', drone: 'Drone 02', eq: 2, classe: 'l-trecho', setores: [6, 7, 8, 9, 10, 16, 17, 18] },
+];
+const FRONTEIRA = 737;                       // metros do começo do público em que um trecho passa para o outro
+const porTrecho = () => cfg.divisao !== 'lado';
+const grupos = () => (porTrecho() ? TRECHOS : LADOS);              // os dois pilotos, cada um com os setores dele
+const ladoDe = id => TRECHOS.find(l => l.id === id) || LADOS.find(l => l.id === id);
+const ladoDoSetor = id => (id <= 10 ? LADOS[0] : LADOS[1]);        // o lado da avenida
+const grupoDoSetor = id => grupos().find(g => g.setores.includes(id));                    // o piloto responsável
+const mapaDosGrupos = () => Object.fromEntries(grupos().flatMap(g => g.setores.map(id => [id, g.id])));
+// "Trecho 1, da R. Haddock Lobo à Al. Casa Branca" ou "Lado MASP"
+const nomeGrupo = g => g.nome + (g.ruas ? ', ' + g.ruas : '');
+// "MASP 01 a 05 e Alameda Santos 01 a 05"
+const faixaSetores = ids => LADOS.map(L => ids.filter(id => L.setores.includes(id))).filter(x => x.length).map(x => nomeSetor(x[0]) + (x.length > 1 ? ' a ' + nomeSetor(x.at(-1)).slice(-2) : '')).join(' e ');
+// A câmera de cada drone sai do modelo escrito no Cadastro: Drone 01 é o do primeiro grupo; Drone 02, o do segundo.
+const cameraDoModelo = nome => Object.keys(CAMERAS).find(k => new RegExp('mavic\\s*' + k.slice(-1), 'i').test(nome || '')) || 'mavic3';
+const cameraDoGrupo = id => CAMERAS[cameraDoModelo(cfg.aeronaves[Math.max(0, grupos().findIndex(g => g.id === id))].modelo)];
 const nomeSetor = id => (id <= 10 ? 'MASP ' + doisDig(id) : 'Alameda Santos ' + doisDig(id - 10));
+// "MASP 03, 04 · Alameda Santos 13" (o setor vai com o número dele dentro do lado)
+const listaSetores = ids => LADOS.map(L => { const x = ids.filter(id => L.setores.includes(id)).sort((a, b) => a - b); return x.length ? L.curto + ' ' + x.map(id => nomeSetor(id).slice(-2)).join(', ') : ''; }).filter(Boolean).join(' · ');
 
 // ---------- o que fica guardado neste aparelho (ajustes, cadastro e histórico; nunca as fotos)
 const PADRAO = {
   empresa: 'MKAS Drone', evento: 'Réveillon na Paulista 2026-2027 · Av. Paulista, São Paulo', contratante: '',
   tipo: 'teste',                 // 'teste' ou 'oficial': vai junto com cada rodada publicada
   sozinho: false,                // publicar sozinho quando a rodada estiver completa
-  altura_rota: 120,              // altura de voo usada na tabela de pontos
-  camera: 'mavic3',              // câmera dos drones, para a tabela de pontos e o tempo; muda sozinha com as fotos, até alguém escolher à mão
-  cameraEscolhida: false,
-  tempo_rodada: 5,               // minutos: tempo máximo combinado para contar as 18 fotos de uma rodada
+  divisao: 'trecho',             // 'trecho': cada drone cobre os dois lados do trecho dele; 'lado': um drone em cada lado, uma foto por setor
+  altura_rota: 70,               // altura de voo usada na tabela de pontos (70 m: decisão do Márcio em 27/12, abaixo dos helipontos)
+  tempo_rodada: 5,               // minutos: tempo máximo combinado para contar as fotos de uma rodada
   rapida: false,                 // contagem rápida: menos detalhe, para a rodada caber no tempo
   filtro: true,                  // filtro de presença: a contagem só vale onde o motor reconhece gente (tira sombra, telhado, brita)
   encaixe: { decolagem: 0, ao_longo: 0, atraves: 0, giro: 0, folga: 5 },
   equipe: [
     { funcao: 'Coordenador geral da operação', nome: '', obs: '' },
-    { funcao: 'Piloto de RPA · Drone 01 · lado MASP', nome: 'Miqueias', obs: '' },
-    { funcao: 'Piloto de RPA · Drone 02 · lado Alameda Santos', nome: 'Igor', obs: '' },
+    { funcao: 'Piloto de RPA · Drone 01', nome: 'Miqueias', obs: '' },             // o trecho ou o lado de cada um entra em funcoesDaDivisao
+    { funcao: 'Piloto de RPA · Drone 02', nome: 'Igor', obs: '' },
     { funcao: 'Observador de voo', nome: '', obs: '' }, { funcao: 'Observador de voo', nome: '', obs: '' },
     { funcao: 'Analista de processamento', nome: '', obs: '' }, { funcao: 'Analista de processamento', nome: '', obs: '' },
   ],
   aeronaves: [
-    { apelido: 'Drone 01', modelo: 'DJI Mavic 3 Pro', serie: '', funcao: 'principal, lado MASP' },
-    { apelido: 'Drone 02', modelo: 'DJI Mavic 3 Pro', serie: '', funcao: 'principal, lado Alameda Santos' },
+    { apelido: 'Drone 01', modelo: 'DJI Mavic 4 Pro', serie: '', funcao: 'principal' },
+    { apelido: 'Drone 02', modelo: 'DJI Mavic 2 Pro', serie: '', funcao: 'principal' },
     { apelido: 'Reserva', modelo: 'DJI Mavic 3 Pro', serie: '', funcao: 'reserva técnica, pronta no local' },
   ],
 };
 const EVENTO_ANTIGO = 'Réveillon na Paulista 2026-2027';   // texto padrão das versões até a 0.3.1
+const MODELO_ANTIGO = 'DJI Mavic 3 Pro';                   // modelo padrão dos dois drones até a versão 0.7.1 (o Márcio definiu em 27/12: Drone 01 é um Mavic 4 Pro e Drone 02 é um Mavic 2 Pro)
 const LIMITES = { decolagem: [-60, 60], ao_longo: [-60, 60], atraves: [-30, 30], giro: [-180, 180], folga: [0, 10] };
 const numero = (v, [min, max], padrao) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : padrao; };
 function ler(chave) { try { const v = JSON.parse(localStorage.getItem(chave) || 'null'); return v && typeof v === 'object' ? v : {}; } catch { return {}; } }
@@ -82,18 +104,23 @@ function arrumarCfg(c) {
   if (n.evento === EVENTO_ANTIGO) n.evento = PADRAO.evento;
   n.tipo = c.tipo === 'oficial' ? 'oficial' : 'teste';
   n.sozinho = c.sozinho === true;
-  n.altura_rota = c.v >= 5 ? numero(c.altura_rota, [30, 150], 120) : 120;        // até a versão 0.4 o padrão era 70 m, para outra rota
+  n.divisao = c.v >= 7 && c.divisao === 'lado' ? 'lado' : 'trecho';
+  n.altura_rota = c.v >= 7 ? numero(c.altura_rota, [30, 150], 70) : 70;          // até a versão 0.7 a altura era a de uma foto por setor (120 m)
   for (const k of Object.keys(LIMITES)) n.encaixe[k] = numero((c.encaixe || {})[k], LIMITES[k], PADRAO.encaixe[k]);
   n.equipe.forEach((p, i) => { const v = (c.equipe || [])[i] || {}; p.nome = String(v.nome || p.nome || ''); p.obs = String(v.obs || ''); });   // piloto sem nome gravado fica com o da escala
-  n.aeronaves.forEach((a, i) => { const v = (c.aeronaves || [])[i] || {}; if (typeof v.modelo === 'string') a.modelo = v.modelo; a.serie = String(v.serie || ''); });
+  n.aeronaves.forEach((a, i) => { const v = (c.aeronaves || [])[i] || {}; if (typeof v.modelo === 'string' && !(!(c.v >= 6) && i < 2 && v.modelo === MODELO_ANTIGO)) a.modelo = v.modelo; a.serie = String(v.serie || ''); });
   n.tempo_rodada = numero(c.tempo_rodada, [1, 60], 5);
   n.rapida = c.rapida === true;
-  n.camera = CAMERAS[c.camera] ? c.camera : PADRAO.camera; n.cameraEscolhida = c.cameraEscolhida === true;
   n.filtro = c.filtro !== false;
-  n.v = 5;
+  n.v = 7;
   return n;
 }
 const cfg = arrumarCfg(ler('central-cfg'));
+// A função de cada piloto e de cada drone diz o trecho (ou o lado) dele.
+function funcoesDaDivisao() {
+  grupos().forEach((g, i) => { const de = g.nome.toLowerCase().replace('masp', 'MASP').replace('alameda santos', 'Alameda Santos'); cfg.equipe[g.eq].funcao = `Piloto de RPA · ${g.drone} · ${de}`; cfg.aeronaves[i].funcao = 'principal, ' + de; });
+}
+funcoesDaDivisao();
 const salvarCfg = () => gravar('central-cfg', cfg);
 const nomePiloto = lado => (cfg.equipe[ladoDe(lado).eq].nome || '').trim();           // como está no cadastro (vazio, se ainda não tem)
 const piloto = lado => nomePiloto(lado) || 'piloto a cadastrar';                         // para mostrar na tela e nos relatórios
@@ -213,33 +240,44 @@ const motor = new Motor(e => {
   $('estadoTxt').textContent = e.fase === 'pronto' ? 'Motor pronto' : e.fase === 'erro' ? 'Motor com problema' : 'Ligando o motor';
 });
 
+// ---------- pontos de foto da rodada, para a altura e os drones do Cadastro
+// Por trecho: os pontos de cada drone, em cima do eixo. Por lado: um ponto no meio de cada setor.
+let memoRota = null;
+function rotaAtual(altura = cfg.altura_rota) {
+  if (!planta || !porTrecho()) return null;
+  const chave = [altura, ...grupos().map(g => cameraDoGrupo(g.id).modelo), planta.geo.versao].join('|');
+  if (!memoRota || memoRota.chave !== chave) memoRota = { chave, ...rotaPorTrecho(planta, altura, grupos().map(g => ({ id: g.id, setores: g.setores, camera: cameraDoGrupo(g.id) }))) };
+  return memoRota;
+}
+const fotosPorRodada = () => { const r = rotaAtual(); return r ? r.total : porTrecho() ? 22 : N_SETORES; };
+// Fotos imaginárias nos pontos da rota: servem para saber a cobertura e quantos ladrilhos cada foto leva.
+function posesDaRota(altura) {
+  const pose = (c, lat, lon, proa) => ({ c, pose: poseDaFoto(planta, { ...c, latitude: lat, longitude: lon, altura_rel_m: altura, camera_inclinacao: -90, camera_direcao: proa }, {}) });
+  if (porTrecho()) return rotaAtual(altura).trechos.flatMap(t => t.pontos.map(p => ({ grupo: t.id, setor: null, ...pose(cameraDoGrupo(t.id), p.lat, p.lon, p.proa) })));
+  return planta.setores.map(st => { const s = (st.s_ini + st.s_fim) / 2, [lat, lon] = planta.plantaParaGps(s, st.lado === 'MASP' ? 12.5 : -12.5); return { grupo: st.lado, setor: st.id, ...pose(cameraDoGrupo(st.lado), lat, lon, (planta.azimuteEm(planta.dDeS(s)) + 270) % 360) }; });
+}
+
 // Quanto tempo este computador leva para contar: sai da velocidade medida quando o motor liga (um ladrilho de 640 pontos)
-// e de quantos ladrilhos uma foto de 20 megapixels leva. Com a planta carregada, a conta é a de uma foto no meio de cada
-// setor, contando só os ladrilhos que tocam a área de público, como na operação.
+// e de quantos ladrilhos as fotos da rodada levam, contando só os que tocam a área de público, como na operação.
 const memoLadrilhos = new Map();
 function ladrilhosPorFoto(altura, padrao) {
-  const chave = [altura, padrao, cfg.camera, cfg.encaixe.folga, Boolean(planta), SEM_ATALHO].join('|');
+  const chave = [altura, padrao, cfg.divisao, ...grupos().map(g => cameraDoGrupo(g.id).modelo), cfg.encaixe.folga, Boolean(planta), SEM_ATALHO].join('|');
   if (memoLadrilhos.has(chave)) return memoLadrilhos.get(chave);
-  const c = CAMERAS[cfg.camera], W = c.largura, H = c.altura, gsd = altura * aberturaDaLente(c) / W;
-  let fator = Math.max(1, Math.min(3.3, padrao / gsd));
-  if (Math.abs(fator - 1) < 0.04) fator = 1;
-  let media = Math.ceil(W / fator / NUCLEO_MOTOR) * Math.ceil(H / fator / NUCLEO_MOTOR);
-  if (planta && !SEM_ATALHO) {
-    let soma = 0;
-    for (const st of planta.setores) {
-      const sm = (st.s_ini + st.s_fim) / 2, [lat, lon] = planta.plantaParaGps(sm, st.lado === 'MASP' ? 12.5 : -12.5);
-      const pose = poseDaFoto(planta, { ...c, latitude: lat, longitude: lon, altura_rel_m: altura, camera_inclinacao: -90, camera_direcao: (planta.azimuteEm(planta.dDeS(sm)) + 270) % 360 }, {});
-      soma += ladrilhosDaArea(planta, pose, W, H, fator, NUCLEO_MOTOR, cfg.encaixe.folga + SOBRA_LADRILHO).total;
-    }
-    media = soma / planta.setores.length;
+  const fatorDe = c => fatorDaFoto(c.largura, c.altura, padrao / (altura * aberturaDaLente(c) / c.largura));
+  const lista = planta && !SEM_ATALHO ? posesDaRota(altura) : grupos().map(g => ({ c: cameraDoGrupo(g.id), pose: null }));
+  let soma = 0;
+  for (const { c, pose } of lista) {
+    const fator = fatorDe(c);
+    soma += pose ? ladrilhosDaArea(planta, pose, c.largura, c.altura, fator, NUCLEO_MOTOR, cfg.encaixe.folga + SOBRA_LADRILHO).total : Math.ceil(Math.round(c.largura / fator) / NUCLEO_MOTOR) * Math.ceil(Math.round(c.altura / fator) / NUCLEO_MOTOR);
   }
+  const media = soma / lista.length;
   memoLadrilhos.set(chave, media);
   return media;
 }
 function tempoDeContagem(e, altura, padrao) {
   if (!e || !e.msLadrilho) return null;
-  const porFoto = ladrilhosPorFoto(altura, padrao) * e.msLadrilho / 1000;
-  return { porFoto, rodada: porFoto * N_SETORES / 60 };
+  const porFoto = ladrilhosPorFoto(altura, padrao) * e.msLadrilho / 1000, rota = rotaAtual(altura), n = rota ? rota.total : fotosPorRodada();
+  return { porFoto, n, rodada: porFoto * n / 60 };
 }
 const tempoTxt = seg => (seg < 90 ? `${Math.max(1, Math.round(seg))} s` : `${dec(seg / 60)} min`);
 const minTxt = m => (m < 10 ? dec(m) : String(Math.round(m)));
@@ -247,17 +285,17 @@ function textoVelocidade(e) {
   const h = cfg.altura_rota, agora = tempoDeContagem(e, h, gsdPadrao());
   if (!agora) return '';
   const cabe = agora.rodada <= cfg.tempo_rodada, outra = tempoDeContagem(e, h, cfg.rapida ? GSD_PADRAO : GSD_RAPIDA);
-  const a60 = h !== 60 ? tempoDeContagem(e, 60, gsdPadrao()) : null;
+  const a60 = h > 80 ? tempoDeContagem(e, 60, gsdPadrao()) : null;
   const ganha = outra.rodada < 0.95 * agora.rodada;             // a contagem rápida só ajuda em foto com mais detalhe que 2,7 cm por ponto (voo abaixo de uns 100 m)
   let aviso = '';
   if (!cabe) {
-    aviso = `Neste computador, contar as 18 fotos de uma rodada leva cerca de ${minTxt(agora.rodada)} minutos (${tempoTxt(agora.porFoto)} por foto do ${CAMERAS[cfg.camera].nome}, voando a ${int(h)} m${cfg.rapida ? ', já na contagem rápida' : ''}). O combinado é no máximo ${int(cfg.tempo_rodada)} minutos por rodada. `
+    aviso = `Neste computador, contar as ${agora.n} fotos de uma rodada leva cerca de ${minTxt(agora.rodada)} minutos (${tempoTxt(agora.porFoto)} por foto, voando a ${int(h)} m${cfg.rapida ? ', já na contagem rápida' : ''}). O combinado é no máximo ${int(cfg.tempo_rodada)} minutos por rodada. `
       + (!cfg.rapida && ganha && outra.rodada <= cfg.tempo_rodada ? `Com a contagem rápida ligada (aba Cadastro) a rodada leva cerca de ${minTxt(outra.rodada)} minutos.`
         : e.modo === 'wasm' ? 'Este navegador não liberou a placa de vídeo: use o Chrome ou o Edge atualizados, num computador com placa de vídeo.'
           : !cfg.rapida && ganha ? `Mesmo com a contagem rápida seriam cerca de ${minTxt(outra.rodada)} minutos.` : 'Este computador não dá conta da rodada no tempo combinado.');
   }
   $('avisoTempo').hidden = cabe; $('avisoTempo').textContent = aviso;
-  return `. Velocidade medida neste computador${cfg.rapida ? ', na contagem rápida' : ''}: cerca de ${tempoTxt(agora.porFoto)} por foto e ${minTxt(agora.rodada)} min para as 18 fotos de uma rodada, voando a ${int(h)} m`
+  return `. Velocidade medida neste computador${cfg.rapida ? ', na contagem rápida' : ''}: cerca de ${tempoTxt(agora.porFoto)} por foto e ${minTxt(agora.rodada)} min para as ${agora.n} fotos de uma rodada, voando a ${int(h)} m`
     + (cabe ? ` (cabe nos ${int(cfg.tempo_rodada)} minutos)` : '') + (a60 ? `; voando a 60 m, ${tempoTxt(a60.porFoto)} por foto e ${minTxt(a60.rodada)} min por rodada` : '') + '.'
     + (cfg.rapida ? ` Na contagem completa: ${minTxt(outra.rodada)} min por rodada.` : cabe || !ganha ? '' : ` Na contagem rápida: ${minTxt(outra.rodada)} min por rodada.`);
 }
@@ -297,7 +335,7 @@ function carga(e) {
 }
 
 // ---------- encaixe da foto na planta
-const assinatura = () => { const e = cfg.encaixe; return ['p2', planta ? planta.geo.versao : '', e.decolagem, e.ao_longo, e.atraves, e.giro, e.folga].join('|'); };   // p2: projeção com a conta de geometria (int)
+const assinatura = () => { const e = cfg.encaixe; return ['p3', planta ? planta.geo.versao : '', e.decolagem, e.ao_longo, e.atraves, e.giro, e.folga].join('|'); };   // p3: projeção no plano das cabeças, com a conta de geometria (int)
 function situar(f) {                           // posição da foto na planta, pelos dados gravados nela
   f.pose = null; f.semLugar = '';
   if (!planta) { f.semLugar = 'a planta ainda não foi carregada'; return null; }
@@ -336,6 +374,22 @@ function textoLugar(f) {
 
 // ---------- escala da foto e contagem de cada foto
 // O motor conta com a pessoa num tamanho padrão. A escala vem da altura e da lente gravadas na foto; sem elas, da altura do Cadastro.
+// Por quanto a foto é reduzida antes de contar: até a pessoa ficar no tamanho padrão (alvo), nunca ampliada.
+// Se reduzir até 5% a mais tira uma fileira ou coluna inteira de ladrilhos, reduz: a foto do Mavic 4 Pro a 70 m passa de 70 ladrilhos
+// para 54 com 1,5% a menos de detalhe. Só em foto grande, de drone.
+function fatorDaFoto(W, H, alvo) {
+  let fator = Math.max(1, Math.min(3.3, alvo));
+  if (Math.abs(fator - 1) < 0.04) fator = 1;
+  if (W * H < 12e6) return fator;
+  const lados = f => [Math.ceil(Math.round(W / f) / NUCLEO_MOTOR), Math.ceil(Math.round(H / f) / NUCLEO_MOTOR)], [nx, ny] = lados(fator);
+  let melhor = fator, menos = nx * ny;
+  for (const f of [W / (NUCLEO_MOTOR * (nx - 1)), H / (NUCLEO_MOTOR * (ny - 1))].sort((a, b) => a - b)) {
+    if (!Number.isFinite(f) || f <= fator || f > 1.05 * Math.max(1, alvo)) continue;
+    const [a, b] = lados(f);
+    if (a * b < menos) { menos = a * b; melhor = f; }
+  }
+  return melhor;
+}
 function escalaDaFoto(f) {
   const d = f.d, lado = Math.max(d.largura || 0, d.altura || 0);
   if (!lado) return { fator: 1, gsd: 0, h: 0, origem: 'sem dados' };
@@ -344,28 +398,34 @@ function escalaDaFoto(f) {
   const gsd = h * aberturaDaLente(d) / lado;
   // fator: por quanto a foto é reduzida antes de contar. Foto com mais detalhe que o padrão (voo baixo, lente fechada) é reduzida.
   // Foto com menos detalhe (voo alto, cópia reduzida) é contada como está: ampliar triplicaria o tempo de contagem. Ela sai com aviso.
-  const alvo = gsdPadrao() / gsd;
-  let fator = Math.max(1, Math.min(3.3, alvo));
-  if (Math.abs(fator - 1) < 0.04) fator = 1;
+  const alvo = gsdPadrao() / gsd, fator = fatorDaFoto(d.largura || 0, d.altura || 0, alvo);
   return { fator, alvo, gsd, h, origem: daFoto ? 'foto' : 'cadastro', rapida: Boolean(cfg.rapida) };
 }
 // Na avenida, o número da foto é o do setor dela (os pedaços do setor que a foto mede); a foto "a mais" mostra o que ela vê
-// da área de público; fora da planta, vale a foto inteira. É nessa mesma região que entra a correção manual.
+// da área de público; fora da planta, vale a foto inteira. Na divisão por trecho a foto mede todos os setores que alcança, dos dois
+// lados: o número dela é o de toda a área de público que aparece nela. É nessa mesma região que entra a correção manual (por trecho,
+// a correção também pode ser de um setor só dentro da foto).
 const temManual = f => Boolean(f.manual) && typeof f.manual.valor === 'number';
 const somaProj = f => f.proj.cab.reduce((a, b) => a + b, 0);
-function regiaoDaFoto(f) {
+const pelaPlanta = f => Boolean(planta && f.pose && f.proj && porTrecho());        // foto na avenida, na divisão por trecho
+function regiaoDaFoto(f, alvo = null) {
+  if (pelaPlanta(f)) return { tipo: alvo ? 'setor' : 'publico', setor: alvo, ...autoNoSetor(planta, f.proj, alvo) };
   if (planta && f.pose && f.proj) return f.setor ? { tipo: 'setor', setor: f.setor, ...autoNoSetor(planta, f.proj, f.setor) } : { tipo: 'publico', setor: null, pessoas: somaProj(f), partes: f.proj.idx.length };
   return { tipo: 'foto', setor: f.setor || null, pessoas: f.pessoas, partes: 1 };
 }
+// A região em que a correção guardada vale (sem correção: a região da foto).
+const regiaoDaCorrecao = f => regiaoDaFoto(f, temManual(f) && f.manual.regiao === 'setor' ? f.manual.setor : null);
 const textoRegiao = reg => (reg.tipo === 'setor' ? `no setor ${nomeSetor(reg.setor)}, nesta foto` : reg.tipo === 'publico' ? 'na área de público desta foto' : 'na foto inteira');
 const autoDaFoto = f => (f.situacao === 'contada' ? regiaoDaFoto(f).pessoas : null);
-// A correção vale enquanto a foto responde pelo mesmo setor para o qual o número foi digitado (e alcança esse setor).
+const autoDaCorrecao = f => (f.situacao === 'contada' ? regiaoDaCorrecao(f).pessoas : null);
+// A correção vale enquanto a foto responde pela mesma região para a qual o número foi digitado (e alcança essa região).
 function manualVale(f) {
   if (!temManual(f) || f.descartada || f.situacao !== 'contada') return false;
+  if (pelaPlanta(f)) return (f.manual.regiao === 'publico' || f.manual.regiao === 'setor') && regiaoDaCorrecao(f).partes > 0;
   if (planta && f.pose && f.proj) return Boolean(f.setor) && f.manual.setor === f.setor && autoNoSetor(planta, f.proj, f.setor).partes > 0;
   return f.manual.regiao === 'foto';
 }
-const oficial = f => (manualVale(f) ? f.manual.valor : autoDaFoto(f));
+const oficial = f => (!manualVale(f) ? autoDaFoto(f) : pelaPlanta(f) ? autoDaFoto(f) - autoDaCorrecao(f) + f.manual.valor : f.manual.valor);
 const pessoasTxt = n => `${int(n)} ${Math.round(n) === 1 ? 'pessoa' : 'pessoas'}`;
 
 // ---------- aeronaves, rodadas e setores
@@ -387,10 +447,16 @@ function nomeDrone(chave) {
   if (a) return a.apelido;
   return temSerie(chave) ? 'Série ' + chave : 'Sem série (' + chave.slice(7) + ')';
 }
-function ladoPeloCadastro(chave) {             // Drone 01 cobre o lado MASP; Drone 02, o lado Alameda Santos
-  if (deTeste(chave)) return parseInt(chave.replace(/\D/g, ''), 10) === 2 ? 'Al. Santos' : 'MASP';
+// Drone sem o número de série no cadastro: os dois são de modelos diferentes, e o modelo da câmera diz qual é (Mavic 4 Pro ou Mavic 2 Pro).
+// Só vale quando um único drone do cadastro tem esse modelo e ainda está sem série.
+function ladoPeloModelo(f) {
+  const k = cameraDe(f.d), com = k ? cfg.aeronaves.map((a, i) => [a, i]).filter(([a]) => new RegExp('mavic\\s*' + k.slice(-1), 'i').test(a.modelo || '')) : [];
+  return com.length === 1 && com[0][1] < 2 && (!com[0][0].serie.trim() || !temSerie(chaveDrone(f))) ? grupos()[com[0][1]].id : null;
+}
+function ladoPeloCadastro(chave) {             // Drone 01 é o do primeiro piloto (Trecho 1, ou lado MASP); Drone 02, o do segundo
+  if (deTeste(chave)) return grupos()[parseInt(chave.replace(/\D/g, ''), 10) === 2 ? 1 : 0].id;
   const i = cfg.aeronaves.findIndex(a => igual(a.serie, chave));
-  return i === 0 ? 'MASP' : i === 1 ? 'Al. Santos' : null;
+  return i === 0 || i === 1 ? grupos()[i].id : null;
 }
 const lente = d => d.focal_35mm ? `${Math.round(d.focal_35mm)} mm` : (d.lente || 'não informada');
 const rodadaDe = f => (f && rodadas.find(r => r.fotos.includes(f))) || null;
@@ -412,67 +478,26 @@ function organizar() {
   const semHora = fotos.filter(f => !f.anulada && tempo(f) === null);
   if (semHora.length) rodadas.push({ ini: null, fim: null, fotos: semHora, drones: new Set() });
   for (const r of rodadas) {
-    for (const f of r.fotos) { f.setor = null; f.lado = null; f.extra = false; }
+    for (const f of r.fotos) { f.setor = null; f.lado = null; f.extra = false; f.setores = null; f.sobra = false; }
     const validas = r.fotos.filter(f => !f.descartada);
-    // De que lado é cada foto. Drone 01 é do lado MASP e Drone 02 do lado Alameda Santos (cadastro); só muda se a foto
-    // foi tirada claramente em cima do outro lado. Drone fora do cadastro, ou a reserva: vale o lado em que ele voou (GPS).
-    const porDrone = new Map();
-    for (const f of validas) { const k = chaveDrone(f); if (!porDrone.has(k)) porDrone.set(k, []); porDrone.get(k).push(f); }
-    const ladoMedio = new Map();
-    for (const [chave, lista] of porDrone) {
-      const ts = lista.filter(f => f.pose).map(f => f.pose.t), m = ts.length ? ts.reduce((a, b) => a + b, 0) / ts.length : 0;
-      ladoMedio.set(chave, Math.abs(m) >= 4 ? (m > 0 ? 'MASP' : 'Al. Santos') : null);
-    }
-    const ladoDaFoto = f => {
-      const chave = chaveDrone(f), cad = ladoPeloCadastro(chave), medio = ladoMedio.get(chave);
-      if (!f.pose) return cad || medio;
-      const gps = f.pose.t >= 0 ? 'MASP' : 'Al. Santos';
-      if (cad) return gps !== cad && Math.abs(f.pose.t) >= 8 ? gps : cad;
-      return Math.abs(f.pose.t) >= 4 ? gps : (medio || gps);
-    };
-    const vaga = new Map();                      // setor -> a foto que vale por ele
+    r.vaga = new Map();                          // setor -> a foto que vale por ele inteiro (por trecho, só a foto sem lugar na planta)
     r.semSetor = [];
-    // 1. fotos colocadas à mão num setor (a contagem de uma foto com GPS continua entrando na planta pelo lugar dela)
-    for (const f of validas.filter(f => f.setorManual)) {
-      if (vaga.has(f.setorManual)) { r.semSetor.push(f); continue; }
-      vaga.set(f.setorManual, f); f.setor = f.setorManual; f.lado = ladoDoSetor(f.setorManual).id;
-    }
-    // 2. fotos com GPS na avenida: cada uma no setor do lado do seu piloto em que caiu; se duas caírem no mesmo, vale a mais centrada
-    const comLugar = validas.filter(f => !f.setorManual && f.pose);
-    for (const f of comLugar) f.lado = ladoDaFoto(f);
-    const alvo = f => setorDoLado(planta, f.lado, f.pose.s), meio = st => (st.s_ini + st.s_fim) / 2;
-    const corrigida = f => (temManual(f) && f.manual.setor === alvo(f).id ? 1 : 0);          // a foto corrigida à mão não perde a vaga para outra mais centrada
-    for (const f of [...comLugar].sort((a, b) => corrigida(b) - corrigida(a) || Math.abs(a.pose.s - meio(alvo(a))) - Math.abs(b.pose.s - meio(alvo(b))))) {
-      const st = alvo(f);
-      if (!vaga.has(st.id)) { vaga.set(st.id, f); f.setor = st.id; } else f.extra = true;          // a mais: continua na conta pela planta
-    }
-    // 3. fotos sem GPS na avenida. No teste entram pela ordem nos setores livres; na operação oficial, só à mão.
-    const soltas = validas.filter(f => !f.setorManual && !f.pose).sort((a, b) => (tempo(a) ?? 0) - (tempo(b) ?? 0) || a.id - b.id);
-    for (const f of soltas) {
-      const l = ladoDaFoto(f);
-      const livres = cfg.tipo === 'teste' && r.ini !== null ? (l ? ladoDe(l).setores : [...LADOS[0].setores, ...LADOS[1].setores]).filter(id => !vaga.has(id)) : [];
-      if (livres.length) { vaga.set(livres[0], f); f.setor = livres[0]; f.lado = ladoDoSetor(livres[0]).id; } else r.semSetor.push(f);
-    }
-    r.vaga = vaga;
+    if (porTrecho()) porTrechoNaRodada(r, validas); else porLadoNaRodada(r, validas);
     r.contadas = validas.filter(f => f.situacao === 'contada');
-    r.aContar = validas.filter(f => f.situacao !== 'contada' && f.situacao !== 'erro' && f.situacao !== 'sem-arquivo').length;
+    r.aContar = validas.filter(f => !f.sobra && f.situacao !== 'contada' && f.situacao !== 'erro' && f.situacao !== 'sem-arquivo').length;
     r.pessoas = r.contadas.reduce((s, f) => s + (oficial(f) || 0), 0);
     r.extras = validas.filter(f => f.extra).length;
     r.titulo = r.ini === null ? 'Fotos sem horário gravado' : `Rodada das ${hora(r.ini)} · ${dia(r.ini)}`;
-    // Público pela planta (método de Jacobs): cada pedaço de quadrante usa uma foto só, e só entra o setor que tem a foto dele.
-    // Foto sem GPS na avenida vale pelo setor inteiro.
-    const naPlanta = r.contadas.filter(f => f.pose && f.proj && f.lado);
-    const inteiras = [...vaga].filter(([, f]) => f.situacao === 'contada' && !f.pose).map(([id, f]) => ({ id: f.id, setor: id, pessoas: oficial(f) }));
-    r.calc = planta && r.ini !== null && (naPlanta.length || inteiras.length) ? calcular(planta, naPlanta.map(f => ({ id: f.id, s: f.pose.s, t: f.pose.t, lado: f.lado, setor: f.setor, proj: f.proj, manual: manualVale(f) ? f.manual.valor : undefined })), CONFIG, inteiras, { soComFoto: true }) : null;
-    r.corrigidas = [...vaga].filter(([, f]) => manualVale(f)).map(([id, f]) => ({ setor: id, foto: f }));     // setores com a contagem corrigida à mão
-    r.lados = LADOS.map(L => {
-      const vagas = L.setores.map(id => vaga.get(id) || null);
+    calcularRodada(r);
+    r.lados = grupos().map(L => {                // um bloco por piloto, com os setores dele
       const chaves = [...new Set(validas.filter(f => f.lado === L.id).map(chaveDrone))];
+      const estados = L.setores.map(id => estadoSetor(r, id));
       return {
-        ...L, vagas, chaves, drones: chaves.filter(k => k !== 'sem-dados').map(nomeDrone),
-        medidos: vagas.filter(f => f && f.situacao === 'contada').length,
-        pendentes: L.setores.filter(id => !vaga.has(id)),
+        ...L, vagas: L.setores.map(id => r.vaga.get(id) || null), estados, chaves, drones: chaves.filter(k => k !== 'sem-dados').map(nomeDrone),
+        medidos: estados.filter(e => e.medido).length,
+        pendentes: estados.filter(e => e.pendente).map(e => e.id),
         sub: r.calc ? subtotal(r.calc.resumo, L.setores) : null,
+        semPonto: porTrecho() ? pontosSemFoto(r, L.id) : [],
       };
     });
     r.pendentes = r.lados.flatMap(L => L.pendentes);
@@ -482,8 +507,128 @@ function organizar() {
   }
   ligarRegistro();
 }
-// "Miqueias: MASP 07, MASP 09 · Igor: Alameda Santos 03"
-const textoPendentes = r => r.lados.filter(L => L.pendentes.length).map(L => `${piloto(L.id)}: ${L.pendentes.map(nomeSetor).join(', ')}`).join(' · ');
+
+// Fotos sem GPS na avenida. As postas à mão valem pelo setor inteiro. No teste, as outras entram pela ordem nos setores livres do
+// piloto; na operação oficial, só à mão.
+function encaixarSoltas(r, soltas, ladoDaFoto, pelaOrdem) {
+  for (const f of soltas.filter(f => f.setorManual)) {
+    if (r.vaga.has(f.setorManual)) { r.semSetor.push(f); continue; }
+    r.vaga.set(f.setorManual, f); f.setor = f.setorManual; f.lado = grupoDoSetor(f.setorManual).id;
+  }
+  for (const f of soltas.filter(f => !f.setorManual).sort((a, b) => (tempo(a) ?? 0) - (tempo(b) ?? 0) || a.id - b.id)) {
+    const l = ladoDaFoto(f);
+    const livres = pelaOrdem && cfg.tipo === 'teste' && r.ini !== null ? (l ? ladoDe(l).setores : grupos().flatMap(g => g.setores)).filter(id => !r.vaga.has(id)) : [];
+    if (livres.length) { r.vaga.set(livres[0], f); f.setor = livres[0]; f.lado = grupoDoSetor(livres[0]).id; } else r.semSetor.push(f);
+  }
+}
+
+// Divisão por trecho. Cada foto é do piloto dono do drone (série no cadastro ou, sem série, o modelo da câmera); a reserva, ou um drone
+// que não dá para reconhecer: vale o trecho em que voou.
+// A foto mede todos os setores que alcança, dos dois lados da avenida.
+function porTrechoNaRodada(r, validas) {
+  const grupoDaFoto = f => ladoPeloCadastro(chaveDrone(f)) || ladoPeloModelo(f) || (f.pose ? TRECHOS[f.pose.s < FRONTEIRA ? 0 : 1].id : null);
+  const naAvenida = validas.filter(f => f.pose);
+  for (const f of naAvenida) f.lado = grupoDaFoto(f);
+  // Fotos tiradas de poucos em poucos metros: só são contadas as que fazem falta. Se uma delas sai da conta ou não conta, a de sobra entra sozinha.
+  const uteis = naAvenida.filter(f => (f.situacao === 'contada' ? f.proj : f.situacao !== 'erro' && f.situacao !== 'sem-arquivo'));
+  const sobra = fotosDeSobra(uteis.map(f => ({ id: f.id, d: planta.dDeS(f.pose.s), largura: f.pose.largura_m, fixa: f.situacao === 'contada' || f.situacao === 'contando' || temManual(f) || Boolean(f.substitui) || Boolean(f.pedida) || (f.quandoManual !== undefined && f.quandoManual !== null), vista: f.situacao === 'contada' ? f.proj : vistaDe(f) })));
+  for (const f of uteis) f.sobra = sobra.has(f.id);
+  encaixarSoltas(r, validas.filter(f => !f.pose), grupoDaFoto, !naAvenida.length);
+}
+
+// Divisão por lado: um piloto em cada lado da avenida, uma foto por setor.
+function porLadoNaRodada(r, validas) {
+  // De que lado é cada foto. Drone 01 é do lado MASP e Drone 02 do lado Alameda Santos (cadastro); só muda se a foto
+  // foi tirada claramente em cima do outro lado. Drone fora do cadastro, ou a reserva: vale o lado em que ele voou (GPS).
+  const porDrone = new Map(), vaga = r.vaga;
+  for (const f of validas) { const k = chaveDrone(f); if (!porDrone.has(k)) porDrone.set(k, []); porDrone.get(k).push(f); }
+  const ladoMedio = new Map();
+  for (const [chave, lista] of porDrone) {
+    const ts = lista.filter(f => f.pose).map(f => f.pose.t), m = ts.length ? ts.reduce((a, b) => a + b, 0) / ts.length : 0;
+    ladoMedio.set(chave, Math.abs(m) >= 4 ? (m > 0 ? 'MASP' : 'Al. Santos') : null);
+  }
+  const ladoDaFoto = f => {
+    const chave = chaveDrone(f), cad = ladoPeloCadastro(chave), medio = ladoMedio.get(chave);
+    if (!f.pose) return cad || medio;
+    const gps = f.pose.t >= 0 ? 'MASP' : 'Al. Santos';
+    if (cad) return gps !== cad && Math.abs(f.pose.t) >= 8 ? gps : cad;
+    return Math.abs(f.pose.t) >= 4 ? gps : (medio || gps);
+  };
+  // 1. fotos colocadas à mão num setor (a contagem de uma foto com GPS continua entrando na planta pelo lugar dela)
+  for (const f of validas.filter(f => f.setorManual && f.pose)) {
+    if (vaga.has(f.setorManual)) { r.semSetor.push(f); continue; }
+    vaga.set(f.setorManual, f); f.setor = f.setorManual; f.lado = ladoDoSetor(f.setorManual).id;
+  }
+  // 2. fotos com GPS na avenida: cada uma no setor do lado do seu piloto em que caiu; se duas caírem no mesmo, vale a mais centrada
+  const comLugar = validas.filter(f => !f.setorManual && f.pose), tomados = new Set(validas.filter(f => f.setorManual && !f.pose).map(f => f.setorManual));
+  for (const f of comLugar) f.lado = ladoDaFoto(f);
+  const alvo = f => setorDoLado(planta, f.lado, f.pose.s), meio = st => (st.s_ini + st.s_fim) / 2;
+  const corrigida = f => (temManual(f) && f.manual.setor === alvo(f).id ? 1 : 0);          // a foto corrigida à mão não perde a vaga para outra mais centrada
+  for (const f of [...comLugar].sort((a, b) => corrigida(b) - corrigida(a) || Math.abs(a.pose.s - meio(alvo(a))) - Math.abs(b.pose.s - meio(alvo(b))))) {
+    const st = alvo(f);
+    if (!vaga.has(st.id) && !tomados.has(st.id)) { vaga.set(st.id, f); f.setor = st.id; } else f.extra = true;          // a mais: continua na conta pela planta
+  }
+  // 3. fotos sem GPS na avenida
+  encaixarSoltas(r, validas.filter(f => !f.pose), ladoDaFoto, true);
+}
+
+// Público pela planta (método de Jacobs): cada pedaço de quadrante usa uma foto só. Foto sem GPS na avenida vale pelo setor inteiro.
+function calcularRodada(r) {
+  const inteiras = [...r.vaga].filter(([, f]) => f.situacao === 'contada' && !f.pose).map(([id, f]) => ({ id: f.id, setor: id, pessoas: oficial(f) }));
+  const naPlanta = r.contadas.filter(f => f.pose && f.proj && f.lado), trecho = porTrecho(), OP = trecho ? { grupoDoSetor: mapaDosGrupos() } : { soComFoto: true };
+  const paraConta = (f, proj, manual) => ({ id: f.id, s: f.pose.s, t: f.pose.t, lado: f.lado, setor: trecho ? null : f.setor, proj, ...(manual && manualVale(f) ? { manual: f.manual.valor, ...(trecho ? { manualSetor: f.manual.setor || null } : {}) } : {}) });
+  const conta = manual => calcular(planta, naPlanta.map(f => paraConta(f, f.proj, manual)), CONFIG, inteiras, OP);
+  r.calc = planta && r.ini !== null && (naPlanta.length || inteiras.length) ? conta(true) : null;
+  // setores com a contagem corrigida à mão
+  r.corrigidas = trecho ? r.contadas.filter(manualVale).map(f => ({ setor: f.pose ? f.manual.setor || null : f.setor, foto: f })) : [...r.vaga].filter(([, f]) => manualVale(f)).map(([id, f]) => ({ setor: id, foto: f }));
+  if (!trecho) return;
+  // por trecho: que foto responde por cada setor, já antes da contagem (só pela geometria), e quanto dele vai ficar medido
+  const naAvenida = r.fotos.filter(f => !f.descartada && !f.sobra && f.pose && f.lado);
+  r.plano = naAvenida.length ? calcular(planta, naAvenida.map(f => paraConta(f, f.situacao === 'contada' && f.proj ? f.proj : vistaDe(f), true)), CONFIG, [], OP) : null;
+  r.auto = r.calc && r.corrigidas.some(c => c.foto.pose) ? conta(false) : null;          // a mesma rodada sem as correções: o número automático de cada setor
+  r.areas = new Map();                           // setor -> [[foto, área medida por ela]], da maior para a menor
+  if (r.plano) {
+    const porId = new Map(naAvenida.map(f => [f.id, f])), soma = new Map();
+    r.plano.medidas.forEach((m, i) => { if (!m.medido) return; const k = m.setor + '|' + r.plano.dono[i].id; soma.set(k, (soma.get(k) || 0) + m.area); });
+    for (const [k, area] of soma) { const [id, idf] = k.split('|').map(Number); if (!r.areas.has(id)) r.areas.set(id, []); r.areas.get(id).push([porId.get(idf), area]); }
+    for (const lista of r.areas.values()) lista.sort((a, b) => b[1] - a[1]);
+    for (const f of naAvenida) f.setores = [...r.areas].filter(([, l]) => l.some(([x]) => x === f)).map(([id]) => id).sort((a, b) => a - b);
+  }
+}
+const vistaDe = f => (f.vista && f.vista.pose === f.pose ? f.vista.partes : (f.vista = { pose: f.pose, partes: partesVistas(planta, f.pose) }).partes);
+
+// A situação de um setor na rodada.
+// Por lado: medido quando a foto dele foi contada; pendente quando não tem foto.
+// Por trecho: medido com 90% ou mais da área medida; medido em parte (e pendente) abaixo disso; sem foto, quando nenhuma o alcança.
+const AREA_MEDIDA = 0.9, AREA_VISTA = 0.05;
+function estadoSetor(r, id) {
+  const f = r.vaga.get(id) || null, cob = r.calc ? r.calc.resumo.setores[id].cobertura : 0;
+  if (!porTrecho() || f) {
+    const contada = Boolean(f && f.situacao === 'contada');
+    return { id, fotos: f ? [f] : [], contadas: contada ? 1 : 0, cob, prevista: f ? 1 : 0, inteira: Boolean(r.calc && r.calc.inteiras.has(id)), medido: contada, pendente: !f, parcial: false, contando: Boolean(f && !contada) };
+  }
+  const lista = r.areas.get(id) || [], total = r.plano ? r.plano.resumo.setores[id].area_total : 1, fs = lista.filter(([, a]) => a >= 0.02 * total).map(([x]) => x);
+  const prevista = r.plano ? r.plano.resumo.setores[id].cobertura : 0, contadas = fs.filter(x => x.situacao === 'contada').length;
+  const contando = prevista >= AREA_VISTA && fs.some(x => x.situacao !== 'contada' && x.situacao !== 'erro' && x.situacao !== 'sem-arquivo');
+  const falta = Math.min(prevista, contando ? prevista : cob) < AREA_MEDIDA;                 // já dá para saber pela geometria, antes de contar
+  return { id, fotos: fs, contadas, cob, prevista, inteira: false, medido: !contando && cob >= AREA_MEDIDA, pendente: falta, parcial: falta && (contando ? prevista : cob) >= AREA_VISTA, contando };
+}
+// Os pontos da rota de um piloto que ficaram sem foto: menos da metade do pedaço de avenida deles aparece nas fotos da rodada.
+function pontosSemFoto(r, grupo) {
+  const rota = r.plano ? rotaAtual() : null, tr = rota && rota.trechos.find(x => x.id === grupo);
+  if (!tr) return [];
+  const meus = new Set(ladoDe(grupo).setores);
+  return tr.pontos.filter(p => {
+    let area = 0, vista = 0;
+    r.plano.medidas.forEach((m, i) => { const q = planta.partes[i]; if (!meus.has(q.setor) || q.s < p.de || q.s >= p.ate) return; area += q.area; if (m.medido) vista += q.area; });
+    return area > 0 && vista < 0.5 * area;
+  });
+}
+// "Miqueias: MASP 07, MASP 09 · Igor: Alameda Santos 03 (62% medido)"
+const nomePendente = (r, id) => { const e = porTrecho() ? estadoSetor(r, id) : null; return nomeSetor(id) + (e && e.parcial ? ` (só ${pct(e.contando ? e.prevista : e.cob)} da área)` : ''); };
+const textoPendentes = r => r.lados.filter(L => L.pendentes.length).map(L => `${piloto(L.id)}: ${L.pendentes.map(id => nomePendente(r, id)).join(', ')}`).join(' · ');
+// "Miqueias: ponto 5 (MASP 02 e 03, Alameda Santos 12 e 13)"
+const textoPontos = r => r.lados.filter(L => L.semPonto.length).map(L => `${piloto(L.id)}: ${L.semPonto.length === ladoDe(L.id).setores.length || L.semPonto.length > 6 ? plural(L.semPonto.length, 'ponto', 'pontos') + ' da rota' : L.semPonto.map(p => `ponto ${p.n} (${listaSetores(p.setores)})`).join(', ')}`).join('; ');
 
 // ---------- registro das rodadas: versões do relatório, trocas de foto e reinícios
 const JANELA_REFAZER = 60 * 60000;             // depois de reiniciar uma rodada, as fotos importadas na hora seguinte refazem essa rodada
@@ -515,8 +660,8 @@ function ligarRegistro() {
 function retrato(r) {
   const t = r.calc ? r.calc.resumo.total : null;
   const setores = medicoesDa(r).map(m => {
-    const f = r.vaga.get(m.setor) || null, v = r.calc ? r.calc.resumo.setores[m.setor] : null, tem = v && v.area_medida > 0;
-    return { s: m.setor, arq: m.arq, selo: f && f.d.sha256 ? f.d.sha256.slice(0, 12) : '', sit: m.situacao, p: tem ? Math.round(v.central) : null, ...(m.manual ? { man: m.manual.valor, auto: m.manual.auto, org: m.manual.origem } : {}) };
+    const fs = estadoSetor(r, m.setor).fotos, v = r.calc ? r.calc.resumo.setores[m.setor] : null, tem = v && v.area_medida > 0;
+    return { s: m.setor, arq: m.arq, selo: fs.map(f => (f.d.sha256 ? f.d.sha256.slice(0, 12) : '')).filter(Boolean).sort().join('+'), sit: m.situacao, p: tem ? Math.round(v.central) : null, ...(m.manual ? { man: m.manual.valor, auto: m.manual.auto, org: m.manual.origem } : {}) };
   });
   return { total: t ? Math.round(t.central) : null, min: t ? Math.round(t.minimo) : null, max: t ? Math.round(t.maximo) : null, medidos: r.medidos, completa: r.completa, setores };
 }
@@ -531,7 +676,10 @@ function mudancas(antes, agora, e) {
     if ((a.selo || a.arq || '') !== (b.selo || b.arq || '')) {
       if (!a.arq) L.push(`${nome}: entrou a foto ${b.arq} (${pes(b)}); antes estava pendente`);
       else if (!b.arq) L.push(`${nome}: ficou pendente (a foto ${a.arq}, com ${pes(a)}, saiu da conta)`);
-      else L.push(`${nome}: foto trocada, de ${a.arq} (${pes(a)}) para ${b.arq} (${pes(b)})`);
+      else if (/, /.test(a.arq + b.arq)) {        // setor medido por mais de uma foto: diz qual saiu e qual entrou
+        const antesF = a.arq.split(', '), agoraF = b.arq.split(', '), saiu = antesF.filter(x => !agoraF.includes(x)), entrou = agoraF.filter(x => !antesF.includes(x));
+        L.push(`${nome}: ${[saiu.length ? 'saiu ' + saiu.join(', ') : '', entrou.length ? 'entrou ' + entrou.join(', ') : ''].filter(Boolean).join(' e ') || 'mudou a foto que mede o setor'}; de ${pes(a)} para ${pes(b)}`);
+      } else L.push(`${nome}: foto trocada, de ${a.arq} (${pes(a)}) para ${b.arq} (${pes(b)})`);
     } else if (a.man !== b.man) {
       if (a.man === undefined) L.push(`${nome}: contagem corrigida à mão para ${int(b.man)} (a automática dava ${int(b.auto)}; origem: ${b.org})`);
       else if (b.man === undefined) L.push(`${nome}: restaurada a contagem automática, ${pes(b)} (a correção era ${int(a.man)})`);
@@ -560,22 +708,24 @@ function estadoRelatorio(r) {
   return { n: ult.n, quando: ult.quando, e, mudou: !r.calc || r.aContar > 0 || marcaDe(retrato(r)) !== ult.marca };
 }
 
-// Trocar a foto de um setor: a foto antiga sai da conta e fica no histórico, marcada como substituída; a nova entra no mesmo
-// setor e na mesma rodada. As outras fotos e contagens da rodada não mudam.
+// Trocar uma foto: a antiga sai da conta e fica no histórico, marcada como substituída; a nova entra na mesma rodada, no mesmo
+// setor (por lado) ou no lugar que o GPS dela disser (por trecho). As outras fotos e contagens da rodada não mudam.
 let trocaAlvo = null;
 function pedirTroca(antiga) {
   const r = antiga && rodadaDe(antiga);
-  if (!r || !antiga.setor) return;
-  trocaAlvo = { setor: antiga.setor, quando: tempo(antiga) ?? r.ini, troca: antiga };
+  if (!r || (!antiga.setor && !antiga.pose)) return;
+  trocaAlvo = { setor: antiga.setor, onde: ondeVale(antiga), quando: tempo(antiga) ?? r.ini, troca: antiga };
   $('entTroca').click();
 }
+// Os setores pelos quais a foto responde, em palavras: "MASP 03" ou "MASP 03, 04 · Alameda Santos 13".
+const ondeVale = f => (f.setor ? nomeSetor(f.setor) : f.setores && f.setores.length ? listaSetores(f.setores) : '');
 // Reiniciar a rodada: todas as fotos dela saem da conta (ficam no histórico, como anuladas) e as correções manuais são desfeitas.
 // As fotos importadas em seguida refazem a rodada, e o relatório sai como versão revisada.
 function reiniciarRodada(r) {
   if (!r || r.ini === null) return '';
   const e = regDe(r, true), agora = Date.now(), vivas = r.fotos.filter(f => !f.anulada), total = r.calc ? Math.round(r.calc.resumo.total.central) : null;
   for (const f of vivas) {
-    if (temManual(f)) f.correcoes.push({ acao: 'restaurada', quando: agora, setor: f.manual.setor || null, anterior: f.manual.valor, auto: Math.round(autoDaFoto(f) || 0), origem: 'rodada reiniciada' });
+    if (temManual(f)) f.correcoes.push({ acao: 'restaurada', quando: agora, setor: f.manual.setor || null, anterior: f.manual.valor, auto: Math.round(autoDaCorrecao(f) || 0), origem: 'rodada reiniciada' });
     f.anulada = { quando: agora, reg: e.id, descartada: Boolean(f.descartada), manual: f.manual || null };
     f.manual = null; f.descartada = true;
   }
@@ -620,13 +770,14 @@ async function importar(lista, origem, destino) {
     escolhidas: todos.length, novas: 0, repetidas: 0, reabertas: 0, ignoradas: todos.length - arqs.length, semDados: 0, bytes: 0, fim: null,
   };
   const refaz = destino ? null : refazendo();    // rodada reiniciada há pouco: estas fotos refazem essa rodada
-  const antiga = destino && destino.troca ? destino.troca : null, lidas = []; let trocada = null, mesma = false;
+  const antiga = destino && destino.troca ? destino.troca : null; let trocada = null, mesma = false;
+  // foto escolhida à mão: por lado, vale pelo setor escolhido; por trecho, a que tem GPS na avenida entra no lugar dela, e só a que não tem vale pelo setor
+  const setorParaPor = f => (porTrecho() && situar(f) ? null : destino.setor || null);
   for (const [i, a] of arqs.entries()) {
     carga({ titulo: 'Lendo o cartão', feito: i, total: arqs.length, detalhe: `Foto ${i + 1} de ${arqs.length}: ${a.name}` });
     let d = null;
     try { d = await lerFoto(a); } catch { /* arquivo ilegível: conta como ignorado */ }
     if (!d) { lote.ignoradas++; continue; }
-    lidas.push(d);
     const ja = d.sha256 && fotos.find(f => f.d.sha256 === d.sha256);
     if (ja) {
       if (d.quando !== null && ja.d.data_hora === d.data_hora && ja.d.quando !== d.quando) { ja.d.quando = d.quando; ja.d.fuso = d.fuso; }      // importada antes da versão 0.7.1, sem o fuso do drone
@@ -634,7 +785,7 @@ async function importar(lista, origem, destino) {
       if (fechada) { ja.arq = a; if (ja.situacao === 'sem-arquivo') ja.situacao = CELULAR ? 'espera' : 'fila'; }
       if (antiga) {                                // troca de foto por uma que já estava no histórico: ela passa a valer por este setor
         if (ja === antiga) { mesma = true; lote.repetidas++; continue; }
-        ja.anulada = null; ja.descartada = false; ja.troca = null; ja.setorManual = destino.setor; ja.quandoManual = destino.quando; trocada = ja; lote.reabertas++;
+        ja.anulada = null; ja.descartada = false; ja.troca = null; ja.setorManual = setorParaPor(ja); ja.quandoManual = destino.quando; trocada = ja; lote.reabertas++;
       } else if (ja.anulada) {                     // era de uma rodada reiniciada: volta para a conta, sem a correção manual antiga
         ja.anulada = null; ja.descartada = false; ja.troca = null; ja.substitui = null; ja.setorManual = null;          // volta como foto nova: sem o setor nem a rodada em que tinha sido posta à mão
         if (ja.d.quando !== null) ja.quandoManual = undefined;
@@ -648,7 +799,11 @@ async function importar(lista, origem, destino) {
       if (km > 1.5) d.avisos.push(`foto tirada a ${km < 10 ? km.toFixed(1).replace('.', ',') : Math.round(km)} km da Av. Paulista: fora da planta do evento`);
     }
     if (refaz) f.refaz = refaz;
-    if (destino) { f.setorManual = destino.setor; f.quandoManual = destino.quando; d.avisos.push((antiga ? 'entrou no lugar de ' + antiga.d.arquivo + ', no setor ' : 'colocada à mão no setor ') + nomeSetor(destino.setor)); if (antiga) trocada = f; }
+    if (destino) {
+      f.setorManual = setorParaPor(f); f.quandoManual = destino.quando;
+      d.avisos.push(antiga ? 'entrou no lugar de ' + antiga.d.arquivo + (f.setorManual ? ', no setor ' + nomeSetor(f.setorManual) : destino.onde ? ' (' + destino.onde + ')' : '') : f.setorManual ? 'colocada à mão no setor ' + nomeSetor(f.setorManual) : 'escolhida à mão para completar o setor ' + nomeSetor(destino.setor) + '; entrou na planta pelo GPS dela');
+      if (antiga) trocada = f;
+    }
     else if (d.quando === null && cfg.tipo === 'teste') { f.quandoManual = lote.quando; d.avisos.push('sem data e hora gravadas: no teste vale a hora em que foi importada'); }
     if (!d.tem_dados) lote.semDados++;
     lote.bytes += a.size; lote.novas++;
@@ -660,7 +815,7 @@ async function importar(lista, origem, destino) {
     const agora = Date.now(), rr = rodadaDe(antiga);
     antiga.descartada = true; antiga.troca = { quando: agora, por: trocada.d.arquivo, porId: trocada.id };
     trocada.substitui = { arquivo: antiga.d.arquivo, id: antiga.id, quando: agora };
-    evento(regDe(rr, true), 'troca', `${nomeSetor(destino.setor)}: foto ${antiga.d.arquivo} trocada por ${trocada.d.arquivo} às ${horaSeg(agora)}`);
+    evento(regDe(rr, true), 'troca', `${destino.setor ? nomeSetor(destino.setor) : destino.onde}: foto ${antiga.d.arquivo} trocada por ${trocada.d.arquivo} às ${horaSeg(agora)}`);
     if (selecionada && selecionada !== trocada && !semBanco) selecionada.red = null;
     selecionada = trocada; corrAberta = false;            // a foto que entrou fica selecionada, para acompanhar a contagem dela
   }
@@ -671,25 +826,17 @@ async function importar(lista, origem, destino) {
   if (lote.reabertas) resumo.push(plural(lote.reabertas, 'já estava no histórico', 'já estavam no histórico'));
   if (lote.semDados) resumo.push(plural(lote.semDados, 'sem dados do drone', 'sem dados do drone'));
   lote.resumo = resumo.join(', ');
-  if (antiga) lote.resumo = mesma ? 'a foto escolhida é a mesma que já vale pelo setor: nada mudou' : trocada ? `foto do setor ${nomeSetor(destino.setor)} trocada: saiu ${antiga.d.arquivo}, entrou ${trocada.d.arquivo}` : lote.resumo;
+  if (antiga) lote.resumo = mesma ? 'a foto escolhida é a mesma que já está na rodada: nada mudou' : trocada ? `${destino.setor ? 'foto do setor ' + nomeSetor(destino.setor) + ' trocada' : 'foto trocada (' + destino.onde + ')'}: saiu ${antiga.d.arquivo}, entrou ${trocada.d.arquivo}` : lote.resumo;
   $('fotosSub').textContent = lote.resumo + '. Toque numa foto para ver os dados dela.';
-  seguirCamera(lidas);
   salvarHist(); organizar(); desenhar(); desenharDetalhe(); desenharCadastroAchadas(); fazerMiniaturas();
-  const paraContar = fotos.some(f => f.situacao === 'fila' && !f.descartada && f.arq);
+  const paraContar = naFila().length > 0;
   if (!paraContar) {
     lote.fim = lote.fim || Date.now(); salvarHist(); desenharCartoes();
     carga({ titulo: CELULAR ? 'Cartão lido' : 'Cartão carregado', feito: 1, total: 1, fim: true, detalhe: `Cartão ${lote.id}: ${lote.resumo}.` + (CELULAR ? ' Toque numa foto para contar.' : '') });
   } else processarFila();
 }
 
-// A câmera da tabela de pontos e do tempo de contagem segue a das fotos importadas, até alguém escolher à mão no Cadastro.
-const cameraDe = d => Object.keys(CAMERAS).find(k => (d.modelo || '').toUpperCase() === CAMERAS[k].modelo.toUpperCase()) || '';
-function seguirCamera(lidas) {
-  const achou = lidas.map(cameraDe).filter(Boolean).pop();
-  if (!achou || achou === cfg.camera || cfg.cameraEscolhida) return;
-  cfg.camera = achou; salvarCfg(); $('cadCamera').value = achou; desenharRota();
-  if (motor.estado.fase === 'pronto') motor.muda({});
-}
+const cameraDe = d => Object.keys(CAMERAS).find(k => (d.modelo || '').toUpperCase() === CAMERAS[k].modelo.toUpperCase()) || '';          // a câmera que tirou a foto
 
 async function fazerMiniaturas() {
   for (const f of fotos) {
@@ -705,7 +852,7 @@ async function fazerMiniaturas() {
   }
 }
 
-const naFila = () => fotos.filter(f => f.situacao === 'fila' && !f.descartada && f.arq);
+const naFila = () => fotos.filter(f => f.situacao === 'fila' && !f.descartada && !f.sobra && f.arq);
 const megas = f => (f.d.largura * f.d.altura) / 1e6 || 12;
 
 function mostrarCorrida(f) {
@@ -754,7 +901,7 @@ async function processarFila() {
         // a correção manual da foto, se houver, continua valendo: contar de novo só troca o número automático
         Object.assign(f, { pessoas: r.soma, semFiltro: typeof r.semFiltro === 'number' ? r.semFiltro : r.soma, filtro: Boolean(r.filtro), red: noBanco && selecionada !== f ? null : red, ms: performance.now() - t0, modo: r.modo, situacao: 'contada', andamento: 1,
           ladr: parte ? { nx: L.nx, ny: L.ny, usar: Array.from(L.usar).join('') } : null,
-          motorV: r.v || MOTOR_V, escala: { fator: Math.round(r.fator * 1000) / 1000, alvo: Math.round(escala.alvo * 1000) / 1000, h: Math.round(escala.h), cm: Math.round(escala.gsd * 1000) / 10, origem: escala.origem, ...(escala.rapida ? { rapida: true } : {}) }, marcas: r.pts ? r.pts.length / 3 : 0 });
+          motorV: r.v || MOTOR_V, escala: { fator: Math.round(r.fator * 1e6) / 1e6, alvo: Math.round(escala.alvo * 1000) / 1000, h: Math.round(escala.h), cm: Math.round(escala.gsd * 1000) / 10, origem: escala.origem, ...(escala.rapida ? { rapida: true } : {}) }, marcas: r.pts ? r.pts.length / 3 : 0 });
         await encaixar(f, red);
         corrida.mp += megas(f); corrida.ms += f.ms; corrida.pessoas += f.pessoas; corrida.manuais += temManual(f) ? 1 : 0;
       } catch (e) {
@@ -762,7 +909,7 @@ async function processarFila() {
       }
       corrida.feitas++;
       for (const l of lotes) {
-        if (!l.fim && fotos.filter(x => x.lote === l.id).every(x => x.situacao === 'contada' || x.situacao === 'erro' || x.descartada)) l.fim = Date.now();
+        if (!l.fim && fotos.filter(x => x.lote === l.id).every(x => x.situacao === 'contada' || x.situacao === 'erro' || x.descartada || x.sobra)) l.fim = Date.now();
       }
       salvarHist(); organizar(); desenhar();
       if (selecionada === f) desenharDetalhe();
@@ -784,6 +931,7 @@ async function processarFila() {
 function textoSituacao(f) {
   if (f.anulada) return ['—', 'anulada'];
   if (f.descartada) return ['—', f.troca ? 'trocada' : 'descartada'];
+  if (f.sobra) return ['—', 'de sobra'];
   if (f.situacao === 'contada') return [int(oficial(f)), manualVale(f) ? 'manual' : 'pessoas'];
   if (f.situacao === 'contando') return [Math.round(100 * f.andamento) + '%', f.falta > 20000 ? `faltam ${Math.ceil(f.falta / 60000)} min` : 'contando'];
   if (f.situacao === 'erro') return ['!', 'não contou'];
@@ -802,7 +950,7 @@ function atualizarAndamento(f) {
 
 function textoAlerta(a) {
   if (a.tipo === 'quadrantes') return `${nomeSetor(a.setor)}: ${plural(a.n, 'quadrante', 'quadrantes')} com 4 ou mais pessoas por m² (pior: ${a.pior}, com ${dec(a.dens_max)})`;
-  return `${nomeSetor(a.setor)}: ${pct(a.ocupacao)} da lotação`;
+  return `${nomeSetor(a.setor)}: ${pct(a.ocupacao)} da lotação${a.ocupacao >= 1 ? '. Pela planta, o acesso fecha e a via vira saída de emergência' : ''}`;
 }
 // No link de resultados vale a última revisão publicada da rodada; sem revisão, a publicação original (que nunca muda).
 const vigente = p => (p && Array.isArray(p.revisoes) && p.revisoes.length ? p.revisoes.at(-1) : p);
@@ -825,12 +973,13 @@ function estadoPublicacao(r) {
   if (r.aContar) return { texto: `Aguardando a contagem de ${plural(r.aContar, 'foto', 'fotos')}.` };
   if (!ligada) return { texto: 'Para publicar, ligue a chave de acesso no Cadastro.' };
   if (publicando) return { texto: 'Publicando' };
-  return { pode: true, texto: r.pendentes.length ? `Rodada parcial: ${plural(r.pendentes.length, 'setor pendente', 'setores pendentes')}. O que não foi fotografado sai como "sem medição".` : 'Rodada completa: os 18 setores têm foto.' };
+  return { pode: true, texto: r.pendentes.length ? `Rodada parcial: ${plural(r.pendentes.length, 'setor pendente', 'setores pendentes')}. O que não foi fotografado sai como "sem medição".` : porTrecho() ? 'Rodada completa: os 18 setores estão medidos.' : 'Rodada completa: os 18 setores têm foto.' };
 }
 
 // Um setor na tela: nome, público e hora da medição.
 function celulaSetor(r, ri, id, f) {
   const nome = nomeSetor(id);
+  if (porTrecho() && !f) return celulaDoTrecho(r, ri, id, nome);
   if (!f) return `<button type="button" class="st falta" data-setor="${ri}|${id}" aria-label="${nome}: pendente. Escolher a foto à mão"><small>${nome}</small><b>pendente</b><span>escolher a foto</span></button>`;
   const contada = f.situacao === 'contada', v = r.calc ? r.calc.resumo.setores[id] : null;
   if (!contada) { const [a, b] = textoSituacao(f); return `<button type="button" class="st ${f.situacao === 'contando' ? 'indo' : ''}" data-abrir="${f.id}" data-setor-foto="${f.id}" aria-label="${nome}"><small>${nome}</small><b>${a}</b><span>${b}</span></button>`; }
@@ -841,14 +990,32 @@ function celulaSetor(r, ri, id, f) {
   return `<button type="button" class="st ${parcial && v.cobertura < 0.9 ? 'parcial' : 'ok'}${man ? ' man' : ''}" data-abrir="${f.id}" data-setor-foto="${f.id}" aria-label="${nome}${man ? ': contagem corrigida manualmente' : ''}"><small>${nome}</small><b>${v ? (man ? int(v.central) : cem(v.central)) : int(oficial(f))}</b><span>${notas}</span></button>`;
 }
 
+// Por trecho: o setor é medido por todas as fotos que o alcançam. Tocar nele abre a foto que mede a maior parte.
+function celulaDoTrecho(r, ri, id, nome) {
+  const e = estadoSetor(r, id), v = r.calc ? r.calc.resumo.setores[id] : null, f = e.fotos[0];
+  if (!f || (e.pendente && !e.parcial)) return `<button type="button" class="st falta" data-setor="${ri}|${id}" aria-label="${nome}: pendente. Escolher a foto à mão"><small>${nome}</small><b>pendente</b><span>sem foto</span></button>`;
+  const horas = e.fotos.map(horaFoto).filter(h => h !== null), quando = horas.length ? hora(Math.min(...horas)) : 'sem hora', man = corrigidasNoSetor(r, id).length > 0;
+  if (e.contando) return `<button type="button" class="st indo" data-abrir="${f.id}" aria-label="${nome}: contando"><small>${nome}</small><b>${e.contadas} de ${e.fotos.length}</b><span>${e.fotos.length === 1 ? 'foto contada' : 'fotos contadas'}${e.parcial ? ` · só ${pct(e.prevista)} da área` : ''}</span></button>`;
+  const notas = [man ? 'manual' : '', quando, e.cob < 0.995 ? `${pct(e.cob)} da área` : plural(e.fotos.length, 'foto', 'fotos')].filter(Boolean).join(' · ');
+  return `<button type="button" class="st ${e.pendente ? 'parcial' : 'ok'}${man ? ' man' : ''}" data-abrir="${f.id}" aria-label="${nome}${man ? ': contagem corrigida manualmente' : ''}"><small>${nome}</small><b>${v ? (man ? int(v.central) : cem(v.central)) : '—'}</b><span>${notas}</span></button>`;
+}
+// Os setores de um piloto. Por trecho, separados pelos dois lados da avenida.
+function gradeSetores(r, ri, L) {
+  if (!porTrecho()) return `<div class="setores">${L.setores.map((id, k) => celulaSetor(r, ri, id, L.vagas[k])).join('')}</div>`;
+  return LADOS.map(lado => { const ids = L.setores.filter(id => lado.setores.includes(id)); return `<div class="meia ${lado.classe}"><span class="meia-nome">${lado.nome}</span><div class="setores">${ids.map(id => celulaSetor(r, ri, id, r.vaga.get(id) || null)).join('')}</div></div>`; }).join('');
+}
+
 function desenhar() {
   $('cabEmpresa').textContent = cfg.empresa || 'MKAS Drone';
   $('cabEvento').textContent = cfg.evento || '';
   $('cabTipo').textContent = cfg.tipo === 'oficial' ? 'operação oficial' : 'operação de teste';
-  $('pontosTxt').textContent = `${piloto('MASP')}: 10 setores do lado MASP · ${piloto('Al. Santos')}: 8 setores do lado Alameda Santos`;
+  const tr = porTrecho(), rota = rotaAtual(), nFotos = fotosPorRodada();
+  $('pontosTxt').textContent = grupos().map(g => `${piloto(g.id)}: ${tr ? faixaSetores(g.setores) : `${g.setores.length} setores do lado ${g.curto}`}`).join(' · ');
+  $('tRotaSub').textContent = (tr ? `Cada rodada junta as fotos tiradas em sequência pelos dois drones: ${rota ? rota.trechos.map(x => `${x.pontos.length} do ${ladoDe(x.id).drone}`).join(' e ') : nFotos}. Cada drone cobre os dois lados da avenida no trecho dele, e cada setor é medido por todas as fotos que o alcançam.` : 'Cada rodada junta as fotos tiradas em sequência, uma por setor: 10 do lado MASP (Drone 01) e 8 do lado Alameda Santos (Drone 02).')
+    + ` O público sai pela planta do evento, sem contar ninguém duas vezes, e o total é a soma dos dois pilotos. Setor verde: medido. Setor tracejado: pendente; toque nele para escolher a foto à mão.`;
   $('resetCx').hidden = cfg.tipo !== 'teste';
   const caixa = $('rodadas');
-  if (!fotos.length) caixa.innerHTML = '<p class="vazio">Nenhuma foto importada ainda. Cada rodada completa tem 18 fotos: 10 do lado MASP e 8 do lado Alameda Santos.</p>';
+  if (!fotos.length) caixa.innerHTML = `<p class="vazio">Nenhuma foto importada ainda. ${tr ? `Cada rodada completa tem ${nFotos} fotos, voando a ${int(cfg.altura_rota)} m: ${rota ? rota.trechos.map(x => `${x.pontos.length} do ${piloto(x.id)}`).join(' e ') : 'dos dois drones'}.` : 'Cada rodada completa tem 18 fotos: 10 do lado MASP e 8 do lado Alameda Santos.'}</p>`;
   else caixa.innerHTML = rodadas.map((r, ri) => {
     if (r.ini === null) return `<div class="rodada"><div class="rodada-cab"><h3>${r.titulo}</h3><div class="total"><b>${int(r.pessoas)}</b> pessoas nas fotos contadas</div></div><div class="nota">Estas fotos não têm data e hora gravadas e ficam fora das rodadas: ${r.fotos.map(f => `<button type="button" class="bt" data-abrir="${f.id}">${esc(f.d.arquivo)}</button>`).join(' ')}</div></div>`;
     let numero, extra = '';
@@ -866,17 +1033,19 @@ function desenhar() {
     const blocos = r.lados.map(L => {
       const fora = L.chaves.filter(k => temSerie(k) && !cadastrada(k) && !deTeste(k)), livres = cfg.aeronaves.filter(a => !a.serie.trim());
       return `<div class="lado ${L.classe}">
-        <div class="lado-cab"><span class="lado-nome"><b>${esc(piloto(L.id))}</b> · ${esc(L.drones.join(', ') || L.drone)} · ${L.nome}</span>
+        <div class="lado-cab"><span class="lado-nome"><b>${esc(piloto(L.id))}</b> · ${esc(L.drones.join(', ') || L.drone)} · ${nomeGrupo(L)}</span>
           <span class="selo ${L.medidos === L.setores.length ? 's-ok' : 's-falta'}">${L.medidos} de ${L.setores.length} setores</span>
           ${L.sub ? `<span class="lado-sub">Subtotal <b>${cem(L.sub.central)}</b> pessoas</span>` : ''}
           ${fora.map(k => `<span class="nota">Série ${esc(k)} fora do cadastro. Ela é:</span>` + livres.map(a => `<button type="button" class="bt" data-cadastrar="${esc(k)}|${esc(a.apelido)}">${esc(a.apelido)}</button>`).join('')).join('')}</div>
         <div class="prog" role="img" aria-label="${L.medidos} de ${L.setores.length} setores medidos"><i style="width:${(100 * L.medidos / L.setores.length).toFixed(0)}%"></i></div>
-        <div class="setores">${L.setores.map((id, k) => celulaSetor(r, ri, id, L.vagas[k])).join('')}</div></div>`;
+        ${gradeSetores(r, ri, L)}</div>`;
     }).join('');
     const avisos = [];
-    if (r.pendentes.length) avisos.push(`<div class="pend"><b>${plural(r.pendentes.length, 'setor pendente', 'setores pendentes')}.</b> ${esc(textoPendentes(r))}. Toque no setor para escolher a foto.</div>`);
+    if (r.pendentes.length) avisos.push(`<div class="pend"><b>${plural(r.pendentes.length, 'setor pendente', 'setores pendentes')}.</b> ${esc(textoPendentes(r))}. ${tr && textoPontos(r) ? `Falta foto nos pontos da rota: ${esc(textoPontos(r))}. ` : ''}Toque no setor para escolher a foto.</div>`);
     if (r.semSetor.length) avisos.push(`<div class="pend"><b>${plural(r.semSetor.length, 'foto sem setor', 'fotos sem setor')}</b> (sem GPS na avenida). Abra a foto e escolha o setor dela: ` + r.semSetor.map(f => `<button type="button" class="bt" data-abrir="${f.id}">${esc(f.d.arquivo)}</button>`).join(' ') + '</div>');
     if (r.extras) avisos.push(`<div class="nota">${plural(r.extras, 'foto a mais', 'fotos a mais')} no mesmo setor: ${r.extras === 1 ? 'ajuda' : 'ajudam'} a completar a área, sem contar ninguém duas vezes.</div>`);
+    const nSobra = r.fotos.filter(f => f.sobra).length;
+    if (nSobra) avisos.push(`<div class="nota">${plural(nSobra, 'foto de sobra não foi contada', 'fotos de sobra não foram contadas')}, para não gastar tempo: as vizinhas já mostram inteiro tudo o que ${nSobra === 1 ? 'ela mostra' : 'elas mostram'}. Se uma foto contada for descartada, a de sobra entra sozinha no lugar dela.</div>`);
     return `<div class="rodada" data-rodada="${ri}"><div class="rodada-cab"><h3>${r.titulo}</h3>${numero}</div>${extra}${acoes}${blocos}${avisos.join('')}</div>`;
   }).map((html, ri) => [rodadas[ri].ini, html]).sort((a, b) => (a[0] === null) - (b[0] === null) || b[0] - a[0]).map(x => x[1]).join('');     // a mais nova em cima
   // rodadas reiniciadas à espera das fotos novas
@@ -887,7 +1056,7 @@ function desenhar() {
   if (!fotos.length) lista.innerHTML = '<p class="vazio">As fotos aparecem aqui assim que você importar.</p>';
   else lista.innerHTML = [...fotos].sort((a, b) => Boolean(a.anulada) - Boolean(b.anulada)).map(f => {
     const [a, b] = textoSituacao(f);
-    const onde = (f.anulada ? 'anulada: rodada reiniciada' : f.descartada ? (f.troca ? 'substituída por ' + f.troca.por : 'descartada') : f.setor ? `${nomeSetor(f.setor)} · ${piloto(f.lado)}` : f.extra ? `a mais · ${piloto(f.lado)}` : 'sem setor') + (manualVale(f) ? ' · corrigida à mão' : '') + (f.substitui && !f.descartada ? ' · foto trocada' : '');
+    const onde = (f.anulada ? 'anulada: rodada reiniciada' : f.descartada ? (f.troca ? 'substituída por ' + f.troca.por : 'descartada') : f.sobra ? `as vizinhas já cobrem este pedaço · ${piloto(f.lado)}` : ondeVale(f) ? `${ondeVale(f)} · ${piloto(f.lado)}` : f.extra ? `a mais · ${piloto(f.lado)}` : f.pose && f.lado ? `coberta pelas vizinhas · ${piloto(f.lado)}` : 'sem setor') + (manualVale(f) ? ' · corrigida à mão' : '') + (f.substitui && !f.descartada ? ' · foto trocada' : '');
     const quando = horaFoto(f) !== null ? ` · ${hora(horaFoto(f))}` : '';
     const al = f.situacao === 'erro' ? 'não contou: ' + f.erro : f.d.avisos[0] || '';
     return `<button type="button" class="foto${selecionada === f ? ' sel' : ''}${manualVale(f) ? ' man' : ''}${f.anulada ? ' anulada' : ''}" data-foto="${f.id}" data-abrir="${f.id}">
@@ -912,21 +1081,23 @@ async function desenharDetalhe() {
   $('btCalor').hidden = !f || f.situacao !== 'contada'; $('btGrade').hidden = !f || !f.pose; $('btDescartar').hidden = !f; $('palco').hidden = !f || !f.arq;
   $('btPontos').hidden = !f || f.situacao !== 'contada' || !(f.motorV >= 2); $('palcoLegenda').hidden = true;
   desenharCorrecao();
-  if (!f) $('btTrocar').hidden = true;
-  $('detSetor').hidden = !f || f.descartada || tempo(f) === null;
+  if (!f) { $('btTrocar').hidden = true; $('btContarSobra').hidden = true; }
+  $('detSetor').hidden = !f || f.descartada || tempo(f) === null || (porTrecho() && Boolean(f.pose));       // por trecho, a foto com GPS na avenida entra no lugar dela
   if (!f) { $('detSub').textContent = 'Escolha uma foto na lista.'; $('detAvisos').innerHTML = ''; $('detDados').innerHTML = ''; return; }
   const d = f.d;
   $('btDescartar').textContent = f.descartada ? 'Voltar a usar esta foto' : 'Descartar esta foto';
-  $('btTrocar').hidden = f.descartada || !f.setor || !rodadaDe(f);
+  $('btContarSobra').hidden = !f.sobra || !f.arq;
+  $('btTrocar').hidden = f.descartada || f.sobra || (!f.setor && !(porTrecho() && f.pose)) || !rodadaDe(f); $('btTrocar').textContent = porTrecho() ? 'Trocar esta foto' : 'Trocar a foto deste setor';
   $('detSub').textContent = d.arquivo + (f.situacao === 'contada' ? ` · ${pessoasTxt(oficial(f))}` + (manualVale(f) ? ' (corrigida à mão)' : '') : '');
   if (!$('detSetor').hidden) {                     // o operador pode dizer de que setor a foto é (obrigatório para foto sem GPS na operação oficial)
     $('detSetorTxt').textContent = f.pose ? 'Esta foto vale por qual setor?' : 'Esta foto não tem GPS na avenida. Ela vale por qual setor?';
     $('selSetor').innerHTML = `<option value="">${f.pose ? 'Automático, pelo GPS' : cfg.tipo === 'teste' ? 'Automático, pela ordem (só no teste)' : 'Sem setor'}</option>` +
-      LADOS.map(L => `<optgroup label="${esc(piloto(L.id))} · ${L.nome}">${L.setores.map(id => `<option value="${id}"${f.setorManual === id ? ' selected' : ''}>${nomeSetor(id)}</option>`).join('')}</optgroup>`).join('');
+      grupos().map(L => `<optgroup label="${esc(piloto(L.id))} · ${L.nome}">${L.setores.map(id => `<option value="${id}"${f.setorManual === id ? ' selected' : ''}>${nomeSetor(id)}</option>`).join('')}</optgroup>`).join('');
   }
   const avisos = [...d.avisos];
   if (f.substitui) avisos.unshift(`Entrou no lugar de ${f.substitui.arquivo}, às ${horaSeg(f.substitui.quando)} de ${dia(f.substitui.quando)}. A foto antiga ficou no histórico, fora da conta.`);
   if (f.troca && f.descartada) avisos.unshift(`Substituída por ${f.troca.por}, às ${horaSeg(f.troca.quando)} de ${dia(f.troca.quando)}: esta foto ficou só no histórico, fora da conta.`);
+  if (f.sobra) avisos.unshift('Esta foto não foi contada para não gastar tempo: as vizinhas já mostram inteiro tudo o que ela mostra. Para contar mesmo assim, toque em "Contar esta foto assim mesmo".');
   if (f.anulada) avisos.unshift(`A rodada desta foto foi reiniciada às ${horaSeg(f.anulada.quando)} de ${dia(f.anulada.quando)}: a foto ficou só no histórico, fora da conta. Para usá-la de novo, toque em "Voltar a usar esta foto".`);
   if (!f.arq) avisos.unshift('O arquivo desta foto não está aberto agora. Os dados e a contagem ficaram guardados; para ver a imagem, importe a foto de novo.');
   if (f.situacao === 'contada' && f.pose && f.semMapa) avisos.unshift('A contagem desta foto precisa ser refeita para entrar na planta (o encaixe mudou, ou o mapa dela não está mais guardado): toque em "Contar esta foto de novo"' + (f.arq ? '.' : ', depois de importar a foto de novo.'));
@@ -942,8 +1113,8 @@ async function desenharDetalhe() {
   const chave = chaveDrone(f);
   const direcao = d.camera_direcao ?? d.voo_direcao ?? null;
   $('detDados').innerHTML = [
-    linha('Setor', f.anulada ? 'anulada: rodada reiniciada' : f.descartada ? (f.troca ? 'substituída por ' + f.troca.por : 'descartada') : f.setor ? nomeSetor(f.setor) : f.extra ? 'a mais: outra foto, mais centrada, vale por este setor' : '', 'sem setor'),
-    linha('Piloto', f.lado ? `${piloto(f.lado)} · ${ladoDe(f.lado).nome}` : '', 'sem lado definido'),
+    linha(porTrecho() && f.pose ? 'Setores que esta foto mede' : 'Setor', f.anulada ? 'anulada: rodada reiniciada' : f.descartada ? (f.troca ? 'substituída por ' + f.troca.por : 'descartada') : ondeVale(f) || (f.extra ? 'a mais: outra foto, mais centrada, vale por este setor' : porTrecho() && f.pose ? 'nenhum: outras fotos cobrem melhor este pedaço' : ''), 'sem setor'),
+    linha('Piloto', f.lado ? `${piloto(f.lado)} · ${nomeGrupo(ladoDe(f.lado))}` : '', porTrecho() ? 'sem trecho definido' : 'sem lado definido'),
     linha('Aeronave', chave === 'sem-dados' ? '' : nomeDrone(chave) + (temSerie(chave) && !cadastrada(chave) && !deTeste(chave) ? ' (fora do cadastro)' : '')),
     linha('Série da aeronave', d.serie_aeronave),
     linha('Série da câmera', d.serie_camera),
@@ -961,9 +1132,10 @@ async function desenharDetalhe() {
     linha('Selo do arquivo', d.sha256 ? d.sha256.slice(0, 16) + '…' : ''),
     linha('Cartão baixado', f.lote ? 'Cartão ' + f.lote : ''),
     ...(f.situacao !== 'contada' ? [] : (() => {
-      const reg = regiaoDaFoto(f), naPlanta = reg.tipo !== 'foto';
+      const reg = regiaoDaFoto(f), naPlanta = reg.tipo !== 'foto', rr = rodadaDe(f), uso = pelaPlanta(f) && rr && rr.calc ? rr.calc.porFoto.get(f.id) : null;
       return [
-        manualVale(f) ? linha('Contagem que vale', `${pessoasTxt(f.manual.valor)} ${textoRegiao(reg)} (corrigida à mão)`) : '',
+        manualVale(f) ? linha('Contagem que vale', `${pessoasTxt(f.manual.valor)} ${textoRegiao(regiaoDaCorrecao(f))} (corrigida à mão)`) : '',
+        uso ? linha('Entra na conta da rodada', uso.partes ? `${pessoasTxt(uso.cabecas)}, em ${plural(uso.partes, 'pedaço de quadrante', 'pedaços de quadrante')}. O resto do que ela vê é medido pelas fotos vizinhas` : 'nada: as fotos vizinhas veem melhor este pedaço') : '',
         linha('Contagem automática', `${pessoasTxt(reg.pessoas)} ${textoRegiao(reg)}` + (f.ms ? ` · contada em ${f.ms < 90000 ? Math.round(f.ms / 1000) + ' s' : (f.ms / 60000).toFixed(1).replace('.', ',') + ' min'} (${f.modo === 'webgpu' ? 'placa de vídeo' : 'processador'})` : '')),
         naPlanta && reg.tipo === 'setor' ? linha('Em toda a área de público da foto', `${pessoasTxt(somaProj(f))}, em ${plural(f.proj.idx.length, 'pedaço de quadrante', 'pedaços de quadrante')}`) : '',
         naPlanta ? linha(f.ladr ? 'Nos trechos contados da foto' : 'Na foto inteira', `${pessoasTxt(f.pessoas)} (inclui o que está fora da área de público; não entra na conta)` + (f.ladr ? ` · contados ${f.ladr.usar.split('1').length - 1} de ${f.ladr.nx * f.ladr.ny} ladrilhos, os que tocam a área de público` : '')) : '',
@@ -1045,29 +1217,33 @@ async function desenharDetalhe() {
 }
 
 // ---------- correção manual da contagem de uma foto
-// O operador digita o número certo para a região da foto (o setor dela, ou a foto inteira se ela está fora da planta).
-// O número digitado passa a valer na conta; o automático, a hora e a origem ficam guardados com a foto.
+// O operador digita o número certo para a região da foto: o setor dela; por trecho, toda a área de público que aparece nela ou um setor
+// só; a foto inteira, se ela está fora da planta. O número digitado passa a valer na conta; o automático, a hora e a origem ficam
+// guardados com a foto.
+const alvoDoForm = f => (pelaPlanta(f) ? parseInt($('corrRegiao').value, 10) || null : null);          // por trecho: null = toda a área de público
+const setoresNaFoto = f => (pelaPlanta(f) ? TODOS_SETORES.filter(id => autoNoSetor(planta, f.proj, id).partes > 0) : []);
+const ondeCorrecao = c => (c.setor ? 'no setor ' + nomeSetor(c.setor) : c.regiao === 'publico' ? 'na área de público da foto' : 'na foto inteira');
 function desenharCorrecao() {
   const f = selecionada, cx = $('detCorr');
   cx.hidden = !f || f.situacao !== 'contada' || f.descartada;
   $('btCorrigirTopo').hidden = true;
   if (cx.hidden) { corrAberta = false; return; }
-  const reg = regiaoDaFoto(f), vale = manualVale(f), onde = textoRegiao(reg);
-  const pode = reg.tipo === 'foto' || (reg.tipo === 'setor' && reg.partes > 0);
+  const trecho = pelaPlanta(f), reg = regiaoDaCorrecao(f), vale = manualVale(f), onde = textoRegiao(reg);
+  const pode = reg.tipo === 'foto' || ((reg.tipo === 'setor' || trecho) && reg.partes > 0);
   cx.classList.toggle('man', vale);
   let txt = `Contagem automática: ${pessoasTxt(reg.pessoas)} ${onde}.`;
   if (vale) {
     const m = f.manual;
     txt = `Vale o número corrigido: ${pessoasTxt(m.valor)} ${onde}. Corrigido às ${horaSeg(m.quando)} de ${dia(m.quando)} · origem: ${m.origem}${m.obs ? ' (' + m.obs + ')' : ''}. A contagem automática dá ${int(reg.pessoas)}` + (Math.round(m.auto) !== Math.round(reg.pessoas) ? ` (dava ${int(m.auto)} quando a correção foi salva).` : '.');
   } else if (temManual(f)) {
-    txt += ` Há uma correção guardada (${int(f.manual.valor)}, feita para ${f.manual.setor ? 'o setor ' + nomeSetor(f.manual.setor) : 'a foto inteira'}) que não está valendo, porque ${!f.setor ? 'a foto não responde por nenhum setor' : f.manual.setor !== f.setor ? 'a foto agora vale por outro setor' : 'a foto não alcança o setor'}. Salve a correção de novo ou restaure a automática.`;
+    txt += ` Há uma correção guardada (${int(f.manual.valor)}, feita para ${f.manual.setor ? 'o setor ' + nomeSetor(f.manual.setor) : f.manual.regiao === 'publico' ? 'a área de público da foto' : 'a foto inteira'}) que não está valendo, porque ${trecho || f.manual.regiao === 'publico' ? 'a foto não alcança mais essa região, ou mudou a divisão da avenida no Cadastro' : !f.setor ? 'a foto não responde por nenhum setor' : f.manual.setor !== f.setor ? 'a foto agora vale por outro setor' : 'a foto não alcança o setor'}. Salve a correção de novo ou restaure a automática.`;
   }
   if (vale && reg.tipo === 'setor') {             // o setor pode ter pedaços que esta foto não alcança, medidos por outra foto
     const rr = rodadaDe(f), v = rr && rr.calc ? rr.calc.resumo.setores[reg.setor] : null, resto = v ? v.central - f.manual.valor : 0;
-    if (v && resto >= 0.5) txt += ` O setor ${nomeSetor(reg.setor)} soma ${int(v.central)}: ${int(f.manual.valor)} desta foto e ${int(resto)} de pedaços do setor que só outra foto alcança.`;
+    if (v && resto >= 0.5) txt += ` O setor ${nomeSetor(reg.setor)} soma ${int(v.central)}: ${int(f.manual.valor)} desta foto e ${int(resto)} de pedaços do setor ${trecho ? 'medidos por outras fotos' : 'que só outra foto alcança'}.`;
     if (v && v.cobertura < 0.995) txt += ` Esta rodada mede ${pct(v.cobertura)} da área do setor; o resto fica sem medição.`;
   }
-  if (!pode) txt += reg.tipo === 'publico' ? ' Esta é uma foto a mais: a correção manual é feita na foto que responde pelo setor. Para corrigir por esta, escolha abaixo o setor dela.' : ' Esta foto não alcança o setor dela: não há onde aplicar uma correção.';
+  if (!pode) txt += trecho ? ' Nenhum pedaço da área de público aparece o bastante nesta foto: não há onde aplicar uma correção.' : reg.tipo === 'publico' ? ' Esta é uma foto a mais: a correção manual é feita na foto que responde pelo setor. Para corrigir por esta, escolha abaixo o setor dela.' : ' Esta foto não alcança o setor dela: não há onde aplicar uma correção.';
   const r = rodadaDe(f);
   if (r && r.pub && temManual(f) && f.manual.quando > (r.pub.publicada_em || 0)) txt += ` A rodada já estava publicada (rodada ${r.pub.n}): o link de resultados só muda quando você publicar a revisão, no botão da rodada.`;
   $('corrTit').textContent = vale ? 'Contagem corrigida manualmente' : 'Contagem desta foto';
@@ -1076,17 +1252,20 @@ function desenharCorrecao() {
   $('btCorrigirTopo').hidden = !pode; $('btCorrigirTopo').textContent = vale ? 'Alterar a correção manual' : 'Corrigir contagem';
   $('btRestaurar').hidden = !temManual(f) || corrAberta;
   $('corrForm').hidden = !corrAberta || !pode;
+  $('corrRegiaoCx').hidden = !trecho;
   if (!$('corrForm').hidden) {
-    $('corrRotulo').textContent = reg.tipo === 'setor' ? `Pessoas no setor ${nomeSetor(reg.setor)}, nesta foto` : 'Pessoas na foto inteira';
-    $('btRecorte').hidden = !(reg.tipo === 'setor' && f.arq);
-    $('corrAjuda').textContent = reg.tipo === 'setor'
-      ? `Digite quantas pessoas há dentro do contorno do setor ${nomeSetor(reg.setor)} nesta foto (deixe a planta ligada para ver o contorno). O SkyeBrowse conta a foto inteira, com o outro lado da avenida e a calçada: para conferir só o setor, baixe a foto só com este setor e mande essa imagem para ele.`
-      : 'Digite quantas pessoas há na foto inteira. É o mesmo número que o SkyeBrowse mostra quando recebe esta foto.';
+    const alvo = alvoDoForm(f), rf = regiaoDaFoto(f, alvo), auto = trecho ? ` A contagem automática dá ${int(rf.pessoas)}.` : '';
+    $('corrRotulo').textContent = rf.tipo === 'setor' ? `Pessoas no setor ${nomeSetor(rf.setor)}, nesta foto` : rf.tipo === 'publico' ? 'Pessoas na área de público desta foto' : 'Pessoas na foto inteira';
+    $('btRecorte').hidden = !(rf.tipo !== 'foto' && f.arq); $('btRecorte').textContent = rf.tipo === 'publico' ? 'Baixar a foto só com a área de público' : 'Baixar a foto só com este setor';
+    $('corrAjuda').textContent = rf.tipo === 'setor'
+      ? `Digite quantas pessoas há dentro do contorno do setor ${nomeSetor(rf.setor)} nesta foto (deixe a planta ligada para ver o contorno).${auto} O SkyeBrowse conta a foto inteira, com o outro lado da avenida e a calçada: para conferir só o setor, baixe a foto só com este setor e mande essa imagem para ele.`
+      : rf.tipo === 'publico' ? `Digite quantas pessoas há nesta foto dentro dos contornos dos setores, somando os dois lados da avenida (deixe a planta ligada para ver os contornos).${auto} O programa reparte esse número entre os setores. Se só um setor está errado, escolha ele em "Onde está o erro". Para conferir em outro programa, baixe a foto só com a área de público.`
+        : 'Digite quantas pessoas há na foto inteira. É o mesmo número que o SkyeBrowse mostra quando recebe esta foto.';
   }
   const hist = f.correcoes || [];
   $('corrHist').hidden = !hist.length;
   $('corrHistTab').innerHTML = '<tr><th>Quando</th><td><b>O que foi feito</b> · automática na hora · origem</td></tr>' + hist.map(c =>
-    `<tr><th scope="row">${dia(c.quando)} ${horaSeg(c.quando)}</th><td>${c.acao === 'restaurada' ? `restaurada a contagem automática (a correção era ${int(c.anterior)})` : `corrigida para <b>${int(c.valor)}</b> ${c.setor ? 'no setor ' + nomeSetor(c.setor) : 'na foto inteira'}`} · automática: ${int(c.auto)} · ${esc(c.origem || '')}${c.obs ? ' (' + esc(c.obs) + ')' : ''}</td></tr>`).join('');
+    `<tr><th scope="row">${dia(c.quando)} ${horaSeg(c.quando)}</th><td>${c.acao === 'restaurada' ? `restaurada a contagem automática (a correção era ${int(c.anterior)})` : `corrigida para <b>${int(c.valor)}</b> ${ondeCorrecao(c)}`} · automática: ${int(c.auto)} · ${esc(c.origem || '')}${c.obs ? ' (' + esc(c.obs) + ')' : ''}</td></tr>`).join('');
   $('btRecontar').hidden = !f.arq;
   $('recontarTxt').textContent = !f.arq ? '' : temManual(f) ? 'Contar de novo não apaga a correção manual: ela continua valendo até você restaurar a automática.' : '';
 }
@@ -1095,8 +1274,8 @@ function salvarCorrecao() {
   if (!f || f.situacao !== 'contada' || f.descartada) return;
   const txt = $('corrValor').value.trim(), v = Number(txt);
   if (txt === '' || !Number.isFinite(v) || v < 0 || v > 500000 || Math.round(v) !== v) { $('corrErro').textContent = 'Digite um número inteiro de pessoas, de 0 a 500.000.'; $('corrValor').focus(); return; }
-  const reg = regiaoDaFoto(f);
-  if (reg.tipo === 'publico' || (reg.tipo === 'setor' && !reg.partes)) return;
+  const reg = regiaoDaFoto(f, alvoDoForm(f));
+  if ((reg.tipo === 'publico' && !pelaPlanta(f)) || (reg.tipo !== 'foto' && !reg.partes)) return;
   const m = { valor: v, quando: Date.now(), origem: $('corrOrigem').value, obs: $('corrObs').value.trim().slice(0, 120), setor: reg.setor || null, regiao: reg.tipo, auto: Math.round(reg.pessoas * 10) / 10, motor: f.motorV || 0 };
   f.manual = m; f.correcoes = [...(f.correcoes || []), { acao: 'corrigida', ...m }];
   corrAberta = false;
@@ -1105,7 +1284,7 @@ function salvarCorrecao() {
 function restaurarAutomatica() {
   const f = selecionada;
   if (!f || !temManual(f)) return;
-  f.correcoes = [...(f.correcoes || []), { acao: 'restaurada', quando: Date.now(), valor: null, anterior: f.manual.valor, setor: f.manual.setor, regiao: f.manual.regiao, auto: Math.round((autoDaFoto(f) ?? 0) * 10) / 10, origem: 'operador' }];
+  f.correcoes = [...(f.correcoes || []), { acao: 'restaurada', quando: Date.now(), valor: null, anterior: f.manual.valor, setor: f.manual.setor, regiao: f.manual.regiao, auto: Math.round((autoDaCorrecao(f) ?? 0) * 10) / 10, origem: 'operador' }];
   f.manual = null; corrAberta = false;
   salvarHist(); organizar(); desenhar(); desenharDetalhe();
 }
@@ -1116,25 +1295,26 @@ function recontar(lista) {
   if (!n) return;
   organizar(); desenhar(); desenharDetalhe(); processarFila();
 }
-// Para conferir um setor em outro programa: a foto com tudo o que está fora do setor apagado (preto).
+// Para conferir em outro programa: a foto com tudo o que está fora do setor (ou da área de público) apagado, em preto.
 async function baixarRecorte() {
   const f = selecionada, bt = $('btRecorte');
-  if (!f || !f.arq || !f.pose || !f.setor) return;
+  const alvo = f ? (pelaPlanta(f) ? alvoDoForm(f) : f.setor) : null;
+  if (!f || !f.arq || !f.pose || (!alvo && !pelaPlanta(f))) return;
   bt.disabled = true; $('corrErro').textContent = '';
   try {
-    const q = tracosNaFoto(planta, f.pose).quadras.find(x => x.id === f.setor);
-    if (!q) throw new Error('o setor não aparece nesta foto');
+    const qs = tracosNaFoto(planta, f.pose).quadras.filter(x => (alvo ? x.id === alvo : true));
+    if (!qs.length) throw new Error('o setor não aparece nesta foto');
     const b = await createImageBitmap(f.arq), c = document.createElement('canvas');
     c.width = b.width; c.height = b.height;
     const ctx = c.getContext('2d'), kx = c.width / f.pose.W, ky = c.height / f.pose.H;
     ctx.drawImage(b, 0, 0); b.close && b.close();
     ctx.beginPath(); ctx.rect(0, 0, c.width, c.height);
-    q.pontos.forEach(([u, v], i) => (i ? ctx.lineTo(u * kx, v * ky) : ctx.moveTo(u * kx, v * ky))); ctx.closePath();
+    for (const q of qs) { q.pontos.forEach(([u, v], i) => (i ? ctx.lineTo(u * kx, v * ky) : ctx.moveTo(u * kx, v * ky))); ctx.closePath(); }
     ctx.fillStyle = '#000'; ctx.fill('evenodd');
     const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.92));
     if (!blob) throw new Error('o navegador não gerou a imagem');
     const a = document.createElement('a'), url = URL.createObjectURL(blob);
-    a.href = url; a.download = f.d.arquivo.replace(/\.[^.]+$/, '') + '_so_' + nomeSetor(f.setor).replace(/\s+/g, '') + '.jpg';
+    a.href = url; a.download = f.d.arquivo.replace(/\.[^.]+$/, '') + '_so_' + (alvo ? nomeSetor(alvo).replace(/\s+/g, '') : 'area_de_publico') + '.jpg';
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
     window.central.ultimoRecorte = { nome: a.download, bytes: blob.size };
   } catch (e) { $('corrErro').textContent = 'Não consegui gerar a imagem: ' + String(e && e.message || e); } finally { bt.disabled = false; }
@@ -1146,7 +1326,7 @@ function marcarSalvo(ok) {
 }
 function desenharCadastro() {
   $('cadEmpresa').value = cfg.empresa; $('cadEvento').value = cfg.evento; $('cadContratante').value = cfg.contratante;
-  $('cadTipo').value = cfg.tipo; $('cadSozinho').checked = cfg.sozinho; $('cadAlturaRota').value = cfg.altura_rota; $('cadCamera').value = cfg.camera; $('cadRapida').checked = cfg.rapida; $('cadFiltro').checked = cfg.filtro;
+  $('cadTipo').value = cfg.tipo; $('cadSozinho').checked = cfg.sozinho; $('cadAlturaRota').value = cfg.altura_rota; $('cadDivisao').value = cfg.divisao; grupos().forEach((g, i) => { $('cadCamera' + i).value = cameraDoModelo(cfg.aeronaves[i].modelo); }); $('cadRapida').checked = cfg.rapida; $('cadFiltro').checked = cfg.filtro;
   for (const k of Object.keys(LIMITES)) $('enc-' + k).value = String(cfg.encaixe[k]).replace('.', ',');
   $('cadEquipe').innerHTML = '<tr><th>Função</th><th>Nome completo</th><th>Registro ou observação (opcional)</th></tr>' + cfg.equipe.map((p, i) =>
     `<tr><td>${esc(p.funcao)}</td><td><input type="text" data-eq="${i}|nome" value="${esc(p.nome)}" aria-label="Nome: ${esc(p.funcao)}" autocomplete="off"></td>
@@ -1156,10 +1336,10 @@ function desenharCadastro() {
      <td><input type="text" data-ae="${i}|serie" value="${esc(a.serie)}" aria-label="Número de série: ${esc(a.apelido)}" autocomplete="off" spellcheck="false"></td></tr>`).join('');
   desenharCadastroAchadas(); desenharRota();
 }
-// Modelo que as fotos daquela série mostram, quando é diferente do cadastro. Só o Mavic 4 Pro tem câmera que identifica o modelo sozinha.
+// Modelo que as fotos daquela série mostram, quando é diferente do que está no cadastro.
 function modeloDasFotos(a) {
-  const s = a.serie.trim(), nome = 'DJI ' + CAMERAS.mavic4.nome;
-  return s && !/mavic\s*4/i.test(a.modelo) && fotos.some(f => chaveDrone(f) === s && cameraDe(f.d) === 'mavic4') ? nome : '';
+  const s = a.serie.trim(), f = s && fotos.find(f => chaveDrone(f) === s && cameraDe(f.d)), k = f ? cameraDe(f.d) : '';
+  return k && !new RegExp('mavic\\s*' + k.slice(-1), 'i').test(a.modelo) ? 'DJI ' + CAMERAS[k].nome : '';
 }
 function desenharCadastroAchadas() {
   const vistas = [...new Set(fotos.map(chaveDrone).filter(k => temSerie(k) && !cadastrada(k) && !deTeste(k)))];
@@ -1170,35 +1350,68 @@ function desenharCadastroAchadas() {
   $('cadAchadas').innerHTML += cfg.aeronaves.filter(modeloDasFotos).map(a => `<div class="linha"><span class="nota">As fotos da série <b>${esc(a.serie)}</b> são de um <b>${esc(modeloDasFotos(a))}</b>, e no cadastro ${esc(a.apelido)} está como ${esc(a.modelo || 'sem modelo')}.</span><button type="button" class="bt" data-modelo="${esc(a.apelido)}">Corrigir o modelo</button></div>`).join('');
 }
 // Uma foto por setor na altura escolhida: quanto da área de público fica medida? (faz a conta com fotos imaginárias no meio de cada setor)
-function coberturaUmaPorSetor(altura) {
-  const c = CAMERAS[cfg.camera], W = c.largura, H = c.altura, w8 = Math.ceil(W / 8), h8 = Math.ceil(H / 8);
-  const fs = planta.setores.map((st, k) => {
-    const s = (st.s_ini + st.s_fim) / 2, [lat, lon] = planta.plantaParaGps(s, st.lado === 'MASP' ? 12.5 : -12.5);
-    const pose = poseDaFoto(planta, { ...c, latitude: lat, longitude: lon, altura_rel_m: altura, camera_inclinacao: -90, camera_direcao: (planta.azimuteEm(planta.dDeS(s)) + 270) % 360 }, {});
-    return { id: k + 1, s: pose.s, t: pose.t, lado: st.lado, setor: st.id, proj: projetar(planta, pose, reduzir(new Float32Array(w8 * h8), w8, h8, pose.gsd), cfg.encaixe.folga) };
+// "a mais": setores que ganham as fotos da tabela de pontos, em vez de uma só no meio.
+function coberturaPorSetor(altura, rota, aMais = []) {
+  const fs = [];
+  planta.setores.forEach((st, k) => {
+    const c = cameraDoGrupo(st.lado), w8 = Math.ceil(c.largura / 8), h8 = Math.ceil(c.altura / 8), s = (st.s_ini + st.s_fim) / 2, [lat, lon] = planta.plantaParaGps(s, st.lado === 'MASP' ? 12.5 : -12.5);
+    const pontos = aMais.includes(k + 1) ? rota.setores[k].pontos : [{ lat, lon, proa: (planta.azimuteEm(planta.dDeS(s)) + 270) % 360 }];
+    pontos.forEach((p, n) => {
+      const pose = poseDaFoto(planta, { ...c, latitude: p.lat, longitude: p.lon, altura_rel_m: altura, camera_inclinacao: -90, camera_direcao: p.proa }, {});
+      fs.push({ id: fs.length + 1, s: pose.s, t: pose.t, lado: st.lado, setor: n ? null : st.id, proj: projetar(planta, pose, reduzir(new Float32Array(w8 * h8), w8, h8, pose.gsd), cfg.encaixe.folga) });
+    });
   });
   const res = calcular(planta, fs, CONFIG, [], { soComFoto: true }).resumo;
   return { total: res.total.cobertura, parciais: Object.keys(res.setores).map(Number).filter(id => res.setores[id].cobertura < 0.995).map(id => ({ id, cobertura: res.setores[id].cobertura })) };
 }
 // Rota de uma foto por setor: pontos de cada piloto e o quanto a altura escolhida cobre.
 function desenharRota() {
+  grupos().forEach((g, i) => { $('cadCamera' + i).value = cameraDoModelo(cfg.aeronaves[i].modelo); $('cadCameraTxt' + i).textContent = `${g.drone}, ${porTrecho() ? g.nome.toLowerCase() : g.nome.replace('Lado', 'lado')}`; });
+  $('tRotaS').textContent = porTrecho() ? 'Pontos de foto de cada drone' : 'Pontos de foto: um por setor';
   if (!planta) { $('rotaTxt').textContent = 'A planta ainda não foi carregada.'; $('rotaTab').innerHTML = ''; return; }
-  const h = cfg.altura_rota, r = rotaPorSetor(planta, h, CAMERAS[cfg.camera]), cob = coberturaUmaPorSetor(h);
-  $('rotaTxt').textContent = `A ${int(h)} m de altura, com a câmera do ${CAMERAS[cfg.camera].nome} (${CAMERAS[cfg.camera].lente} mm) e a aeronave atravessada na avenida, cada foto cobre ${int(r.ladoMaior)} × ${int(r.ladoMenor)} m, e a cabeça de uma pessoa fica com cerca de ${dec(r.cabeca, 0)} pontos na foto. Com uma foto no meio de cada setor (18 por rodada), ${pct(cob.total)} da área de público fica medida.` +
+  $('rotaFonte').textContent = `Encaixe ${planta.geo.versao} (${planta.geo.situacao}). ${planta.geo.fonte}`;
+  if (porTrecho()) { desenharRotaDoTrecho(); return; }
+  const h = cfg.altura_rota, r = rotaPorSetor(planta, h, cameraDoGrupo), cob = coberturaPorSetor(h, r);
+  const [a, b] = LADOS.map(L => ({ L, c: cameraDoGrupo(L.id), m: r.lados[L.id] })), cobre = x => `${int(x.m.ladoMaior)} × ${int(x.m.ladoMenor)} m`;
+  const abre = a.c === b.c ? `cada foto do ${a.c.nome} (${a.c.lente} mm) cobre ${cobre(a)}, e a cabeça de uma pessoa fica com cerca de ${dec(a.m.cabeca, 0)} pontos na foto`
+    : `${[a, b].map(x => `cada foto do ${x.L.drone}, ${x.c.nome} (${x.c.lente} mm), cobre ${cobre(x)}, com a cabeça em cerca de ${dec(x.m.cabeca, 0)} pontos`).join('; ')}`;
+  $('rotaTxt').textContent = `A ${int(h)} m de altura, com a aeronave atravessada na avenida, ${abre}. Com uma foto no meio de cada setor (18 por rodada), ${pct(cob.total)} da área de público fica medida.` +
     (cob.parciais.length ? ` Ficam com um pedaço sem medição: ${cob.parciais.map(p => `${nomeSetor(p.id)} (${Math.round(p.cobertura * 100)}% medido)`).join(', ')}.` : ' Todos os setores ficam cobertos por inteiro.');
-  $('rotaAviso').hidden = cob.total >= 0.985;
-  $('rotaAviso').textContent = 'Nesta altura, uma foto por setor deixa parte da avenida sem medição. Para fechar: voar mais alto (quem manda na altura é a autorização de voo) ou tirar as fotos a mais que a tabela mostra nos setores compridos. O aplicativo junta as fotos sem contar ninguém duas vezes.';
+  $('rotaAviso').hidden = cob.total >= 0.98;
+  // quantas fotos a mais, e onde, para fechar a avenida: os setores com menos de 95% medidos ganham os pontos da tabela
+  const curtos = cob.parciais.filter(p => p.cobertura < 0.95 && r.setores[p.id - 1].fotos > 1).map(p => p.id), extras = curtos.reduce((s, id) => s + r.setores[id - 1].fotos - 1, 0);
+  const melhor = curtos.length && cob.total < 0.98 ? coberturaPorSetor(h, r, curtos) : null;
+  $('rotaAviso').textContent = 'Nesta altura, uma foto por setor deixa parte da avenida sem medição. '
+    + (melhor ? `Para fechar: ${plural(extras, 'foto a mais', 'fotos a mais')} por rodada, em ${curtos.map(nomeSetor).join(', ')}, nos pontos da tabela. Com ${N_SETORES + extras} fotos a área medida sobe para ${pct(melhor.total)}. ` : '')
+    + 'Voar mais alto também cobre mais; quem manda na altura é a autorização de voo. O aplicativo junta as fotos sem contar ninguém duas vezes.';
   $('rotaTab').innerHTML = '<tr><th>Setor</th><th>Piloto</th><th class="n">Comprimento</th><th class="n">Foto</th><th class="n">Latitude</th><th class="n">Longitude</th><th class="n">Proa</th></tr>' +
     r.setores.map(x => x.pontos.map((p, k) => `<tr><td>${nomeSetor(x.id)}</td><td>${esc(piloto(x.lado))}</td><td class="n">${int(x.comprimento)} m</td><td class="n">${k + 1} de ${x.fotos}</td><td class="n">${p.lat.toFixed(6)}</td><td class="n">${p.lon.toFixed(6)}</td><td class="n">${Math.round(p.proa)}°</td></tr>`).join('')).join('');
   const total = r.setores.reduce((s, x) => s + x.fotos, 0);
   $('rotaResumo').textContent = total === N_SETORES ? 'Nesta altura cada setor cabe inteiro numa foto só.' : `Para cada setor caber inteiro nas suas próprias fotos, nesta altura seriam ${total} fotos por rodada. A tabela mostra os pontos.`;
-  $('rotaFonte').textContent = `Encaixe ${planta.geo.versao} (${planta.geo.situacao}). ${planta.geo.fonte}`;
+}
+// Rota por trecho: os pontos de cada drone em cima do eixo, a sobreposição e a cobertura na altura escolhida.
+function coberturaDaRota(altura) {
+  const fs = posesDaRota(altura).map((x, k) => ({ id: k + 1, s: x.pose.s, t: x.pose.t, lado: x.grupo, setor: null, proj: partesVistas(planta, x.pose) }));
+  const res = calcular(planta, fs, CONFIG, [], { grupoDoSetor: mapaDosGrupos() }).resumo;
+  return { total: res.total.cobertura, parciais: TODOS_SETORES.filter(id => res.setores[id].cobertura < 0.995).map(id => ({ id, cobertura: res.setores[id].cobertura })) };
+}
+function desenharRotaDoTrecho() {
+  const h = cfg.altura_rota, r = rotaAtual(), cob = coberturaDaRota(h), n = Math.min(...r.trechos.map(x => x.pontos.length));
+  let perto = Infinity; for (let k = 0; k < n; k++) perto = Math.min(perto, planta.dDeS(r.trechos[1].pontos[k].s) - planta.dDeS(r.trechos[0].pontos[k].s));
+  $('rotaTxt').textContent = `A ${int(h)} m de altura, com a aeronave atravessada na avenida e em cima do canteiro central, cada foto pega os dois lados. ` +
+    r.trechos.map(x => { const g = ladoDe(x.id); return `${g.drone} (${cameraDoGrupo(g.id).nome}), ${g.nome.toLowerCase()}: ${plural(x.pontos.length, 'foto', 'fotos')} de ${int(x.ladoMaior)} × ${int(x.ladoMenor)} m, uma a cada ${int(x.passo)} m`; }).join('. ') +
+    `. São ${r.total} fotos por rodada, com ${pct(Math.min(...r.trechos.map(x => x.sobreposicao)))} ou mais de sobreposição entre fotos seguidas, e ${pct(cob.total)} da área de público fica medida.`;
+  $('rotaAviso').hidden = cob.total >= 0.985;
+  $('rotaAviso').textContent = `Nesta altura a foto não alcança as duas calçadas: ficam com um pedaço sem medição ${cob.parciais.map(p => `${nomeSetor(p.id)} (${Math.round(p.cobertura * 100)}% medido)`).join(', ')}. Com esses drones, a partir de 70 m a avenida inteira cabe na foto. Quem manda na altura é a autorização de voo.`;
+  $('rotaResumo').textContent = `Os dois drones partem juntos e voam no mesmo sentido, do palco para o fim da avenida: assim ficam sempre a uns ${int(perto / 10) * 10} m um do outro. Na emenda dos dois trechos, na Al. Casa Branca, a última foto de um e a primeira do outro também se sobrepõem. Quem voa à mão pode disparar uma foto a cada 30 m ou menos: o programa conta só as que fazem falta.`;
+  $('rotaTab').innerHTML = '<tr><th>Ponto</th><th>Piloto</th><th>Setores na foto</th><th class="n">Metros do começo</th><th class="n">Latitude</th><th class="n">Longitude</th><th class="n">Proa</th></tr>' +
+    r.trechos.map(x => x.pontos.map(p => `<tr><td>${ladoDe(x.id).drone} · ${p.n} de ${x.pontos.length}</td><td>${esc(piloto(x.id))}</td><td>${esc(listaSetores(p.setores))}</td><td class="n">${int(p.s)}</td><td class="n">${p.lat.toFixed(6)}</td><td class="n">${p.lon.toFixed(6)}</td><td class="n">${Math.round(p.proa)}°</td></tr>`).join('')).join('');
 }
 let esperaCad = 0, esperaEnc = 0;
 function mudouCadastro(encaixe) {
   marcarSalvo(salvarCfg());
   clearTimeout(esperaCad);                       // redesenha as outras telas só quando a pessoa para de digitar
-  esperaCad = setTimeout(() => { organizar(); desenhar(); desenharCadastroAchadas(); desenharRota(); }, 300);
+  esperaCad = setTimeout(() => { organizar(); desenhar(); desenharCadastroAchadas(); desenharRota(); if (motor.estado.fase === 'pronto') motor.muda({}); }, 300);
   if (encaixe) { clearTimeout(esperaEnc); esperaEnc = setTimeout(refazerEncaixe, 600); }
 }
 
@@ -1226,7 +1439,7 @@ async function publicarCadastro() {
     empresa: cfg.empresa, titulo: 'Análise de público em tempo real', evento: cfg.evento, contratante: cfg.contratante,
     equipe: cfg.equipe.map(p => ({ funcao: p.funcao, nome: p.nome })),
     aeronaves: cfg.aeronaves.map(a => ({ apelido: a.apelido, modelo: a.modelo, serie: a.serie, funcao: a.funcao })),
-    pilotos: LADOS.map(L => ({ lado: L.id, nome: L.nome, drone: L.drone, piloto: nomePiloto(L.id), setores: L.setores })),
+    divisao: cfg.divisao, pilotos: grupos().map(L => ({ ...(porTrecho() ? { trecho: L.id, ruas: L.ruas } : { lado: L.id }), nome: L.nome, drone: L.drone, piloto: nomePiloto(L.id), setores: L.setores })),
     atualizado_em: new Date().toISOString(), origem: 'Central de operação ' + VERSAO,
   }, 'Cadastro publicado pela Central de operação');
   $('ligaDet').textContent = r.texto + (r.ok ? ` Publicado às ${hora(Date.now())}.` : '');
@@ -1245,35 +1458,47 @@ async function sincronizar() {
 const indiceVazio = () => ({ versao: 1, evento: cfg.evento, simulado: false, teste: cfg.tipo === 'teste', gerado_em: isoBrasilia(Date.now()), config: { faixa: CONFIG.faixa, critico: CONFIG.critico, atencao: CONFIG.atencao, ocup_atencao: CONFIG.ocup_atencao, ocup_critico: CONFIG.ocup_critico, area_min_alerta: CONFIG.area_min_alerta }, rodadas: [], lacunas: [], revisoes: [] });
 
 // A medição de cada setor, para o relatório e a publicação: piloto, hora, foto e situação.
+const TODOS_SETORES = [...LADOS[0].setores, ...LADOS[1].setores];
 function medicoesDa(r) {
-  return [...LADOS[0].setores, ...LADOS[1].setores].map(id => {
-    const L = ladoDoSetor(id), f = r.vaga.get(id) || null, v = r.calc ? r.calc.resumo.setores[id] : null;
-    const inteira = Boolean(r.calc && r.calc.inteiras.has(id));
-    const situacao = !f ? 'pendente' : f.situacao !== 'contada' ? 'sem contar' : inteira ? 'foto inteira' : v && v.cobertura < 0.995 ? 'parcial' : 'medido';
+  return TODOS_SETORES.map(id => {
+    const G = grupoDoSetor(id), e = estadoSetor(r, id), f = e.fotos[0] || null, v = r.calc ? r.calc.resumo.setores[id] : null, trecho = porTrecho() && !r.vaga.has(id);
+    const situacao = trecho ? (e.fotos.length && !e.contadas ? 'sem contar' : e.cob < AREA_VISTA ? 'pendente' : e.cob < 0.995 ? 'parcial' : 'medido')
+      : !f ? 'pendente' : f.situacao !== 'contada' ? 'sem contar' : e.inteira ? 'foto inteira' : v && v.cobertura < 0.995 ? 'parcial' : 'medido';
     const fora = r.calc && situacao !== 'pendente' ? Math.round(100 * r.calc.doOutroPiloto[id]) / 100 : 0;       // parte da área medida pela foto do outro piloto
-    const man = f && manualVale(f) ? { manual: { valor: f.manual.valor, auto: Math.round(autoDaFoto(f)), hora: horaSeg(f.manual.quando), origem: f.manual.origem, obs: f.manual.obs || '' } } : {};
-    return { setor: id, nome: nomeSetor(id), lado: L.id, piloto: nomePiloto(L.id), hora: f && horaFoto(f) !== null ? horaSeg(horaFoto(f)) : '', arq: f ? f.d.arquivo : '', aeronave: f ? nomeDrone(chaveDrone(f)) : '', situacao, do_outro_piloto: fora, ...man };
+    const horas = e.fotos.map(horaFoto).filter(h => h !== null).sort((a, b) => a - b), ini = horas.length ? horaSeg(horas[0]) : '', fim = horas.length ? horaSeg(horas.at(-1)) : '';
+    const cs = trecho ? corrigidasNoSetor(r, id) : f && manualVale(f) ? [f] : [], c = [...cs].sort((a, b) => b.manual.quando - a.manual.quando)[0];
+    const man = c ? { manual: { valor: trecho ? Math.round(v.central) : c.manual.valor, auto: Math.round(trecho ? r.auto.resumo.setores[id].central : autoDaFoto(c)), hora: horaSeg(c.manual.quando), origem: c.manual.origem, obs: c.manual.obs || '', ...(trecho ? { foto: cs.map(x => x.d.arquivo).join(', ') } : {}) } } : {};
+    return { setor: id, nome: nomeSetor(id), lado: ladoDoSetor(id).id, ...(porTrecho() ? { trecho: G.id } : {}), piloto: nomePiloto(G.id), hora: ini, ...(fim !== ini ? { hora_fim: fim } : {}), arq: e.fotos.map(x => x.d.arquivo).join(', '),
+      aeronave: [...new Set(e.fotos.map(x => nomeDrone(chaveDrone(x))))].join(', '), situacao, do_outro_piloto: fora, ...man };
   });
+}
+// As fotos corrigidas à mão que respondem por algum pedaço do setor (divisão por trecho).
+function corrigidasNoSetor(r, id) {
+  if (!r.calc || !r.auto) return [];
+  const donos = new Set(); r.calc.dono.forEach((d, i) => { if (d && r.calc.medidas[i].medido && planta.partes[i].setor === id) donos.add(d.id); });
+  return r.corrigidas.filter(c => c.foto.pose && donos.has(c.foto.id) && (c.setor === null || c.setor === id)).map(c => c.foto);
 }
 
 // A rodada no formato do link de resultados: setores, fotos, aeronaves e os dois lados, com o selo encadeado no anterior.
 async function rodadaParaOLink(r, n, anterior, extra) {
   const porFoto = r.calc.porFoto;
-  const fotosRod = [...r.fotos].sort((a, b) => (a.setor || 99) - (b.setor || 99) || tempo(a) - tempo(b)).map(f => {
+  const fotosRod = naOrdem(r.fotos).map(f => {
     const u = porFoto.get(f.id);
-    const situacao = f.descartada ? (f.troca ? 'substituída por ' + f.troca.por : 'descartada pelo operador') : f.situacao !== 'contada' ? 'não foi contada' : !f.setor && !f.pose ? 'sem setor' : !u || !u.partes ? 'coberta por outra foto melhor' : 'usada';
-    return { arq: f.d.arquivo, aeronave: nomeDrone(chaveDrone(f)), lado: f.lado || '', piloto: f.lado ? nomePiloto(f.lado) : '', setor: f.setor ? nomeSetor(f.setor) : f.extra ? 'a mais' : '', hora: horaFoto(f) !== null ? horaSeg(horaFoto(f)) : '', camera: lente(f.d),
+    const situacao = f.descartada ? (f.troca ? 'substituída por ' + f.troca.por : 'descartada pelo operador') : f.sobra ? 'de sobra, as fotos vizinhas cobrem este pedaço' : f.situacao !== 'contada' ? 'não foi contada' : !f.setor && !f.pose ? 'sem setor' : !u || !u.partes ? 'coberta por outra foto melhor' : 'usada';
+    return { arq: f.d.arquivo, aeronave: nomeDrone(chaveDrone(f)), ...(porTrecho() ? { trecho: f.lado || '' } : { lado: f.lado || '' }), piloto: f.lado ? nomePiloto(f.lado) : '', setor: ondeVale(f) || (f.extra ? 'a mais' : ''), hora: horaFoto(f) !== null ? horaSeg(horaFoto(f)) : '', camera: lente(f.d),
       altura: f.pose ? Math.round(f.pose.h) : (f.d.altura_rel_m !== null ? Math.round(f.d.altura_rel_m) : 0),
       quadras: u ? [...u.setores].sort((a, b) => a - b) : [], cabecas: u ? Math.round(u.cabecas) : 0, situacao, selo: f.d.sha256 ? f.d.sha256.slice(0, 16) : '', ...(manualVale(f) ? { manual: f.manual.valor } : {}) };
   });
-  const aeronaves = r.lados.filter(L => L.chaves.length).map(L => {            // um registro por lado que teve foto
+  const aeronaves = r.lados.filter(L => L.chaves.length).map(L => {            // um registro por piloto que teve foto
     const todas = r.fotos.filter(f => f.lado === L.id);
-    return { nome: L.drones.join(', ') || L.drone, piloto: nomePiloto(L.id), faixa: L.id === 'MASP' ? 'lado MASP' : 'lado Alameda Santos', camera: lente((todas[0] || {}).d || {}), fotos: todas.length, usadas: todas.filter(f => (porFoto.get(f.id) || {}).partes > 0).length };
+    return { nome: L.drones.join(', ') || L.drone, piloto: nomePiloto(L.id), faixa: porTrecho() ? nomeGrupo(L) : L.id === 'MASP' ? 'lado MASP' : 'lado Alameda Santos', camera: lente((todas[0] || {}).d || {}), fotos: todas.length, usadas: todas.filter(f => (porFoto.get(f.id) || {}).partes > 0).length };
   });
-  const lados = r.lados.map(L => ({ id: L.id, nome: L.nome, piloto: nomePiloto(L.id), drone: L.drones.join(', ') || L.drone, setores: L.setores, medidos: L.medidos, pendentes: L.pendentes.map(nomeSetor),
-    central: Math.round(L.sub.central), min: Math.round(L.sub.minimo), max: Math.round(L.sub.maximo), cobertura: Math.round(L.sub.cobertura * 10000) / 10000 }));
+  const resumo = (L, sub, medidos, pendentes) => ({ setores: L.setores, medidos, pendentes, central: Math.round(sub.central), min: Math.round(sub.minimo), max: Math.round(sub.maximo), cobertura: Math.round(sub.cobertura * 10000) / 10000 });
+  const doPiloto = r.lados.map(L => ({ id: L.id, nome: L.nome, ...(L.ruas ? { ruas: L.ruas } : {}), piloto: nomePiloto(L.id), drone: L.drones.join(', ') || L.drone, ...resumo(L, L.sub, L.medidos, L.pendentes.map(nomeSetor)) }));
+  // por trecho vão também os dois lados da avenida, que é como a pessoa enxerga a avenida no mapa
+  const lados = !porTrecho() ? doPiloto : LADOS.map(L => { const es = L.setores.map(id => estadoSetor(r, id)); return { id: L.id, nome: L.nome, ...resumo(L, subtotal(r.calc.resumo, L.setores), es.filter(e => e.medido).length, es.filter(e => e.pendente).map(e => nomeSetor(e.id))) }; });
   return paraPainel(n, (r.ini + r.fim) / 2, r.calc, anterior, {
-  completa: r.completa, ini: isoBrasilia(r.ini), fim: isoBrasilia(r.fim), lados, medicoes: medicoesDa(r), aeronaves, fotos: fotosRod,
+  completa: r.completa, ini: isoBrasilia(r.ini), fim: isoBrasilia(r.fim), divisao: porTrecho() ? 'trecho' : 'lado', ...(porTrecho() ? { trechos: doPiloto } : {}), lados, medicoes: medicoesDa(r), aeronaves, fotos: fotosRod,
   encaixe: { versao: planta.geo.versao, ...cfg.encaixe }, origem: 'Central de operação ' + VERSAO, motor: MOTOR_V, correcoes: r.corrigidas.length, ...extra,
   });
 }
@@ -1382,7 +1607,8 @@ function dadosDoLote(l) {
   const tempos = fs.map(f => f.d.quando).filter(t => t !== null).sort((a, b) => a - b);
   const contadas = fs.filter(f => f.situacao === 'contada');
   const origem = l.origem === 'pasta' ? 'pasta ' + (l.pasta || 'escolhida') : l.origem === 'arrastadas' ? 'fotos arrastadas' : l.origem === 'ponto' ? 'foto escolhida para um setor' : l.origem === 'troca' ? 'foto trocada num setor' : 'fotos escolhidas';
-  const situacao = !fs.length ? 'nenhuma foto nova' : contadas.length === fs.length ? 'contagem concluída' + (l.fim ? ' às ' + hora(l.fim) : '') : `${contadas.length} de ${fs.length} contadas`;
+  const nSobra = fs.filter(f => f.sobra).length;
+  const situacao = !fs.length ? 'nenhuma foto nova' : contadas.length + nSobra === fs.length ? 'contagem concluída' + (l.fim ? ' às ' + hora(l.fim) : '') + (nSobra ? ` (${plural(nSobra, 'foto de sobra', 'fotos de sobra')}, sem contar)` : '') : `${contadas.length} de ${fs.length} contadas`;
   const periodo = !tempos.length ? 'sem horário gravado' : dia(tempos[0]) + ', ' + hora(tempos[0]) + (tempos.length > 1 && tempos.at(-1) !== tempos[0] ? ' a ' + hora(tempos.at(-1)) : '');
   const extras = [l.repetidas ? plural(l.repetidas, 'repetida', 'repetidas') : '', l.reabertas ? plural(l.reabertas, 'reaberta', 'reabertas') : '', l.semDados ? plural(l.semDados, 'sem dados', 'sem dados') : '', l.ignoradas ? plural(l.ignoradas, 'arquivo ignorado', 'arquivos ignorados') : ''].filter(Boolean).join(', ');
   return { drones: drones.join(', ') || '—', periodo, contadas: contadas.length, total: fs.length, pessoas: contadas.reduce((s, f) => s + f.pessoas, 0), origem, situacao, extras };
@@ -1395,7 +1621,7 @@ function desenharCartoes() {
   $('cartoes').innerHTML = lotes.length ? tabelaCartoes('tab-rel') : '<p class="vazio">Nenhum cartão baixado ainda.</p>';
   const comHora = rodadas.map((r, ri) => [r, ri]).filter(([r]) => r.ini !== null).reverse();        // a mais nova em cima
   $('relRodadas').innerHTML = !comHora.length ? '<p class="vazio">Nenhuma rodada ainda.</p>' :
-    '<table class="tab-rel"><tr><th>Rodada</th><th>Tipo</th><th class="n">Setores com foto</th><th class="n">Público</th><th>Publicação</th><th></th></tr>' + comHora.map(([r, ri]) =>
+    '<table class="tab-rel"><tr><th>Rodada</th><th>Tipo</th><th class="n">Setores medidos</th><th class="n">Público</th><th>Publicação</th><th></th></tr>' + comHora.map(([r, ri]) =>
       `<tr><td>${esc(r.titulo)}</td><td>${r.completa ? 'completo' : 'parcial'}</td><td class="n">${r.medidos} de ${N_SETORES}</td><td class="n">${r.calc ? cem(r.calc.resumo.total.central) : '—'}</td><td>${r.pub ? 'rodada ' + r.pub.n + ' no link' : 'não publicada'}</td><td><button type="button" class="bt" data-relatorio="${ri}">Abrir o relatório</button></td></tr>`).join('') + '</table>';
 }
 const cabRelatorio = (titulo, agora) => `
@@ -1403,9 +1629,14 @@ const cabRelatorio = (titulo, agora) => `
     <h2>${titulo}</h2>
     <div class="r-sub">${esc(cfg.evento)}${cfg.contratante ? ' · Contratante: ' + esc(cfg.contratante) : ''} · ${cfg.tipo === 'oficial' ? 'operação oficial' : 'operação de teste'}</div>
     <div class="r-sub">Emitido em ${dia(agora)}, às ${hora(agora)}, pela Central de operação ${VERSAO}.</div>`;
-const notaMetodo = () => `<div class="r-nota">Público pelo método de Jacobs sobre a planta do evento. Cada foto entra no seu lugar pelo GPS, e o lado de cada piloto é medido pelas fotos dele: cada setor pela foto dele e, onde ela não alcança, pela foto vizinha do mesmo piloto. A foto do outro piloto só entra no pedaço que as dele não alcançam (setor comprido demais para uma foto), e isso fica escrito na situação do setor. Cada pedaço da avenida usa uma foto só: os setores não se sobrepõem nem são contados duas vezes. Setor sem foto fica pendente e não entra na soma. Foto sem GPS na avenida vale pela contagem da foto inteira no setor em que foi colocada. A coluna "Pessoas contadas" de cada foto traz as pessoas dentro do setor dela (ou a foto inteira, se ela está fora da planta). A contagem automática de uma foto pode ser corrigida à mão pelo operador: o número digitado passa a valer, e o setor sai marcado, com o número automático, a hora e a origem da correção. Se a rodada muda depois de o relatório ter sido emitido (foto trocada, contagem corrigida, rodada reiniciada), o relatório seguinte sai como versão revisada; as versões anteriores ficam guardadas.${cfg.tipo === 'teste' ? ' <b>Operação de teste:</b> não é a estimativa oficial de público do evento.' : ''}</div>`;
+const metodoPorLado = () => `Cada foto entra no seu lugar pelo GPS, e o lado de cada piloto é medido pelas fotos dele: cada setor pela foto dele e, onde ela não alcança, pela foto vizinha do mesmo piloto. A foto do outro piloto só entra no pedaço que as dele não alcançam (setor comprido demais para uma foto), e isso fica escrito na situação do setor. Cada pedaço da avenida usa uma foto só: os setores não se sobrepõem nem são contados duas vezes. Setor sem foto fica pendente e não entra na soma. Foto sem GPS na avenida vale pela contagem da foto inteira no setor em que foi colocada. A coluna "Pessoas contadas" de cada foto traz as pessoas dentro do setor dela (ou a foto inteira, se ela está fora da planta).`;
+const metodoPorTrecho = () => `Cada drone cobre os dois lados da avenida no trecho dele, com fotos seguidas que se sobrepõem. Cada foto entra no seu lugar pelo GPS, e cada pedaço da avenida usa uma foto só, a que passou mais perto dele: os setores não se sobrepõem e ninguém é contado duas vezes. A foto do outro piloto só entra no pedaço que as do piloto do trecho não alcançam, e isso fica escrito na situação do setor. Setor com menos de 90% da área medida fica como pendente; a parte sem foto sai como "sem medição", nunca como zero, e não entra na soma. A lotação de um setor medido em parte é a da parte medida. Em cada foto, "Pessoas na foto" é a área de público que aparece nela, com a sobreposição; "Entrou na conta" é só o que ela mede para a rodada, e a soma dessa coluna é o público contado. Foto sem GPS na avenida vale pela contagem da foto inteira no setor em que foi colocada.`;
+const notaMetodo = () => `<div class="r-nota">Público pelo método de Jacobs sobre a planta do evento, em quadrantes de 10 m × 10 m. ${porTrecho() ? metodoPorTrecho() : metodoPorLado()} A contagem automática de uma foto pode ser corrigida à mão pelo operador: o número digitado passa a valer, e o setor sai marcado, com o número automático, a hora e a origem da correção. Se a rodada muda depois de o relatório ter sido emitido (foto trocada, contagem corrigida, rodada reiniciada), o relatório seguinte sai como versão revisada; as versões anteriores ficam guardadas.${cfg.tipo === 'teste' ? ' <b>Operação de teste:</b> não é a estimativa oficial de público do evento.' : ''}</div>`;
 
-const obsDaFoto = f => [f.descartada ? (f.troca ? `substituída por ${f.troca.por} às ${horaSeg(f.troca.quando)}` : 'descartada') : '', f.substitui && !f.descartada ? `entrou no lugar de ${f.substitui.arquivo} às ${horaSeg(f.substitui.quando)}` : '', f.situacao === 'erro' ? 'não contou' : '', f.situacao !== 'contada' && f.situacao !== 'erro' && !f.descartada ? 'sem contar' : '', ...f.d.avisos].filter(Boolean).join('; ');
+const obsDaFoto = f => [f.descartada ? (f.troca ? `substituída por ${f.troca.por} às ${horaSeg(f.troca.quando)}` : 'descartada') : '', f.substitui && !f.descartada ? `entrou no lugar de ${f.substitui.arquivo} às ${horaSeg(f.substitui.quando)}` : '', f.situacao === 'erro' ? 'não contou' : '', f.sobra ? 'de sobra: não precisou ser contada' : f.situacao !== 'contada' && f.situacao !== 'erro' && !f.descartada ? 'sem contar' : '', ...f.d.avisos].filter(Boolean).join('; ');
+// As fotos na ordem do relatório: por lado, pelo setor; por trecho, por piloto e pelo lugar na avenida. E o que a foto é na rodada.
+const naOrdem = fs => [...fs].sort((a, b) => (porTrecho() ? String(a.lado || 'z').localeCompare(String(b.lado || 'z')) || (a.pose && b.pose ? a.pose.s - b.pose.s : 0) : 0) || (a.setor || 99) - (b.setor || 99) || (tempo(a) ?? 0) - (tempo(b) ?? 0));
+const situacaoNaRodada = f => (f.descartada ? '—' : f.sobra ? 'de sobra' : ondeVale(f) || (f.extra ? 'a mais' : porTrecho() && f.pose ? 'coberta pelas vizinhas' : 'sem setor'));
 // Relatório de uma rodada, completo (18 setores) ou parcial (com setores pendentes): os dois pilotos e os setores de cada um.
 function montarRelatorioRodada(r) {
   const ver = versaoDoRelatorio(r), e = ver.e, v = ver.v;
@@ -1415,16 +1646,18 @@ function montarRelatorioRodada(r) {
     ? `<div class="r-nota"><b>Relatório provisório.</b> ${r.aContar ? `${plural(r.aContar, 'foto ainda está sendo contada', 'fotos ainda estão sendo contadas')}` : 'Nenhum setor medido ainda'}: esta folha não vale como versão do relatório. Abra o relatório de novo quando a contagem terminar.</div>`
     : `<div class="r-sub"><b>Versão ${v.n} do relatório desta rodada.</b>${v.n > 1 ? ` <b>Relatório revisado:</b> substitui a versão ${v.n - 1}, emitida às ${horaSeg(e.versoes[v.n - 2].quando)} de ${dia(e.versoes[v.n - 2].quando)}. O que mudou está no quadro "Versões deste relatório".` : ''}</div>`;
   const quadroVersoes = !e || !e.versoes.length ? '' : `<div class="r-bloco"><h3>Versões deste relatório</h3>
-    <table><tr><th>Versão</th><th>Emitida em</th><th class="n">Público</th><th class="n">Setores com foto</th><th>O que mudou em relação à versão anterior</th></tr>
+    <table><tr><th>Versão</th><th>Emitida em</th><th class="n">Público</th><th class="n">${porTrecho() ? 'Setores medidos' : 'Setores com foto'}</th><th>O que mudou em relação à versão anterior</th></tr>
     ${e.versoes.map(x => `<tr><td>${x.n}${v && x.n === v.n ? ' (esta)' : ''}</td><td class="q">${dia(x.quando)}, ${horaSeg(x.quando)}</td><td class="n">${mostra(x.total)}</td><td class="n">${x.medidos} de ${N_SETORES}</td><td>${x.n === 1 ? 'primeira emissão' : (x.mudou || []).length ? x.mudou.map(esc).join('<br>') : 'sem mudança nos números'}</td></tr>`).join('')}</table></div>`;
   const quadroAnuladas = !anuladas.length ? '' : `<div class="r-bloco"><h3>Fotos anuladas no reinício da rodada</h3>
     <table><tr><th>Arquivo</th><th>Aeronave</th><th>Hora da foto</th><th class="n">Pessoas contadas</th><th>Anulada em</th><th>Selo</th></tr>
     ${anuladas.map(f => `<tr><td class="q">${esc(f.d.arquivo)}</td><td class="q">${esc(nomeDrone(chaveDrone(f)))}</td><td class="q">${horaFoto(f) !== null ? horaSeg(horaFoto(f)) : '—'}</td><td class="n">${typeof f.pessoas === 'number' ? int(f.pessoas) : '—'}</td><td class="q">${dia(f.anulada.quando)}, ${horaSeg(f.anulada.quando)}</td><td class="mono">${f.d.sha256 ? f.d.sha256.slice(0, 12) : '—'}</td></tr>`).join('')}</table></div>`;
   const situacaoTxt = { pendente: '<b>pendente</b>', parcial: 'medido em parte', 'foto inteira': 'medido pela foto inteira', 'sem contar': 'foto sem contar', medido: 'medido' };
+  const tr = porTrecho();
   const linhaSetor = m => {
     const v = r.calc ? r.calc.resumo.setores[m.setor] : null, st = planta ? planta.setores.find(x => x.id === m.setor) : null, tem = v && v.area_medida > 0;
-    return `<tr><td>${m.nome}</td><td>${st ? esc(st.trecho) : ''}</td><td class="q">${m.hora || '—'}</td><td class="q">${esc(m.arq) || '—'}</td><td class="n">${tem ? cem(v.central) : '—'}</td><td class="n">${tem ? cem(v.minimo) : '—'}</td><td class="n">${tem ? cem(v.maximo) : '—'}</td><td class="n">${tem ? dec(v.densidade, 2) : '—'}</td><td class="n">${tem ? pct(v.ocupacao) : '—'}</td><td class="n">${v ? pct(v.cobertura) : '—'}</td><td>${situacaoTxt[m.situacao]}${m.do_outro_piloto >= 0.02 ? `; ${Math.round(100 * m.do_outro_piloto)}% da área pela foto do outro piloto` : ''}${m.manual ? `; <b>contagem corrigida à mão</b> (automática: ${int(m.manual.auto)})` : ''}</td></tr>`;
+    return `<tr><td>${m.nome}</td><td>${st ? esc(st.trecho) : ''}</td><td class="q">${m.hora || '—'}${m.hora_fim ? ' a ' + m.hora_fim : ''}</td><td${tr ? '' : ' class="q"'}>${esc(m.arq) || '—'}</td><td class="n">${tem ? cem(v.central) : '—'}</td><td class="n">${tem ? cem(v.minimo) : '—'}</td><td class="n">${tem ? cem(v.maximo) : '—'}</td><td class="n">${tem ? dec(v.densidade, 2) : '—'}</td><td class="n">${tem ? pct(v.ocupacao) : '—'}</td><td class="n">${v ? pct(v.cobertura) : '—'}</td><td>${situacaoTxt[m.situacao]}${m.do_outro_piloto >= 0.02 ? `; ${Math.round(100 * m.do_outro_piloto)}% da área pela foto do outro piloto` : ''}${m.manual ? `; <b>contagem corrigida à mão</b> (automática: ${int(m.manual.auto)})` : ''}</td></tr>`;
   };
+  const linhaTotal = (nome, meio, s, medidos, n) => `<tr><td>${nome}</td>${meio}<td class="n">${medidos} de ${n}</td><td class="n">${s ? cem(s.central) : '—'}</td><td class="n">${s ? cem(s.minimo) : '—'}</td><td class="n">${s ? cem(s.maximo) : '—'}</td><td class="n">${s ? pct(s.cobertura) : '—'}</td></tr>`;
   $('relatorio').innerHTML = cabRelatorio(`Relatório ${r.completa ? 'completo' : 'parcial'} da rodada`, agora) + `
     <div class="r-sub"><b>${esc(r.titulo)}</b> · fotos das ${horaSeg(r.ini)} às ${horaSeg(r.fim)} · ${r.pub ? `publicada no link de resultados como rodada ${r.pub.n}, selo ${esc(vigente(r.pub).selo.slice(0, 16))}` + (vigente(r.pub) !== r.pub ? `; revisão ${vigente(r.pub).k} publicada às ${hora(vigente(r.pub).publicada_em)}` : '') : 'ainda não publicada'}</div>
     ${linhaVersao}
@@ -1434,30 +1667,33 @@ function montarRelatorioRodada(r) {
       <div><b>${t ? cem(t.central) : '—'}</b>público estimado, soma dos dois pilotos</div>
       <div><b>${t ? cem(t.minimo) + ' a ' + cem(t.maximo) : '—'}</b>mínimo e máximo</div>
       ${r.lados.map(L => `<div><b>${L.sub ? cem(L.sub.central) : '—'}</b>${esc(piloto(L.id))} · ${L.nome}</div>`).join('')}
-      <div><b>${r.medidos} de ${N_SETORES}</b>setores com foto contada</div>
+      <div><b>${r.medidos} de ${N_SETORES}</b>${tr ? 'setores medidos' : 'setores com foto contada'}</div>
       <div><b>${t ? pct(t.cobertura) : '—'}</b>da área de público medida</div>
-      ${r.corrigidas.length ? `<div><b>${r.corrigidas.length}</b>${r.corrigidas.length === 1 ? 'setor com a contagem corrigida à mão' : 'setores com a contagem corrigida à mão'}</div>` : ''}
+      ${r.corrigidas.length ? `<div><b>${r.corrigidas.length}</b>${tr ? (r.corrigidas.length === 1 ? 'foto com a contagem corrigida à mão' : 'fotos com a contagem corrigida à mão') : r.corrigidas.length === 1 ? 'setor com a contagem corrigida à mão' : 'setores com a contagem corrigida à mão'}</div>` : ''}
     </div>
     ${r.lados.map(L => `
-    <div class="r-bloco"><h3>${esc(L.drones.join(', ') || L.drone)} · Piloto: ${esc(piloto(L.id))} · ${L.nome} · ${L.medidos} de ${L.setores.length} setores</h3>
-    <table><tr><th>Setor</th><th>Trecho</th><th>Hora da medição</th><th>Foto</th><th class="n">Público</th><th class="n">Mínimo</th><th class="n">Máximo</th><th class="n">Pessoas por m²</th><th class="n">Lotação</th><th class="n">Área medida</th><th>Situação</th></tr>
-    ${med.filter(m => m.lado === L.id).map(linhaSetor).join('')}
+    <div class="r-bloco${tr ? ' livre' : ''}"><h3>${esc(L.drones.join(', ') || L.drone)} · Piloto: ${esc(piloto(L.id))} · ${nomeGrupo(L)} · ${L.medidos} de ${L.setores.length} setores</h3>
+    <table><tr><th>Setor</th><th>${tr ? 'Entre as ruas' : 'Trecho'}</th><th>Hora da medição</th><th>${tr ? 'Fotos' : 'Foto'}</th><th class="n">Público</th><th class="n">Mínimo</th><th class="n">Máximo</th><th class="n">Pessoas por m²</th><th class="n">Lotação</th><th class="n">Área medida</th><th>Situação</th></tr>
+    ${med.filter(m => L.setores.includes(m.setor)).map(linhaSetor).join('')}
     <tr><td colspan="4"><b>Subtotal ${L.nome} (${esc(piloto(L.id))})</b></td><td class="n"><b>${L.sub ? cem(L.sub.central) : '—'}</b></td><td class="n">${L.sub ? cem(L.sub.minimo) : '—'}</td><td class="n">${L.sub ? cem(L.sub.maximo) : '—'}</td><td></td><td></td><td class="n">${L.sub ? pct(L.sub.cobertura) : '—'}</td><td>${L.pendentes.length ? plural(L.pendentes.length, 'pendente', 'pendentes') : 'completo'}</td></tr></table></div>`).join('')}
     <div class="r-bloco"><h3>Total consolidado</h3>
-    <table><tr><th>Lado</th><th>Piloto</th><th>Aeronave</th><th class="n">Setores</th><th class="n">Público</th><th class="n">Mínimo</th><th class="n">Máximo</th><th class="n">Área medida</th></tr>
-    ${r.lados.map(L => `<tr><td>${L.nome}</td><td>${esc(piloto(L.id))}</td><td>${esc(L.drones.join(', ') || L.drone)}</td><td class="n">${L.medidos} de ${L.setores.length}</td><td class="n">${L.sub ? cem(L.sub.central) : '—'}</td><td class="n">${L.sub ? cem(L.sub.minimo) : '—'}</td><td class="n">${L.sub ? cem(L.sub.maximo) : '—'}</td><td class="n">${L.sub ? pct(L.sub.cobertura) : '—'}</td></tr>`).join('')}
-    <tr><td colspan="3"><b>Total dos dois pilotos</b></td><td class="n"><b>${r.medidos} de ${N_SETORES}</b></td><td class="n"><b>${t ? cem(t.central) : '—'}</b></td><td class="n">${t ? cem(t.minimo) : '—'}</td><td class="n">${t ? cem(t.maximo) : '—'}</td><td class="n">${t ? pct(t.cobertura) : '—'}</td></tr></table></div>
+    <table><tr><th>${tr ? 'Trecho' : 'Lado'}</th><th>Piloto</th><th>Aeronave</th><th class="n">Setores</th><th class="n">Público</th><th class="n">Mínimo</th><th class="n">Máximo</th><th class="n">Área medida</th></tr>
+    ${r.lados.map(L => linhaTotal(nomeGrupo(L), `<td>${esc(piloto(L.id))}</td><td>${esc(L.drones.join(', ') || L.drone)}</td>`, L.sub, L.medidos, L.setores.length)).join('')}
+    <tr><td colspan="3"><b>Total dos dois pilotos</b></td><td class="n"><b>${r.medidos} de ${N_SETORES}</b></td><td class="n"><b>${t ? cem(t.central) : '—'}</b></td><td class="n">${t ? cem(t.minimo) : '—'}</td><td class="n">${t ? cem(t.maximo) : '—'}</td><td class="n">${t ? pct(t.cobertura) : '—'}</td></tr>
+    ${tr ? LADOS.map(L => linhaTotal('dos quais, ' + L.nome.replace('Lado', 'lado'), '<td colspan="2">os dois pilotos</td>', r.calc ? subtotal(r.calc.resumo, L.setores) : null, L.setores.filter(id => estadoSetor(r, id).medido).length, L.setores.length)).join('') : ''}</table></div>
     ${r.corrigidas.length ? `<div class="r-bloco"><h3>Correções manuais</h3>
-    <table><tr><th>Setor</th><th>Foto</th><th class="n">Contagem automática</th><th class="n">Corrigida para</th><th>Hora da correção</th><th>Origem</th><th>Observação</th></tr>
-    ${r.corrigidas.map(({ setor, foto: f }) => `<tr><td>${nomeSetor(setor)}</td><td class="q">${esc(f.d.arquivo)}</td><td class="n">${int(autoDaFoto(f))}</td><td class="n"><b>${int(f.manual.valor)}</b></td><td class="q">${dia(f.manual.quando)}, ${horaSeg(f.manual.quando)}</td><td>${esc(f.manual.origem)}</td><td>${esc(f.manual.obs || '')}</td></tr>`).join('')}</table></div>` : ''}
+    <table><tr><th>${tr ? 'Onde' : 'Setor'}</th><th>Foto</th><th class="n">Contagem automática</th><th class="n">Corrigida para</th><th>Hora da correção</th><th>Origem</th><th>Observação</th></tr>
+    ${r.corrigidas.map(({ setor, foto: f }) => `<tr><td>${setor ? nomeSetor(setor) : 'na foto toda: ' + esc(ondeVale(f))}</td><td class="q">${esc(f.d.arquivo)}</td><td class="n">${int(autoDaCorrecao(f))}</td><td class="n"><b>${int(f.manual.valor)}</b></td><td class="q">${dia(f.manual.quando)}, ${horaSeg(f.manual.quando)}</td><td>${esc(f.manual.origem)}</td><td>${esc(f.manual.obs || '')}</td></tr>`).join('')}</table></div>` : ''}
     ${r.calc && r.calc.resumo.alertas.length ? `<h3>Alertas</h3><table><tr><th>Nível</th><th>O quê</th></tr>${r.calc.resumo.alertas.map(a => `<tr><td>${a.nivel === 'critico' ? 'Crítico' : 'Atenção'}</td><td>${esc(textoAlerta(a))}</td></tr>`).join('')}</table>` : ''}
     <h3>Fotos da rodada</h3>
-    <table><tr><th>Setor</th><th>Piloto</th><th>Arquivo</th><th>Aeronave</th><th>Hora</th><th class="n">Altura</th><th class="n">Pessoas contadas</th><th>Observações</th><th>Selo</th></tr>${[...r.fotos].sort((a, b) => (a.setor || 99) - (b.setor || 99) || tempo(a) - tempo(b)).map(f =>
-      `<tr><td class="q">${f.descartada ? '—' : f.setor ? nomeSetor(f.setor) : f.extra ? 'a mais' : 'sem setor'}</td><td class="q">${f.lado ? esc(piloto(f.lado)) : '—'}</td><td class="q">${esc(f.d.arquivo)}</td><td class="q">${esc(nomeDrone(chaveDrone(f)))}</td><td class="q">${horaFoto(f) !== null ? horaSeg(horaFoto(f)) : '—'}</td><td class="n">${f.d.altura_rel_m !== null ? Math.round(f.d.altura_rel_m) + ' m' : '—'}</td><td class="n">${f.situacao === 'contada' ? int(oficial(f)) + (manualVale(f) ? ' (manual)' : '') : '—'}</td><td>${esc(obsDaFoto(f))}</td><td class="mono">${f.d.sha256 ? f.d.sha256.slice(0, 12) : '—'}</td></tr>`).join('')}</table>
+    <table><tr><th>${tr ? 'Setores' : 'Setor'}</th><th>Piloto</th><th>Arquivo</th><th>Aeronave</th><th>Hora</th><th class="n">Altura</th><th class="n">${tr ? 'Pessoas na foto' : 'Pessoas contadas'}</th>${tr ? '<th class="n">Entrou na conta</th>' : ''}<th>Observações</th><th>Selo</th></tr>${naOrdem(r.fotos).map(f => {
+      const u = r.calc && r.calc.porFoto.get(f.id);
+      return `<tr><td${tr ? '' : ' class="q"'}>${situacaoNaRodada(f)}</td><td class="q">${f.lado ? esc(piloto(f.lado)) : '—'}</td><td class="q">${esc(f.d.arquivo)}</td><td class="q">${esc(nomeDrone(chaveDrone(f)))}</td><td class="q">${horaFoto(f) !== null ? horaSeg(horaFoto(f)) : '—'}</td><td class="n">${f.d.altura_rel_m !== null ? Math.round(f.d.altura_rel_m) + ' m' : '—'}</td><td class="n">${f.situacao === 'contada' ? int(oficial(f)) + (manualVale(f) ? ' (manual)' : '') : '—'}</td>${tr ? `<td class="n">${u && u.partes ? int(u.cabecas) : '—'}</td>` : ''}<td>${esc(obsDaFoto(f))}</td><td class="mono">${f.d.sha256 ? f.d.sha256.slice(0, 12) : '—'}</td></tr>`;
+    }).join('')}</table>
     ${quadroAnuladas}
     ${quadroVersoes}
     ${notaMetodo()}
-    <div class="r-assina"><div>${esc(piloto('MASP'))}<br>Piloto · Drone 01 · lado MASP</div><div>${esc(piloto('Al. Santos'))}<br>Piloto · Drone 02 · lado Alameda Santos</div><div>Analista de processamento</div></div>`;
+    <div class="r-assina">${grupos().map(g => `<div>${esc(piloto(g.id))}<br>Piloto · ${g.drone} · ${g.nome.replace('Lado', 'lado').replace('Trecho', 'trecho')}</div>`).join('')}<div>Analista de processamento</div></div>`;
   if (ver.nova) guardaRel(`${e.id}|${v.n}`, $('relatorio').innerHTML);
   return ver;
 }
@@ -1484,16 +1720,16 @@ function montarRelatorio() {
       <div><b>${tempos.length ? hora(tempos[0]) + ' a ' + hora(tempos.at(-1)) : '—'}</b>${tempos.length ? 'período das fotos, ' + dia(tempos[0]) + (dia(tempos.at(-1)) !== dia(tempos[0]) ? ' a ' + dia(tempos.at(-1)) : '') : 'sem horário gravado'}</div>
     </div>
     <h3>Pilotos e setores</h3>
-    <table><tr><th>Aeronave</th><th>Piloto</th><th>Responsabilidade</th><th class="n">Setores</th><th>Quais</th></tr>${LADOS.map(L => `<tr><td>${L.drone}</td><td>${esc(piloto(L.id))}</td><td>${L.nome}</td><td class="n">${L.setores.length}</td><td>${nomeSetor(L.setores[0])} a ${nomeSetor(L.setores.at(-1))}</td></tr>`).join('')}</table>
+    <table><tr><th>Aeronave</th><th>Piloto</th><th>Responsabilidade</th><th class="n">Setores</th><th>Quais</th></tr>${grupos().map(L => `<tr><td>${L.drone}</td><td>${esc(piloto(L.id))}</td><td>${nomeGrupo(L)}</td><td class="n">${L.setores.length}</td><td>${faixaSetores(L.setores)}</td></tr>`).join('')}</table>
     <h3>Equipe técnica</h3>
     <table><tr><th>Função</th><th>Nome</th><th>Registro ou observação</th></tr>${cfg.equipe.map(p => `<tr><td>${esc(p.funcao)}</td><td>${esc(p.nome) || 'a cadastrar'}</td><td>${esc(p.obs)}</td></tr>`).join('')}</table>
     <h3>Aeronaves</h3>
     <table><tr><th>Aeronave</th><th>Modelo</th><th>Número de série</th><th>Função</th><th class="n">Fotos usadas</th></tr>${cfg.aeronaves.map(a => `<tr><td>${esc(a.apelido)}</td><td>${esc(a.modelo)}</td><td class="mono">${esc(a.serie) || 'a cadastrar'}</td><td>${esc(a.funcao)}</td><td class="n">${int(usadas.get(a.apelido) || 0)}</td></tr>`).join('')}
     ${[...usadas].filter(([n]) => !cfg.aeronaves.some(a => a.apelido === n)).map(([n, q]) => `<tr><td colspan="4">${esc(n)} (fora do cadastro)</td><td class="n">${int(q)}</td></tr>`).join('')}</table>
     <h3>Público por rodada</h3>
-    ${comHora.length ? `<table><tr><th>Rodada</th><th class="n">Público (soma dos dois pilotos)</th><th class="n">Mínimo</th><th class="n">Máximo</th>${LADOS.map(L => `<th class="n">${esc(piloto(L.id))} · ${L.curto}</th>`).join('')}<th class="n">Setores com foto</th><th>Pendentes</th><th class="n">Área medida</th><th>Publicação</th></tr>${comHora.map(r => {
+    ${comHora.length ? `<table><tr><th>Rodada</th><th class="n">Público (soma dos dois pilotos)</th><th class="n">Mínimo</th><th class="n">Máximo</th>${grupos().map(L => `<th class="n">${esc(piloto(L.id))} · ${L.curto}</th>`).join('')}<th class="n">${porTrecho() ? 'Setores medidos' : 'Setores com foto'}</th><th>Pendentes</th><th class="n">Área medida</th><th>Publicação</th></tr>${comHora.map(r => {
       const t = r.calc ? r.calc.resumo.total : null;
-      return `<tr><td>${esc(r.titulo)}</td><td class="n">${t ? cem(t.central) : '—'}</td><td class="n">${t ? cem(t.minimo) : '—'}</td><td class="n">${t ? cem(t.maximo) : '—'}</td>${r.lados.map(L => `<td class="n">${L.sub ? cem(L.sub.central) : '—'}<br><span class="nota">${L.medidos} de ${L.setores.length}</span></td>`).join('')}<td class="n">${r.medidos} de ${N_SETORES}</td><td>${r.pendentes.length ? esc(r.pendentes.map(nomeSetor).join(', ')) : 'nenhum'}</td><td class="n">${t ? pct(t.cobertura) : '—'}</td><td>${r.pub ? `rodada ${r.pub.n}, selo ${esc(r.pub.selo.slice(0, 12))}` : t ? 'não publicada' : 'sem setor medido'}</td></tr>`;
+      return `<tr><td>${esc(r.titulo)}</td><td class="n">${t ? cem(t.central) : '—'}</td><td class="n">${t ? cem(t.minimo) : '—'}</td><td class="n">${t ? cem(t.maximo) : '—'}</td>${r.lados.map(L => `<td class="n">${L.sub ? cem(L.sub.central) : '—'}<br><span class="nota">${L.medidos} de ${L.setores.length}</span></td>`).join('')}<td class="n">${r.medidos} de ${N_SETORES}</td><td>${r.pendentes.length ? esc(r.pendentes.map(id => nomePendente(r, id)).join(', ')) : 'nenhum'}</td><td class="n">${t ? pct(t.cobertura) : '—'}</td><td>${r.pub ? `rodada ${r.pub.n}, selo ${esc(r.pub.selo.slice(0, 12))}` : t ? 'não publicada' : 'sem setor medido'}</td></tr>`;
     }).join('')}</table>` : '<p>Nenhuma rodada com horário.</p>'}
     ${registro.rodadas.some(e => e.versoes.length || e.eventos.length) ? `<h3>Versões dos relatórios das rodadas, trocas de foto e reinícios</h3>
     <table><tr><th>Rodada</th><th>Quando</th><th>O que foi</th><th class="n">Público</th><th>Detalhe</th></tr>${registro.rodadas.flatMap(e => {
@@ -1503,15 +1739,15 @@ function montarRelatorio() {
         .sort((a, b) => a.q - b.q).map(x => `<tr><td class="q">${esc(nome)}</td><td class="q">${dia(x.q)}, ${horaSeg(x.q)}</td><td>${esc(x.o)}</td><td class="n">${x.p}</td><td>${esc(x.d)}</td></tr>`);
     }).join('')}</table>` : ''}
     ${fotos.some(f => (f.correcoes || []).length) ? `<h3>Correções manuais (registro completo)</h3>
-    <table><tr><th>Quando</th><th>Rodada</th><th>Foto</th><th>Setor</th><th>O que foi feito</th><th class="n">Automática na hora</th><th>Origem</th><th>Vale agora?</th></tr>${fotos.flatMap(f => (f.correcoes || []).map(c => [c, f])).sort((a, b) => a[0].quando - b[0].quando).map(([c, f]) => { const r = rodadaDe(f), ultima = f.correcoes.at(-1) === c; return `<tr><td class="q">${dia(c.quando)}, ${horaSeg(c.quando)}</td><td class="q">${r && r.ini !== null ? hora(r.ini) : '—'}</td><td class="q">${esc(f.d.arquivo)}</td><td class="q">${c.setor ? nomeSetor(c.setor) : 'foto inteira'}</td><td>${c.acao === 'restaurada' ? `restaurada a automática (a correção era ${int(c.anterior)})` : `corrigida para <b>${int(c.valor)}</b>`}</td><td class="n">${int(c.auto)}</td><td>${esc(c.origem || '')}${c.obs ? ' · ' + esc(c.obs) : ''}</td><td>${ultima && c.acao === 'corrigida' ? (manualVale(f) ? 'sim' : 'não (a foto mudou de setor ou foi descartada)') : ultima ? 'vale a automática' : 'substituída'}</td></tr>`; }).join('')}</table>` : ''}
+    <table><tr><th>Quando</th><th>Rodada</th><th>Foto</th><th>Setor</th><th>O que foi feito</th><th class="n">Automática na hora</th><th>Origem</th><th>Vale agora?</th></tr>${fotos.flatMap(f => (f.correcoes || []).map(c => [c, f])).sort((a, b) => a[0].quando - b[0].quando).map(([c, f]) => { const r = rodadaDe(f), ultima = f.correcoes.at(-1) === c; return `<tr><td class="q">${dia(c.quando)}, ${horaSeg(c.quando)}</td><td class="q">${r && r.ini !== null ? hora(r.ini) : '—'}</td><td class="q">${esc(f.d.arquivo)}</td><td class="q">${c.setor ? nomeSetor(c.setor) : c.regiao === 'publico' ? 'área de público da foto' : 'foto inteira'}</td><td>${c.acao === 'restaurada' ? `restaurada a automática (a correção era ${int(c.anterior)})` : `corrigida para <b>${int(c.valor)}</b>`}</td><td class="n">${int(c.auto)}</td><td>${esc(c.origem || '')}${c.obs ? ' · ' + esc(c.obs) : ''}</td><td>${ultima && c.acao === 'corrigida' ? (manualVale(f) ? 'sim' : 'não (a foto mudou de lugar ou foi descartada)') : ultima ? 'vale a automática' : 'substituída'}</td></tr>`; }).join('')}</table>` : ''}
     <h3>Cartões baixados</h3>
     ${lotes.length ? tabelaCartoes('') : '<p>Nenhum cartão baixado.</p>'}
     <h3>Fotos</h3>
-    ${fotos.length ? `<table><tr><th>Rodada</th><th>Setor</th><th>Piloto</th><th>Arquivo</th><th>Aeronave</th><th>Hora</th><th class="n">Altura</th><th class="n">Pessoas contadas</th><th>Observações</th><th>Selo</th></tr>${rodadas.map(r => [...r.fotos].sort((a, b) => (a.setor || 99) - (b.setor || 99) || (tempo(a) ?? 0) - (tempo(b) ?? 0)).map(f =>
-      `<tr><td>${r.ini === null ? 'sem horário' : hora(r.ini)}</td><td class="q">${f.descartada ? '—' : f.setor ? nomeSetor(f.setor) : f.extra ? 'a mais' : 'sem setor'}</td><td class="q">${f.lado ? esc(piloto(f.lado)) : '—'}</td><td class="q">${esc(f.d.arquivo)}</td><td class="q">${esc(nomeDrone(chaveDrone(f)))}</td><td class="q">${horaFoto(f) !== null ? hora(horaFoto(f)) : '—'}</td><td class="n">${f.d.altura_rel_m !== null ? Math.round(f.d.altura_rel_m) + ' m' : '—'}</td><td class="n">${f.situacao === 'contada' ? int(oficial(f)) + (manualVale(f) ? ' (manual)' : '') : '—'}</td><td>${esc(obsDaFoto(f))}</td><td class="mono">${selo(f)}</td></tr>`).join('')).join('')}</table>` : '<p>Nenhuma foto importada.</p>'}
+    ${fotos.length ? `<table><tr><th>Rodada</th><th>${porTrecho() ? 'Setores' : 'Setor'}</th><th>Piloto</th><th>Arquivo</th><th>Aeronave</th><th>Hora</th><th class="n">Altura</th><th class="n">Pessoas contadas</th><th>Observações</th><th>Selo</th></tr>${rodadas.map(r => naOrdem(r.fotos).map(f =>
+      `<tr><td>${r.ini === null ? 'sem horário' : hora(r.ini)}</td><td${porTrecho() ? '' : ' class="q"'}>${situacaoNaRodada(f)}</td><td class="q">${f.lado ? esc(piloto(f.lado)) : '—'}</td><td class="q">${esc(f.d.arquivo)}</td><td class="q">${esc(nomeDrone(chaveDrone(f)))}</td><td class="q">${horaFoto(f) !== null ? hora(horaFoto(f)) : '—'}</td><td class="n">${f.d.altura_rel_m !== null ? Math.round(f.d.altura_rel_m) + ' m' : '—'}</td><td class="n">${f.situacao === 'contada' ? int(oficial(f)) + (manualVale(f) ? ' (manual)' : '') : '—'}</td><td>${esc(obsDaFoto(f))}</td><td class="mono">${selo(f)}</td></tr>`).join('')).join('')}</table>` : '<p>Nenhuma foto importada.</p>'}
     ${fotos.some(f => f.anulada) ? `<h3>Fotos anuladas (rodadas reiniciadas)</h3>
     <table><tr><th>Arquivo</th><th>Aeronave</th><th>Hora da foto</th><th class="n">Pessoas contadas</th><th>Anulada em</th><th>Selo</th></tr>${fotos.filter(f => f.anulada).map(f => `<tr><td class="q">${esc(f.d.arquivo)}</td><td class="q">${esc(nomeDrone(chaveDrone(f)))}</td><td class="q">${horaFoto(f) !== null ? dia(horaFoto(f)) + ', ' + hora(horaFoto(f)) : '—'}</td><td class="n">${typeof f.pessoas === 'number' ? int(f.pessoas) : '—'}</td><td class="q">${dia(f.anulada.quando)}, ${horaSeg(f.anulada.quando)}</td><td class="mono">${selo(f)}</td></tr>`).join('')}</table>` : ''}
-    <div class="r-assina"><div>Coordenador geral da operação</div><div>${esc(piloto('MASP'))}<br>Piloto · Drone 01</div><div>${esc(piloto('Al. Santos'))}<br>Piloto · Drone 02</div></div>`;
+    <div class="r-assina"><div>Coordenador geral da operação</div>${grupos().map(g => `<div>${esc(piloto(g.id))}<br>Piloto · ${g.drone}</div>`).join('')}</div>`;
 }
 // Abre o relatório geral (true), o de uma rodada (a própria rodada) ou volta para a lista (false).
 function abrirRelatorio(qual) {
@@ -1638,13 +1874,17 @@ $('btCorrigir').onclick = () => {
   const f = selecionada;
   if (!f) return;
   corrAberta = true; $('corrErro').textContent = '';
+  $('corrRegiao').innerHTML = '<option value="">Na foto toda (os dois lados da avenida)</option>' + setoresNaFoto(f).map(id => `<option value="${id}">Só no setor ${nomeSetor(id)}</option>`).join('');
+  $('corrRegiao').value = manualVale(f) && pelaPlanta(f) && f.manual.setor ? String(f.manual.setor) : '';
   $('corrValor').value = manualVale(f) ? f.manual.valor : '';
   $('corrObs').value = manualVale(f) ? f.manual.obs || '' : '';
   if (manualVale(f) && [...$('corrOrigem').options].some(o => o.value === f.manual.origem)) $('corrOrigem').value = f.manual.origem;
   desenharCorrecao(); $('corrValor').focus();
 };
+$('corrRegiao').onchange = desenharCorrecao;
 $('btCorrigirTopo').onclick = () => { $('btCorrigir').onclick(); $('detCorr').scrollIntoView({ behavior: 'smooth', block: 'center' }); };
 $('btTrocar').onclick = () => { if (selecionada) pedirTroca(selecionada); };
+$('btContarSobra').onclick = () => { if (!selecionada || !selecionada.sobra) return; selecionada.pedida = true; organizar(); desenhar(); desenharDetalhe(); processarFila(); };
 $('entTroca').onchange = async e => {
   const alvo = trocaAlvo, arqs = [...e.target.files]; trocaAlvo = null; e.target.value = '';
   if (!alvo || !arqs.length) return;
@@ -1667,6 +1907,7 @@ $('btDescartar').onclick = () => {
   if (!selecionada.descartada) { selecionada.anulada = null; selecionada.troca = null; }       // voltou para a conta: deixa de ser anulada ou trocada
   if (!selecionada.descartada && selecionada.arq && (selecionada.pessoas === null || selecionada.semMapa)) { selecionada.situacao = 'fila'; processarFila(); }
   salvarHist(); organizar(); desenhar(); desenharDetalhe();
+  if (naFila().length) processarFila();          // uma foto de sobra pode ter passado a fazer falta
 };
 // O operador escolhe o setor da foto. Ela toma o lugar de outra que tenha sido posta à mão no mesmo setor.
 $('selSetor').onchange = e => {
@@ -1693,8 +1934,12 @@ $('cadTipo').onchange = e => { cfg.tipo = e.target.value === 'oficial' ? 'oficia
 $('cadSozinho').onchange = e => { cfg.sozinho = e.target.checked; mudouCadastro(); };
 $('cadRapida').onchange = e => { cfg.rapida = e.target.checked; mudouCadastro(); if (motor.estado.fase === 'pronto') motor.muda({}); };
 $('cadFiltro').onchange = e => { cfg.filtro = e.target.checked; mudouCadastro(); desenhar(); desenharDetalhe(); };
-$('cadCamera').onchange = e => { cfg.camera = CAMERAS[e.target.value] ? e.target.value : 'mavic3'; cfg.cameraEscolhida = true; mudouCadastro(); if (motor.estado.fase === 'pronto') motor.muda({}); };
-$('cadAlturaRota').onchange = e => { cfg.altura_rota = numero(e.target.value, [30, 150], 120); e.target.value = cfg.altura_rota; mudouCadastro(); if (motor.estado.fase === 'pronto') motor.muda({}); };
+$('cadDivisao').onchange = e => {                // muda quem cobre o quê: as rodadas já importadas são refeitas na hora, sem contar de novo
+  cfg.divisao = e.target.value === 'lado' ? 'lado' : 'trecho'; funcoesDaDivisao(); corrAberta = false;
+  desenharCadastro(); mudouCadastro(); organizar(); desenhar(); desenharDetalhe();
+};
+[0, 1].forEach(i => { $('cadCamera' + i).onchange = e => { cfg.aeronaves[i].modelo = 'DJI ' + CAMERAS[e.target.value].nome; desenharCadastro(); mudouCadastro(); if (motor.estado.fase === 'pronto') motor.muda({}); }; });
+$('cadAlturaRota').onchange = e => { cfg.altura_rota = numero(e.target.value, [30, 150], 70); e.target.value = cfg.altura_rota; mudouCadastro(); if (motor.estado.fase === 'pronto') motor.muda({}); };
 for (const k of Object.keys(LIMITES)) $('enc-' + k).onchange = e => { cfg.encaixe[k] = numero(e.target.value, LIMITES[k], PADRAO.encaixe[k]); e.target.value = String(cfg.encaixe[k]).replace('.', ','); mudouCadastro(true); };
 $('btSalvarCad').onclick = () => marcarSalvo(salvarCfg());
 $('btCopiarRota').onclick = async () => {
@@ -1727,11 +1972,20 @@ $('btRelTroca').onclick = () => {
   const r = rodadaAberta(), cx = $('relTrocaCx');
   if (!r) return;
   cx.hidden = !cx.hidden; $('btRelTroca').setAttribute('aria-expanded', String(!cx.hidden));
-  if (!cx.hidden) $('relTrocaSetor').innerHTML = r.lados.map(L => `<optgroup label="${esc(piloto(L.id))} · ${L.nome}">${L.setores.map(id => { const f = r.vaga.get(id); return `<option value="${id}">${nomeSetor(id)}: ${f ? esc(f.d.arquivo) + (f.situacao === 'contada' ? ' (' + int(oficial(f)) + ')' : '') : 'pendente, sem foto'}</option>`; }).join('')}</optgroup>`).join('');
+  if (cx.hidden) return;
+  const tr = porTrecho();
+  $('relTrocaTxt').textContent = tr ? 'Foto que vai ser trocada' : 'Setor da foto que vai ser trocada';
+  $('relTrocaNota').textContent = (tr ? 'Só esta foto muda.' : 'Só este setor muda.') + ' As outras fotos e contagens da rodada ficam como estão, e o relatório seguinte sai como versão revisada.';
+  $('relTrocaSetor').innerHTML = r.lados.map(L => {
+    const contagem = f => (f.situacao === 'contada' ? ' (' + int(oficial(f)) + ')' : '');
+    const fs = tr ? naOrdem(r.fotos.filter(f => !f.descartada && !f.sobra && f.pose && f.lado === L.id)).map(f => `<option value="f${f.id}">${esc(f.d.arquivo)}: ${esc(ondeVale(f) || 'coberta pelas vizinhas')}${contagem(f)}</option>`) : [];
+    const ss = L.setores.filter(id => !tr || r.vaga.has(id) || estadoSetor(r, id).pendente).map(id => { const f = r.vaga.get(id); return `<option value="${id}">${nomeSetor(id)}: ${f ? esc(f.d.arquivo) + contagem(f) : tr ? 'falta foto' : 'pendente, sem foto'}</option>`; });
+    return `<optgroup label="${esc(piloto(L.id))} · ${L.nome}">${fs.join('')}${ss.join('')}</optgroup>`;
+  }).join('');
 };
 $('btRelTrocaEscolher').onclick = () => {
-  const r = rodadaAberta(), id = parseInt($('relTrocaSetor').value, 10), f = r && r.vaga.get(id);
-  if (!r || !id) return;
+  const r = rodadaAberta(), v = $('relTrocaSetor').value, id = parseInt(v, 10), f = !r ? null : v[0] === 'f' ? r.fotos.find(x => x.id === +v.slice(1)) : r.vaga.get(id);
+  if (!r || !v) return;
   if (f) pedirTroca(f); else { faltaAlvo = { quando: r.ini, setor: id }; $('entFalta').click(); }
 };
 doisToques($('btRelReiniciar'), 'Confirmar: reiniciar a rodada', $('relMsg'), async () => {

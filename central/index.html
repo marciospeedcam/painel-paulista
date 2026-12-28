@@ -138,7 +138,9 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .rodada-cab{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline;justify-content:space-between}
 .total{font-variant-numeric:tabular-nums}.total b{font-size:22px}
 .lado{--cor:var(--masp);border:1px solid var(--fio);border-left:5px solid var(--cor);border-radius:10px;padding:10px 12px 12px;display:grid;gap:8px;background:color-mix(in srgb,var(--cor) 5%,var(--sup))}
-.lado.l-santos{--cor:var(--santos)}
+.lado.l-santos{--cor:var(--santos)}.lado.l-trecho{--cor:var(--eixo)}.l-trecho>.prog i{background:var(--bom)}
+.meia{display:grid;gap:5px;border-left:3px solid var(--mc);padding-left:9px;--mc:var(--masp)}.meia.l-santos{--mc:var(--santos)}
+.meia-nome{font-size:12.5px;font-weight:650;color:var(--tinta2)}
 .lado-cab{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;font-size:14px}
 .lado-nome b{font-size:15.5px}
 .lado-sub{margin-left:auto;font-variant-numeric:tabular-nums}.lado-sub b{font-size:19px}
@@ -168,7 +170,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
   <div class="rota-cab">
     <div>
       <h2 id="tRota">Rodadas: os 18 setores e os dois pilotos</h2>
-      <p class="sub">Cada rodada junta as fotos tiradas em sequência, uma por setor: 10 do lado MASP (Drone 01) e 8 do lado Alameda Santos (Drone 02). O público sai pela planta do evento, sem contar ninguém duas vezes, e o total é a soma dos dois lados. Setor verde: medido. Setor tracejado: pendente; toque nele para escolher a foto à mão.</p>
+      <p class="sub" id="tRotaSub">Cada rodada junta as fotos tiradas em sequência pelos dois drones.</p>
     </div>
     <span class="nota" id="pontosTxt"></span>
   </div>
@@ -223,6 +225,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
         <button class="bt" id="btPontos" type="button" hidden aria-pressed="true">Marcações: ligadas</button>
         <button class="bt" id="btGrade" type="button" hidden aria-pressed="true">Planta sobre a foto: ligada</button>
         <button class="bt forte" id="btCorrigirTopo" type="button" hidden>Corrigir contagem</button>
+        <button class="bt forte" id="btContarSobra" type="button" hidden>Contar esta foto assim mesmo</button>
         <button class="bt" id="btTrocar" type="button" hidden>Trocar a foto deste setor</button>
         <button class="bt" id="btDescartar" type="button" hidden>Descartar esta foto</button>
       </div>
@@ -238,6 +241,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
         </div>
       </div>
       <form class="corr-form" id="corrForm" hidden novalidate>
+        <label class="campo" id="corrRegiaoCx" hidden><span>Onde está o erro</span><select id="corrRegiao"></select></label>
         <label class="campo"><span id="corrRotulo">Pessoas nesta foto</span><input id="corrValor" type="number" inputmode="numeric" min="0" max="500000" step="1" autocomplete="off"></label>
         <label class="campo"><span>De onde veio o número</span><select id="corrOrigem"><option>SkyeBrowse</option><option>Contagem visual do operador</option><option>Outro programa ou método</option></select></label>
         <label class="campo"><span>Observação (opcional)</span><input id="corrObs" type="text" maxlength="120" autocomplete="off"></label>
@@ -293,7 +297,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
     <label class="campo">Girar a direção da câmera, em graus <input id="enc-giro" type="text" inputmode="decimal" autocomplete="off"></label>
     <label class="campo">Folga na borda da área de público, em metros <input id="enc-folga" type="text" inputmode="decimal" autocomplete="off"></label>
   </div>
-  <label class="marca-cx"><input id="cadSozinho" type="checkbox"><span>Publicar sozinho no link de resultados quando a rodada estiver completa: os 18 setores com foto contada. Desligado, alguém confere e aperta "Publicar".</span></label>
+  <label class="marca-cx"><input id="cadSozinho" type="checkbox"><span>Publicar sozinho no link de resultados quando a rodada estiver completa: os 18 setores medidos. Desligado, alguém confere e aperta "Publicar".</span></label>
   <label class="marca-cx"><input id="cadFiltro" type="checkbox" checked><span id="cadFiltroTxt">Filtro de presença: a contagem só vale onde o motor reconhece gente. Tira a multidão que não existe, que o motor via em plantação e telhado em fileiras, sombra de árvore, mato e brita. Nos testes: num recorte de campo sem ninguém, de 193 para 0; em seis fotos de bairro quase sem ninguém, a soma caiu de 905 para 64 (na rua e nas calçadas, 7); na foto de multidão (380 à mão) deu 367, e nas fotos noturnas não tirou gente. Ainda escapa objeto solto com cara de gente (botijão, brinquedo, fio, transformador, entulho, bolas): confira as marcações e corrija à mão. Deixe ligado. Cada foto mostra quanto o filtro tirou; se numa foto de multidão de verdade ele tirar gente, desligue aqui e conte as fotos de novo.</span></label>
   <label class="marca-cx"><input id="cadRapida" type="checkbox"><span id="cadRapidaTxt">Contagem rápida: conta cada foto com uma vez e meia menos detalhe (2,7 cm de chão por ponto, em vez de 1,8) e leva menos da metade do tempo. É para quando a rodada não cabe no tempo combinado neste computador. Nos testes ela contou 13% a menos numa foto de multidão. Só use se a contagem completa não couber no tempo. Gente isolada à noite pode escapar um pouco mais: numa das três fotos de teste o motor achou 5 pessoas onde na contagem completa achava 8. Só faz diferença em voo abaixo de uns 100 m; acima disso a foto já tem menos detalhe que isso.</span></label>
 </section>
@@ -301,8 +305,10 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
   <h2 id="tRotaS">Pontos de foto: um por setor</h2>
   <p class="sub" id="rotaTxt"></p>
   <div class="aviso" id="rotaAviso" hidden style="margin-top:10px"></div>
-  <div class="campos"><label class="campo">Altura de voo planejada, em metros <input id="cadAlturaRota" type="number" min="30" max="150" step="5" inputmode="numeric"></label>
-    <label class="campo">Drone usado na operação <select id="cadCamera"><option value="mavic3">Mavic 3 Pro (lente de 24 mm)</option><option value="mavic4">Mavic 4 Pro (lente de 28 mm)</option></select></label></div>
+  <div class="campos"><label class="campo">Como os dois drones dividem a avenida <select id="cadDivisao"><option value="trecho">Por trecho: cada um cobre os dois lados do seu pedaço</option><option value="lado">Por lado: um em cada lado, uma foto por setor</option></select></label>
+    <label class="campo">Altura de voo planejada, em metros <input id="cadAlturaRota" type="number" min="30" max="150" step="5" inputmode="numeric"></label>
+    <label class="campo"><span id="cadCameraTxt0">Drone 01</span><select id="cadCamera0"><option value="mavic4">Mavic 4 Pro (lente de 28 mm)</option><option value="mavic3">Mavic 3 Pro (lente de 24 mm)</option><option value="mavic2">Mavic 2 Pro (lente de 28 mm)</option></select></label>
+    <label class="campo"><span id="cadCameraTxt1">Drone 02</span><select id="cadCamera1"><option value="mavic4">Mavic 4 Pro (lente de 28 mm)</option><option value="mavic3">Mavic 3 Pro (lente de 24 mm)</option><option value="mavic2">Mavic 2 Pro (lente de 28 mm)</option></select></label></div>
   <p class="nota" style="margin:10px 0 0">A regra geral da ANAC para drones é voar até 120 m de altura. Em cima de público vale a altura que estiver na autorização do voo.</p>
   <p class="nota" id="rotaResumo" style="margin:6px 0 0"></p>
   <details class="rota"><summary>Ver os pontos de cada piloto, com latitude e longitude</summary>
@@ -313,7 +319,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 </section>
 <section class="cartao" aria-labelledby="tEq">
   <h2 id="tEq">Equipe técnica</h2>
-  <p class="sub">O contrato pede 1 coordenador, 2 pilotos, 2 observadores e 2 analistas. O nome de cada piloto aparece nas medições do lado dele e nos relatórios.</p>
+  <p class="sub">O contrato pede 1 coordenador, 2 pilotos, 2 observadores e 2 analistas. O nome de cada piloto aparece nas medições dele e nos relatórios.</p>
   <div class="rolagem"><table class="tab-cad" id="cadEquipe"></table></div>
 </section>
 <section class="cartao" aria-labelledby="tAer">
@@ -370,7 +376,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 #relatorio .r-sub{color:#444}#relatorio table{font-size:12px;font-variant-numeric:tabular-nums}
 #relatorio th{text-align:left;font-weight:650;border-bottom:1px solid #777;padding:4px 10px 4px 0;white-space:nowrap}
 #relatorio td{padding:4px 10px 4px 0;border-bottom:1px solid #ddd;vertical-align:top;overflow-wrap:break-word}
-#relatorio td:first-child,#relatorio td.q,#relatorio td.n,#relatorio td.mono{white-space:nowrap}#relatorio .r-bloco{break-inside:avoid}
+#relatorio td:first-child,#relatorio td.q,#relatorio td.n,#relatorio td.mono{white-space:nowrap}#relatorio .r-bloco{break-inside:avoid}#relatorio .r-bloco.livre{break-inside:auto}
 #relatorio td.n,#relatorio th.n{text-align:right}#relatorio .r-nota{border:1px solid #c9a227;background:#fff8e0;padding:8px 10px;border-radius:6px;margin:12px 0}
 #relatorio .r-resumo{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 18px;margin-top:8px}
 #relatorio .r-resumo b{display:block;font-size:20px}#relatorio .r-assina{display:grid;grid-template-columns:repeat(3,1fr);gap:28px;margin-top:46px}
@@ -385,12 +391,12 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
   </section>
   <section class="cartao" aria-labelledby="tRod">
     <h2 id="tRod">Relatório de cada rodada</h2>
-    <p class="sub">Um documento por rodada, com os dois pilotos, os setores de cada um, a hora de cada medição, os subtotais e o total. Sai como completo quando os 18 setores têm foto, e como parcial, com a lista dos pendentes, quando falta algum. Dá para imprimir ou salvar em PDF.</p>
+    <p class="sub">Um documento por rodada, com os dois pilotos, os setores de cada um, a hora de cada medição, os subtotais e o total. Sai como completo quando os 18 setores estão medidos, e como parcial, com a lista dos pendentes, quando falta algum. Dá para imprimir ou salvar em PDF.</p>
     <div class="rolagem" id="relRodadas"><p class="vazio">Nenhuma rodada ainda.</p></div>
   </section>
   <section class="cartao" aria-labelledby="tGeral">
     <h2 id="tGeral">Relatório geral da operação</h2>
-    <p class="sub">Junta tudo num documento só: pilotos e setores, equipe, aeronaves, todas as rodadas com o subtotal de cada lado, os cartões baixados e a lista de fotos com a contagem de cada uma. Dá para imprimir ou salvar em PDF.</p>
+    <p class="sub">Junta tudo num documento só: pilotos e setores, equipe, aeronaves, todas as rodadas com o subtotal de cada piloto, os cartões baixados e a lista de fotos com a contagem de cada uma. Dá para imprimir ou salvar em PDF.</p>
     <div class="linha" style="margin-top:12px"><button class="bt forte" id="btRelGeral" type="button">Abrir o relatório geral</button></div>
   </section>
   <section class="cartao perigo" aria-labelledby="tZera">
@@ -407,15 +413,15 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
     <button class="bt forte" id="btRelImprimir" type="button">Imprimir ou salvar em PDF</button>
     <span class="rel-rodada" id="relRodadaAcoes" hidden>
       <button class="bt" id="btRelReabrir" type="button">Reabrir e editar a rodada</button>
-      <button class="bt" id="btRelTroca" type="button" aria-expanded="false" aria-controls="relTrocaCx">Trocar a foto de um setor</button>
+      <button class="bt" id="btRelTroca" type="button" aria-expanded="false" aria-controls="relTrocaCx">Trocar uma foto</button>
       <button class="bt" id="btRelReiniciar" type="button">Reiniciar a rodada</button>
     </span>
     <button class="bt" id="btRelAtual" type="button" hidden>Ver a versão atual</button>
   </div>
   <div class="rel-painel" id="relTrocaCx" hidden>
-    <label class="campo">Setor da foto que vai ser trocada <select id="relTrocaSetor"></select></label>
+    <label class="campo"><span id="relTrocaTxt">Setor da foto que vai ser trocada</span><select id="relTrocaSetor"></select></label>
     <button class="bt forte" id="btRelTrocaEscolher" type="button">Escolher a foto nova</button>
-    <span class="nota">Só este setor muda. As outras fotos e contagens da rodada ficam como estão, e o relatório seguinte sai como versão revisada.</span>
+    <span class="nota" id="relTrocaNota">Só este setor muda. As outras fotos e contagens da rodada ficam como estão, e o relatório seguinte sai como versão revisada.</span>
   </div>
   <p class="nota rel-msg" id="relMsg" role="status"></p>
   <div class="rel-versoes" id="relVersoes" hidden></div>

@@ -69,13 +69,16 @@ button,select{font:inherit;color:inherit}button:focus-visible,select:focus-visib
 .filtro a.bt{background:var(--sup);border:1px solid var(--eixo);border-radius:8px;padding:7px 12px;min-height:38px;display:inline-flex;align-items:center;color:inherit;text-decoration:none}
 .filtro a.bt:hover{background:var(--sup2)}.filtro a.bt:focus-visible{outline:2px solid var(--acento);outline-offset:2px}.filtro a.bt[hidden]{display:none}
 #recente{border-color:var(--acento);color:var(--acento);font-weight:650}
+@media (max-width:820px){.demo{order:-4}.filtro{order:-3}.duo{order:-2}.filtro.rels{order:-1}html.geral .filtro.rels{order:-3}.filtro #ant span,.filtro #seg span{display:none}.filtro .prox{margin-left:0;flex-basis:100%}}
 </style>
 <div class="filtro" aria-label="Escolher a rodada">
-  <button id="ant" type="button" aria-label="Rodada anterior">‹ Anterior</button>
+  <button id="ant" type="button" aria-label="Rodada anterior">‹<span> Anterior</span></button>
   <select id="rodada" aria-label="Rodada mostrada"></select>
-  <button id="seg" type="button" aria-label="Rodada seguinte">Seguinte ›</button>
+  <button id="seg" type="button" aria-label="Rodada seguinte"><span>Seguinte </span>›</button>
   <button id="recente" type="button" hidden>Ir para a mais recente</button>
   <span class="prox" id="prox"></span>
+</div>
+<div class="filtro rels" aria-label="Relatórios">
   <span class="acoes">
     <button id="geral" type="button" aria-pressed="false">Relatório geral</button>
     <a class="bt" id="verPdf" target="_blank" rel="noopener" hidden>Visualizar relatório</a>
@@ -85,7 +88,12 @@ button,select{font:inherit;color:inherit}button:focus-visible,select:focus-visib
 </div>
 
 <style>
-.duo{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,4fr);gap:16px}
+.alertas ul{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:8px}
+.alertas li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;align-items:start;padding:9px 10px;border-radius:8px;background:var(--sup2);border-left:4px solid var(--eixo)}
+.alertas li.crit{border-left-color:var(--crit)}.alertas li.aten{border-left-color:var(--aten)}
+.alertas .onde{font-weight:650}.alertas .oque{grid-column:2;color:var(--tinta2);font-size:13px}
+.alertas .nada{background:none;border:0;padding:6px 0;color:var(--tinta2)}
+.duo{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,4fr);gap:16px;align-items:start}.col{display:grid;gap:16px;min-width:0}
 @media (max-width:820px){.duo{grid-template-columns:minmax(0,1fr)}}
 .heroi .rot{color:var(--tinta2);font-size:14px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
 .heroi .num{font-size:clamp(46px,9vw,68px);font-weight:700;line-height:1.05;letter-spacing:-.02em;margin:6px 0 2px}
@@ -99,7 +107,7 @@ button,select{font:inherit;color:inherit}button:focus-visible,select:focus-visib
 .gnum{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px 22px;margin-top:14px}
 .gnum div{min-width:0}.gnum b{display:block;font-size:26px;line-height:1.15;font-variant-numeric:tabular-nums}.gnum span{display:block;font-size:13px;color:var(--tinta2)}
 .glist{margin:12px 0 0;padding:0;list-style:none;font-size:13.5px;display:grid;gap:4px}
-html.geral .duo,html.geral .cartao.mapa,html.geral .cartao.fotos,html.geral section[aria-labelledby="sTit"]{display:none}
+html.geral .duo,html.geral .cartao.alertas,html.geral .cartao.mapa,html.geral .cartao.fotos,html.geral section[aria-labelledby="sTit"]{display:none}
 html.geral #hist tr.atual{background:none}
 </style>
 <section class="cartao gres" id="gResumo" aria-labelledby="gTit" hidden>
@@ -109,7 +117,34 @@ html.geral #hist tr.atual{background:none}
   <ul class="glist" id="gLista"></ul>
 </section>
 
+<style>
+.cheio ol{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:2px}
+.cf{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:3px 10px;align-items:baseline;width:100%;padding:9px 8px;border:0;border-radius:8px;background:none;text-align:left;cursor:pointer;--cor:var(--acento)}
+.cf:hover,.cf[aria-pressed="true"]{background:var(--sup2)}.cf.aten{--cor:var(--aten)}.cf.crit{--cor:var(--crit)}
+.cf .pos{grid-row:1/4;align-self:start;width:28px;height:28px;border-radius:50%;background:var(--sup2);display:grid;place-items:center;font-size:13px;font-weight:700;font-variant-numeric:tabular-nums}
+.cf:hover .pos,.cf[aria-pressed="true"] .pos{background:var(--sup)}
+.cf .nome{font-size:16px;font-weight:700}.cf .pc{font-size:22px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums;text-align:right}
+.cf .ruas{grid-column:2/4;font-size:13.5px;margin-top:-2px}
+.cf .tr{grid-column:2/4;position:relative;height:10px;border-radius:999px;background:color-mix(in srgb,var(--cor) 20%,var(--sup));margin:3px 0 2px}
+.cf .tr span{display:block;height:100%;border-radius:999px;background:var(--cor);max-width:100%}
+.cf .tr i{position:absolute;top:-2px;bottom:-2px;left:75%;width:1px;background:var(--tinta2);opacity:.6}
+.cf .inf{grid-column:2/4;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;font-size:13px;color:var(--tinta2);font-variant-numeric:tabular-nums}.cf .inf b{color:var(--tinta);font-weight:650}
+.cheio .semm{margin:12px 0 0;border:1px solid var(--aten);background:color-mix(in srgb,var(--aten) 14%,var(--sup));border-radius:8px;padding:8px 12px;font-size:13.5px}.cheio .semm[hidden],.cheio .velha[hidden]{display:none}
+.cheio .velha{margin:10px 0 0;border:1px solid var(--crit);background:color-mix(in srgb,var(--crit) 12%,var(--sup));border-radius:8px;padding:8px 12px;font-size:14px;font-weight:650}
+.cheio .resumo{display:flex;flex-wrap:wrap;gap:6px 8px;margin-top:8px}.cheio .nt{margin:12px 0 0;font-size:12.5px;color:var(--tinta2)}
+</style>
 <div class="duo">
+  <section class="cartao cheio" aria-labelledby="cfTit">
+    <h2 id="cfTit">Onde está mais cheio agora</h2>
+    <p class="sub" id="cfSub">&nbsp;</p>
+    <div class="velha" id="cfVelha" role="alert" hidden></div>
+    <div class="resumo" id="cfResumo"></div>
+    <ol id="cfLista"></ol>
+    <details id="cfMais"><summary>Ver os outros setores em ordem</summary><ol id="cfResto"></ol></details>
+    <div class="semm" id="cfSem" hidden></div>
+    <p class="nt" id="cfNota"></p>
+  </section>
+  <div class="col">
   <section class="cartao heroi" aria-labelledby="hRot">
     <div class="rot"><span id="hRot">Público presente</span><span class="selo neutro" id="hSit"></span></div>
     <div class="num" id="hNum">–</div>
@@ -119,25 +154,20 @@ html.geral #hist tr.atual{background:none}
     <div class="sub" id="hOcup">&nbsp;</div>
     <dl>
       <div><dt>Por lado</dt><dd id="hLados">–</dd></div>
+      <div id="hPilCx" hidden><dt>Por piloto</dt><dd id="hPil">–</dd></div>
       <div><dt>Setores</dt><dd id="hSet">–</dd></div>
       <div><dt>Área medida</dt><dd id="hArea">–</dd></div>
       <div><dt>Aeronaves</dt><dd id="hAero">–</dd></div>
     </dl>
   </section>
-
-<style>
-.alertas ul{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:8px}
-.alertas li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;align-items:start;padding:9px 10px;border-radius:8px;background:var(--sup2);border-left:4px solid var(--eixo)}
-.alertas li.crit{border-left-color:var(--crit)}.alertas li.aten{border-left-color:var(--aten)}
-.alertas .onde{font-weight:650}.alertas .oque{grid-column:2;color:var(--tinta2);font-size:13px}
-.alertas .nada{background:none;border:0;padding:6px 0;color:var(--tinta2)}
-</style>
   <section class="cartao alertas" aria-labelledby="aTit">
     <h2 id="aTit">Alertas desta rodada</h2>
     <p class="sub" id="aSub">Crítico: quadrante com 4 ou mais pessoas por m², ou setor na lotação.</p>
     <ul id="aLista"></ul>
   </section>
+  </div>
 </div>
+
 
 <style>
 .lados{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 28px;margin-top:12px}
@@ -158,11 +188,14 @@ html.geral #hist tr.atual{background:none}
 .st .tr span{display:block;height:100%;border-radius:999px;background:var(--cor);max-width:100%}
 .st .tr i{position:absolute;top:-2px;bottom:-2px;left:75%;width:1px;background:var(--tinta2);opacity:.55}
 .st{--cor:var(--acento)}.st.aten{--cor:var(--aten)}.st.crit{--cor:var(--crit)}
+.pils{list-style:none;margin:10px 0 4px;padding:0;display:grid;gap:6px 28px;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));font-size:13.5px}.pils[hidden]{display:none}
+.pils li{padding:8px 10px;background:var(--sup2);border-radius:8px}.pils b{font-weight:650}.pils span{color:var(--tinta2)}
 .st .obs{grid-column:2/4;display:flex;flex-wrap:wrap;gap:5px;font-size:12px;color:var(--tinta2)}.st .obs:empty{display:none}
 </style>
 <section class="cartao" aria-labelledby="sTit">
-  <h2 id="sTit">Os 18 setores, por piloto</h2>
-  <p class="sub">Cada lado da avenida é medido por um piloto, com o seu drone. O total da rodada é a soma dos dois lados, e cada pedaço da avenida entra na conta uma vez só. Em cada setor: pessoas estimadas e porcentagem da lotação (4 pessoas por m², pela planta); o traço marca 75%. Os setores vão do palco para a Al. Joaquim Eugênio de Lima.</p>
+  <h2 id="sTit">Os 18 setores</h2>
+  <ul class="pils" id="sPil" hidden></ul>
+  <p class="sub"><span id="sComo"></span> Em cada setor: pessoas estimadas e porcentagem da lotação (4 pessoas por m², pela planta); o traço marca 75%. Os setores vão do palco para a Al. Joaquim Eugênio de Lima.</p>
   <div class="lados">
     <div class="l-masp"><div class="lcab" id="lMasp"></div><ol id="sMasp"></ol></div>
     <div class="l-santos"><div class="lcab" id="lSantos"></div><ol id="sSantos"></ol></div>
@@ -176,6 +209,8 @@ html.geral #hist tr.atual{background:none}
 .mapa .tk{stroke:var(--eixo);stroke-width:1}.mapa .eixo{stroke:var(--eixo);stroke-width:1}
 .c0{fill:var(--d0)}.c1{fill:var(--d1)}.c2{fill:var(--d2)}.c3{fill:var(--d3)}.c4{fill:var(--d4)}.c5{fill:var(--d5)}
 .mapa .cel{stroke:var(--sup);stroke-width:1}.mapa .cel:hover{stroke:var(--tinta);stroke-width:1.5}
+.mapa .dest{fill:none;stroke:var(--tinta);stroke-width:3;stroke-linejoin:round;pointer-events:none}.mapa .destcx{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-top:10px;font-size:14px}.mapa .destcx[hidden]{display:none}
+.mapa .destcx button{background:var(--sup);border:1px solid var(--eixo);border-radius:8px;padding:5px 12px;min-height:34px;cursor:pointer;font-size:13px}
 .mapa .cr{stroke:var(--crit);stroke-width:2.5;stroke-linecap:square;fill:none;pointer-events:none}
 .leg{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;font-size:12.5px;color:var(--tinta2);margin-top:12px}
 .leg .esc{display:flex;align-items:center;gap:0}.leg .esc span{display:grid;place-items:center;width:30px;height:18px;font-size:11px;font-weight:650}
@@ -192,6 +227,7 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
 <section class="cartao mapa" aria-labelledby="mTit">
   <h2 id="mTit">Mapa de calor da avenida</h2>
   <p class="sub">Cada quadrado é um quadrante de 10 m por 10 m. O palco fica no começo, à esquerda. Lado MASP em cima, lado Alameda Santos embaixo. Os números são os setores de cada lado.</p>
+  <div class="destcx" id="mDest" role="status" hidden><span id="mDestTxt"></span><button type="button" id="mDestX">Tirar o destaque</button></div>
   <div id="mapa"></div>
   <div class="leg">
     <span>Pessoas por m²</span>
@@ -264,7 +300,7 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
   <div class="notas">
     <p>O número é o público presente ao mesmo tempo no momento de cada medição. Não é o total de pessoas que passaram pelo evento.</p>
     <p>Cálculo: método de Jacobs. Público = soma de área útil × densidade em cada quadrante. Mínimo e máximo: <span id="nFaixa">0,5</span> pessoa por m² para menos e para mais nos quadrantes com gente. Totais arredondados na centena, setores na dezena.</p>
-    <p>São 18 setores, pela planta do evento: 10 do lado MASP, medidos com o Drone 01, e 8 do lado Alameda Santos, medidos com o Drone 02. Cada rodada completa tem 18 fotos, uma por setor. O lado de cada piloto é medido pelas fotos dele; a foto do outro piloto só entra no pedaço que as dele não alcançam. O total é a soma dos dois lados, sem sobreposição. Setor sem foto fica como pendente e não entra na soma.</p>
+    <p id="nDiv"></p>
     <p>Quadrante sem imagem válida fica como “sem medição” e não entra na soma.</p>
     <p>A contagem automática de uma foto pode ser corrigida à mão pelo operador antes da publicação, quando ele confere a imagem e vê diferença. O setor corrigido sai marcado, com o número automático, a hora e a origem da correção.</p>
     <p>Selo desta rodada: <code id="nSelo">–</code></p>
@@ -294,7 +330,10 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
   .cartao{break-inside:avoid;padding:10px 12px}.cartao.hist{break-inside:auto}.cartao.fotos:has(details[open]){break-inside:auto}
   section[aria-labelledby="sTit"],.cartao.alertas{break-inside:auto}.st .obs{font-size:10px}
   tr,li{break-inside:avoid}.heroi .num{font-size:40px;margin:2px 0}.medidor{margin:8px 0 4px}.heroi dl{margin-top:6px;font-size:11px}.alertas li{padding:6px 8px}.h2,h2{font-size:13px}.sub{font-size:11px}.notas,.rev{font-size:11px}
-  .duo{display:block!important}.duo>.cartao+.cartao{margin-top:8px}.alertas ul{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;margin-top:6px}
+  .duo{display:flex!important;flex-direction:column;align-items:stretch;gap:8px}.duo>.col{order:-1;gap:8px}.so-tela{display:none!important}
+  .cheio ol{grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 18px;margin-top:6px}.cf{padding:3px 0;gap:1px 8px;grid-template-columns:20px minmax(0,1fr) auto}.cf .pos{width:20px;height:20px;font-size:11px}.cf .nome{font-size:12px}.cf .pc{font-size:14px}.cf .ruas,.cf .inf{font-size:10.5px;gap:2px 8px}.cf .tr{height:6px}.cheio .nt{margin-top:6px;font-size:10.5px}
+  .pils{margin:6px 0 4px;gap:6px}.pils li{padding:5px 8px;font-size:10.5px}
+  .alertas ul{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;margin-top:6px}
   .lados{display:block!important}.lados>div{margin-top:8px}.lcab{break-inside:avoid;break-after:avoid}h2,.cartao>.sub{break-after:avoid}.lados ol{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 18px!important}
   .oper .og{grid-template-columns:minmax(0,4fr) minmax(0,5fr)!important}
   .rol{overflow:visible}table{font-size:10px}th,td{padding:2px 6px;white-space:normal}.oper li{padding:2px 0;font-size:10.5px}.notas{margin-top:8px;gap:3px;font-size:10.5px}.notas p{max-width:none}.assina{margin-top:12px}.rev{margin-top:4px}th{font-size:10px}
@@ -457,6 +496,13 @@ function resumoDoLado(L, r) {
   for (const id of ids) { const v = r.setores[id - 1], a = setor[id].area; central += v[0]; min += v[1]; max += v[2]; am += a * v[5]; at += a; if (v[5] >= 0.005) medidos++; else pendentes.push(nomeCurto(id)); }
   return { ids, drone: L.drone, medidos, pendentes, central, min, max, cobertura: at ? am / at : 0 };
 }
+// Divisão por trecho: cada drone cobre os dois lados da avenida no trecho dele. Devolve os dois trechos da rodada, com o piloto de cada
+// um, ou null se a rodada é da divisão por lado (um piloto em cada lado).
+function trechosDe(r) {
+  if (!r || r.divisao !== "trecho" || !Array.isArray(r.trechos)) return null;
+  const op = Dd.operacao || {};
+  return r.trechos.map((x, i) => { const p = (op.pilotos || []).find(q => q.trecho === x.id), e = (op.equipe || []).filter(q => /piloto/i.test(q.funcao))[i]; return Object.assign({}, x, { piloto: x.piloto || (p && p.piloto) || (e && e.nome) || "" }); });
+}
 const HMS = h => h ? h.slice(0, 2) + "h" + h.slice(3, 5) : "";          // "22:03:15" -> "22h03"
 function lacunaEntre(a, b) { return (Dd.lacunas || []).find(l => T(l.ini) >= T(a) && T(l.fim) <= T(b)); }
 
@@ -484,7 +530,7 @@ function desenhar() {
   $("imprimir").hidden = noClaude;
   if (noClaude) $("prox").textContent += (($("prox").textContent ? " · " : "") + "Para imprimir ou baixar o PDF, abra o painel pelo link direto.");
   if (r.pdf && !noClaude) $("baixarPdf").setAttribute("download", emp + "-rodada-" + String(r.n).padStart(2, "0") + "-" + HM(r.hora) + ".pdf");
-  heroi(r); alertas(r); setoresPorLado(r); mapa(r); curva(); historico(); tabelaQuadrantes(r); fotos(r); operacao();
+  cheios(r); heroi(r); alertas(r); setoresPorLado(r); mapa(r); curva(); historico(); tabelaQuadrantes(r); fotos(r); operacao();
   $("nSelo").textContent = r.selo;
   if (geral) {                                          // relatório geral: todas as rodadas num documento só
     const g = Dd.relatorio_geral_pdf;
@@ -526,6 +572,82 @@ function resumoGeral() {
   for (const x of lac) H("li", null, "Sem medição das " + HM(x.ini) + " às " + HM(x.fim) + ": " + x.motivo + ". O período não foi estimado.", l);
 }
 
+// ---------- onde está mais cheio: os setores em ordem de lotação, para quem decide fechar ou abrir uma entrada
+// Setor com menos da metade da área medida não entra na ordem: aparece à parte, como "sem medição". Nunca como vazio.
+const MEDIDO_MIN = 0.5, TOPO = 5, CE = x => (x >= 1000 ? C100(x) : nf.format(Math.round(x / 10) * 10));
+let destaque = null;
+const ruasDoSetor = s => "entre " + s.trecho.replace(/\s*\(.*?\)/g, "").split(" – ").map(x => (/^Av\. |^Al\. |^R\. /.test(x) ? "a " : "") + x).join(" e ");
+function minutosDesde(iso) { return Math.floor((Date.now() - T(iso)) / 60000); }
+function relogioDaMedicao() {                          // há quanto tempo é a medição; avisa quando ela ficou velha para decidir
+  const r = Dd && Dd.rodadas[sel], ult = sel === Dd.rodadas.length - 1;
+  if (!r) return;
+  const h = +r.hora.slice(11, 13), limite = h >= 22 || h < 1 ? 30 : 50, m = minutosDesde(r.hora), vale = !Dd.simulado && ult && m >= 0 && m < 24 * 60;
+  $("cfTempo") && ($("cfTempo").textContent = vale ? (m < 1 ? ", agora há pouco" : ", há " + m + (m === 1 ? " minuto" : " minutos")) : "");
+  $("cfVelha").hidden = !(vale && m > limite);
+  $("cfVelha").textContent = "Esta medição tem mais de " + limite + " minutos. A avenida pode ter mudado: confira no local antes de decidir.";
+}
+function cheios(r) {
+  const ult = sel === Dd.rodadas.length - 1, ant = sel > 0 ? Dd.rodadas[sel - 1] : null, t = r.total;
+  const med = {}; for (const m of r.medicoes || []) med[m.setor] = m;
+  $("cfTit").textContent = ult ? "Onde está mais cheio agora" : "Onde estava mais cheio às " + HM(r.hora);
+  const sub = $("cfSub"); sub.textContent = "Medição das " + HM(r.hora); H("span", null, "", sub).id = "cfTempo";
+  sub.appendChild(document.createTextNode(": " + C100(t.central) + " pessoas na avenida" + (t.cobertura < 0.95 ? " (só na parte medida)" : ", " + P(t.central / lotTotal) + " da lotação") + "."));
+  const todos = r.setores.map((v, i) => ({ id: i + 1, v, s: setor[i + 1], cob: v[5], oc: v[4] }));
+  const lista = todos.filter(x => x.cob >= MEDIDO_MIN).sort((a, b) => b.oc - a.oc || b.v[9] - a.v[9]), sem = todos.filter(x => x.cob < MEDIDO_MIN);
+  const nCrit = lista.filter(x => x.v[8] === "critico").length, nAten = lista.filter(x => x.v[8] === "atencao").length, res = $("cfResumo"); res.textContent = "";
+  const chip = (cls, txt) => { const c = H("span", "selo " + cls, null, res); if (ICO[cls]) c.innerHTML = ICO[cls]; c.appendChild(document.createTextNode(txt)); };
+  if (nCrit) chip("crit", nCrit + (nCrit === 1 ? " setor na lotação" : " setores na lotação"));
+  if (nAten) chip("aten", nAten + (nAten === 1 ? " setor acima de 75%" : " setores acima de 75%"));
+  if (!nCrit && !nAten && lista.length) chip("neutro", "Nenhum setor acima de 75%");
+  for (const [ol, xs, de] of [[$("cfLista"), lista.slice(0, TOPO), 0], [$("cfResto"), lista.slice(TOPO), TOPO]]) {
+    ol.textContent = "";
+    xs.forEach((x, k) => linhaCheio(ol, x, de + k + 1, r, ant, med[x.id]));
+  }
+  $("cfMais").hidden = lista.length <= TOPO;
+  $("cfSem").hidden = !sem.length;
+  if (sem.length) {
+    const nada = sem.filter(x => x.cob < 0.05), pouco = sem.filter(x => x.cob >= 0.05);
+    $("cfSem").textContent = [nada.length ? "Sem medição nesta rodada: " + listaSetores(nada.map(x => x.id)) + "." : "", pouco.length ? "Medidos só num pedaço, sem conclusão para o setor: " + pouco.map(x => nomeCurto(x.id) + " (" + P(x.cob) + " da área)").join(", ") + "." : ""].filter(Boolean).join(" ") + (sem.length === 1 ? " Isso não quer dizer que está vazio." : " Isso não quer dizer que estão vazios.");
+  }
+  $("cfNota").textContent = "A porcentagem é da lotação do setor na planta do evento (4 pessoas por m²); o traço na barra marca 75%. Pela planta, quando o setor chega à lotação o acesso fecha e a via vira saída de emergência. Os números são estimativas, com a margem do método."; H("span", "so-tela", " Toque num setor para ver onde ele fica no mapa.", $("cfNota"));
+  relogioDaMedicao();
+  // a tendência compara com a rodada anterior, que pode ainda não ter sido baixada
+  if (ant && !ant.dens && ant.arquivo) completar(ant).then(() => { if (Dd.rodadas[sel] === r) cheios(r); }).catch(() => {});
+}
+function linhaCheio(ol, x, pos, r, ant, m) {
+  const v = x.v, niv = v[8] === "critico" ? "crit" : v[8] === "atencao" ? "aten" : "", lot = x.s.lotacao * x.cob, inteiro = x.cob >= 0.9;
+  const bt = H("button", "cf " + niv, null, H("li", null, null, ol)); bt.type = "button"; bt.dataset.setor = x.id; bt.setAttribute("aria-pressed", destaque === x.id);
+  H("span", "pos", pos, bt); H("span", "nome", nomeCurto(x.id), bt); H("span", "pc", P(x.oc), bt); H("span", "ruas", ruasDoSetor(x.s), bt);
+  const tr = H("span", "tr", null, bt); H("span", null, null, tr).style.width = Math.min(100, x.oc * 100) + "%"; H("i", null, null, tr);
+  const crit = niv === "crit", selo = (txt, pai) => { const c = H("span", "selo crit", null, pai); c.innerHTML = ICO.crit; c.appendChild(document.createTextNode(txt)); };
+  if (crit || v[6]) {
+    const s = H("span", "inf", null, bt);
+    if (crit) selo("Na lotação: pela planta, o acesso fecha", s);
+    if (v[6]) selo(v[6] + (v[6] === 1 ? " ponto com 4 ou mais por m²" : " pontos com 4 ou mais por m²"), s);
+  }
+  const a = H("span", "inf", null, bt), g = H("span", null, null, a), falta = x.s.lotacao - v[0];
+  H("b", null, C10(v[0]), g);
+  g.appendChild(document.createTextNode(!inteiro ? " pessoas em " + P(x.cob) + " da área" : " pessoas" + (falta > 0 ? " · cabem mais uns " + CE(falta) : falta < 0 ? " · uns " + CE(-falta) + " acima da lotação" : "")));
+  const b = H("span", "inf", null, bt), va = ant && ant.setores ? ant.setores[x.id - 1] : null;
+  if (va && va[5] >= MEDIDO_MIN) {                      // variação em relação à rodada anterior; menos de 4 pontos da lotação é estável
+    const d = x.oc - va[4], t = H("span", null, null, b);
+    if (Math.abs(d) < 0.04) t.textContent = "● estável desde " + HM(ant.hora);
+    else { H("b", null, d > 0 ? "▲ enchendo" : "▼ esvaziando", t); t.appendChild(document.createTextNode(": " + (d > 0 ? "+" : "−") + CE(Math.abs(d) * x.s.lotacao) + " desde " + HM(ant.hora))); }
+  }
+  // a hora do setor só aparece quando ele foi medido bem antes ou depois do resto da rodada
+  const min = h => +h.slice(0, 2) * 60 + +h.slice(3, 5), dif = m && m.hora ? Math.abs(min(m.hora) - min(r.hora.slice(11, 16))) : 0;
+  if (Math.min(dif, 1440 - dif) > 5) H("b", null, "medido às " + HMS(m.hora), b);
+  H("span", null, "pela margem, de " + P(v[1] / lot) + " a " + P(v[2] / lot), b);
+}
+function destacar(id) {                                // mostra no mapa de calor onde fica o setor
+  destaque = destaque === id ? null : id;
+  for (const e of document.querySelectorAll(".cf")) e.setAttribute("aria-pressed", +e.dataset.setor === destaque);
+  mapa(Dd.rodadas[sel]);
+  if (destaque) document.querySelector(".cartao.mapa").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth", block: "start" });
+}
+for (const id of ["cfLista", "cfResto"]) $(id).addEventListener("click", e => { const b = e.target.closest(".cf"); if (b) destacar(+b.dataset.setor); });
+$("mDestX").onclick = () => { if (destaque) destacar(destaque); };
+
 function heroi(r) {
   const t = r.total;
   $("hRot").textContent = "Público presente às " + HM(r.hora) + (Dd.simulado ? " (simulado)" : Dd.teste ? " (teste)" : "") + (t.cobertura < 0.95 ? " · só na parte medida da avenida" : "");
@@ -537,19 +659,22 @@ function heroi(r) {
     const lac = lacunaEntre(a.hora, r.hora);
     $("hDelta").textContent = (d >= 0 ? "▲ " : "▼ ") + C100(Math.abs(d)) + " (" + (d >= 0 ? "+" : "−") + D1(Math.abs(p)) + "%) em relação às " + HM(a.hora) + (lac ? ". Houve lacuna de medição no intervalo." : "");
   } else $("hDelta").textContent = "Primeira medição do dia.";
-  const oc = t.central / lotTotal;
+  const parte = t.cobertura > 0 && t.cobertura < 0.95, oc = t.central / (lotTotal * (parte ? t.cobertura : 1));          // avenida medida em parte: a lotação é a da parte medida
   $("hMedF").style.width = Math.min(100, oc * 100) + "%";
   $("hMed").setAttribute("aria-label", "Ocupação da avenida: " + P(oc));
-  $("hOcup").textContent = P(oc) + " da lotação dos 18 setores (" + N(lotTotal) + " pessoas)";
+  $("hOcup").textContent = P(oc) + (parte ? " da lotação da parte medida (a avenida inteira comporta " + N(lotTotal) + " pessoas)" : " da lotação dos 18 setores (" + N(lotTotal) + " pessoas)");
   const res = LADOS.map(L => [L, resumoDoLado(L, r)]);
-  $("hLados").textContent = res.map(([L, x]) => { const pil = pilotoDoLado(L.id, r); return L.nome + (pil ? ", piloto " + pil : "") + ": " + (x.cobertura < 0.005 ? "sem medição" : C100(x.central)); }).join(" · ");
+  const T2 = trechosDe(r);
+  $("hPilCx").hidden = !T2;
+  if (T2) $("hPil").textContent = T2.map(x => (x.piloto || "piloto a cadastrar") + ", " + x.drone + " (" + x.ruas + "): " + (x.cobertura < 0.005 ? "sem medição" : C100(x.central))).join(" · ");
+  $("hLados").textContent = res.map(([L, x]) => { const pil = T2 ? "" : pilotoDoLado(L.id, r); return L.nome + (pil ? ", piloto " + pil : "") + ": " + (x.cobertura < 0.005 ? "sem medição" : C100(x.central)); }).join(" · ");
   const pend = res.flatMap(([, x]) => x.pendentes), medidos = res.reduce((n, [, x]) => n + x.medidos, 0);
   $("hSet").textContent = medidos + " de " + N_SETORES + " medidos" + (pend.length ? " · rodada parcial, pendentes: " + pend.join(", ") : " · rodada completa");
   let a = D1(t.cobertura * 100) + "% da área";
   if (t.sem_medicao) a += ". " + t.sem_medicao + " quadrantes sem medição: " + r.motivos.join("; ") + ".";
   $("hArea").textContent = a;
   const serie = n => { const a = ((Dd.operacao || {}).aeronaves || []).find(x => x.apelido === n); return a && a.serie ? ", série " + a.serie : ""; };
-  $("hAero").textContent = (r.aeronaves || []).map(x => { const pil = x.piloto || pilotoDoLado(/MASP/.test(x.faixa) ? "MASP" : "Al. Santos", r); return x.nome + (pil ? ", piloto " + pil : "") + " (" + x.faixa + serie(x.nome) + "), " + x.fotos + " fotos, câmera " + x.camera; }).join(" · ") || "–";
+  $("hAero").textContent = (r.aeronaves || []).map(x => { const pil = x.piloto || (T2 ? "" : pilotoDoLado(/MASP/.test(x.faixa) ? "MASP" : "Al. Santos", r)); return x.nome + (pil ? ", piloto " + pil : "") + " (" + (T2 ? x.faixa.split(",")[0].toLowerCase() : x.faixa) + serie(x.nome) + "), " + x.fotos + " fotos, câmera " + x.camera; }).join(" · ") || "–";
 }
 
 function alertas(r) {
@@ -562,18 +687,27 @@ function alertas(r) {
     H("span", "onde", nomeSetor(s), li);
     let txt;
     if (a.tipo === "quadrantes") txt = a.n + (a.n === 1 ? " quadrante com" : " quadrantes com") + " 4 ou mais pessoas por m². Pior: " + a.pior + ", com " + D1(a.dens_max) + ".";
-    else txt = P(a.ocupacao) + " da lotação do setor." + (a.nivel === "critico" ? " Pela planta, o acesso fecha e a via vira saída de emergência." : "");
+    else txt = P(a.ocupacao) + " da lotação do setor" + (r.setores[a.setor - 1][5] < 0.9 ? ", na parte medida." : ".") + (a.nivel === "critico" ? " Pela planta, o acesso fecha e a via vira saída de emergência." : "");
     H("span", "oque", txt, li);
   }
 }
 
 function setoresPorLado(r) {
+  const T2 = trechosDe(r), ulP = $("sPil"); ulP.textContent = ""; ulP.hidden = !T2;
+  $("sTit").textContent = T2 ? "Os 18 setores, dos dois lados da avenida" : "Os 18 setores, por piloto";
+  $("sComo").textContent = T2 ? "Cada drone cobre os dois lados da avenida no trecho dele, e cada pedaço da avenida entra na conta uma vez só." : "Cada lado da avenida é medido por um piloto, com o seu drone. O total da rodada é a soma dos dois lados, e cada pedaço da avenida entra na conta uma vez só.";
+  for (const x of T2 || []) {
+    const li = H("li", null, null, ulP); H("b", null, (x.piloto || "Piloto a cadastrar") + " · " + x.drone, li); H("br", null, null, li);
+    H("span", null, x.ruas.charAt(0).toUpperCase() + x.ruas.slice(1) + ": " + x.medidos + " de " + x.setores.length + " setores medidos" + (x.cobertura < 0.005 ? "" : ", " + C100(x.central) + " pessoas") + (x.pendentes.length ? ". Pendentes: " + x.pendentes.join(", ") : ""), li);
+  }
+  $("nDiv").textContent = T2 ? "São 18 setores, pela planta do evento: 10 do lado MASP e 8 do lado Alameda Santos. Dois drones medem a avenida ao mesmo tempo, cada um nos dois lados do trecho dele, com fotos verticais seguidas que se sobrepõem. Cada pedaço da avenida usa uma foto só, a que passou mais perto dele. Setor com menos de 90% da área medida fica como pendente, e a parte sem foto não entra na soma."
+    : "São 18 setores, pela planta do evento: 10 do lado MASP, medidos com o Drone 01, e 8 do lado Alameda Santos, medidos com o Drone 02. Cada rodada completa tem 18 fotos, uma por setor. O lado de cada piloto é medido pelas fotos dele; a foto do outro piloto só entra no pedaço que as dele não alcançam. O total é a soma dos dois lados, sem sobreposição. Setor sem foto fica como pendente e não entra na soma.";
   const med = {}; for (const m of r.medicoes || []) med[m.setor] = m;
   for (const L of LADOS) {
     // cabeçalho do lado: piloto, drone, subtotal, andamento e pendentes
     const x = resumoDoLado(L, r), cx = $(L.cab), pil = pilotoDoLado(L.id, r); cx.textContent = "";
     H("h3", null, L.nome + " · " + x.ids.length + " setores", cx);
-    const q = H("div", "quem", null, cx); H("b", pil ? null : "vz", pil || "piloto a cadastrar", q); q.appendChild(document.createTextNode(" · " + x.drone));
+    if (!T2) { const q = H("div", "quem", null, cx); H("b", pil ? null : "vz", pil || "piloto a cadastrar", q); q.appendChild(document.createTextNode(" · " + x.drone)); }
     const s2 = H("div", "sub2", null, cx);
     if (x.cobertura < 0.005) H("b", null, "sem medição", s2);
     else { H("b", null, C100(x.central), s2); H("span", null, "pessoas neste lado · entre " + C100(x.min) + " e " + C100(x.max), s2); }
@@ -588,11 +722,11 @@ function setoresPorLado(r) {
       H("span", "n", numSetor(id), li);
       H("span", "nome", nomeSetor(s), li);
       const semMed = v[5] < 0.005;                           // setor sem nenhuma foto válida: "sem medição", nunca zero
-      const f = H("span", "fig", null, li); H("b", null, semMed ? "sem medição" : C10(v[0]), f); if (!semMed) f.appendChild(document.createTextNode(" · " + P(v[4])));
+      const f = H("span", "fig", null, li); H("b", null, semMed ? "sem medição" : C10(v[0]), f); if (!semMed) f.appendChild(document.createTextNode(" · " + P(v[4]) + (v[5] < 0.9 ? " da parte medida" : "")));
       const tr = H("span", "tr", null, li); tr.setAttribute("role", "img"); tr.setAttribute("aria-label", P(v[4]) + " da lotação");
       H("span", null, null, tr).style.width = Math.min(100, v[4] * 100) + "%"; H("i", null, null, tr);
       const ob = H("span", "obs", null, li);
-      if (m && m.situacao === "pendente") H("span", "selo neutro", "pendente: sem foto do setor", ob);
+      if (m && m.situacao === "pendente") H("span", "selo neutro", T2 ? "pendente: sem foto" : "pendente: sem foto do setor", ob);
       else if (m && m.hora) H("span", null, "medido às " + HMS(m.hora) + (m.situacao === "foto inteira" ? ", pela foto inteira" : ""), ob);
       if (m && m.manual) H("span", "selo manual", "contagem corrigida à mão às " + HMS(m.manual.hora) + " (automática: " + N(m.manual.auto) + "; origem: " + m.manual.origem + ")", ob);
       if (niv) { const sl = H("span", "selo " + niv, null, ob); sl.innerHTML = ICO[niv]; sl.appendChild(document.createTextNode(niv === "crit" ? "Crítico: na lotação" : "Atenção: acima de 75%")); }
@@ -607,6 +741,7 @@ function mapa(r) {
   let nseg = 1; while (nseg < 6 && W / Math.ceil(m.colunas / nseg) < 11) nseg++;
   const porSeg = Math.ceil(m.colunas / nseg), c = W / porSeg, topo = 34, base = 34, alt = topo + 6 * c + base;
   cx.textContent = "";
+  $("mDest").hidden = !destaque; if (destaque) $("mDestTxt").textContent = nomeCurto(destaque) + ", " + ruasDoSetor(setor[destaque]) + ": contornado no mapa.";
   for (let g = 0; g < nseg; g++) {
     const c0 = g * porSeg, c1 = Math.min(m.colunas, c0 + porSeg);
     const d = H("div", "seg", null, cx);
@@ -648,6 +783,11 @@ function mapa(r) {
         if (b - a < 2.2) continue;
         S("text", { x: ((a + b) / 2 - c0) * c, y: yNum, "text-anchor": "middle", class: "sn" }, sv).textContent = numSetor(st.id);
       }
+    }
+    const sd = destaque && setor[destaque];
+    if (sd && !impr) {                                   // contorno do setor escolhido no quadro "Onde está mais cheio"
+      const a = Math.max(sd.s_ini / 10, c0), b = Math.min(sd.s_fim / 10, c1);
+      if (b > a) S("rect", { x: (a - c0) * c, y: topo + (sd.lado === "MASP" ? -1 : 3 * c), width: (b - a) * c, height: 3 * c + 1, rx: 3, class: "dest" }, sv);
     }
     sv.addEventListener("pointermove", ev => dicaMapa(ev, r));
     sv.addEventListener("pointerdown", ev => dicaMapa(ev, r));
@@ -794,7 +934,7 @@ for (const id of ["verPdf", "baixarPdf"]) $(id).addEventListener("click", e => {
 let larg = 0;
 new ResizeObserver(() => { const w = $("mapa").clientWidth; if (Dd && Dd.rodadas[sel].dens && Math.abs(w - larg) > 4) { larg = w; mapa(Dd.rodadas[sel]); curva(); } }).observe($("mapa"));
 if (new URLSearchParams(location.search).has("geral")) modoGeral(true);
-carregar(); setInterval(carregar, 30000);
+carregar(); setInterval(() => { carregar(); if (Dd && Dd.rodadas[sel] && Dd.rodadas[sel].dens) relogioDaMedicao(); }, 30000);
 </script>
 </body>
 </html>

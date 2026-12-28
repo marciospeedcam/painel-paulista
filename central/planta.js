@@ -11,17 +11,24 @@ export const DIAG_35MM = 43.2666;         // diagonal do quadro de 35 mm, em mil
 export const CAMERAS = {
   mavic3: { nome: 'Mavic 3 Pro', lente: 24, largura: 5280, altura: 3956, focal_35mm: 24, modelo: 'L2D-20c' },
   mavic4: { nome: 'Mavic 4 Pro', lente: 28, largura: 6144, altura: 4096, focal_35mm: 28, modelo: 'L3D-100c' },
+  mavic2: { nome: 'Mavic 2 Pro', lente: 28, largura: 5472, altura: 3648, focal_35mm: 28, modelo: 'L1D-20c' },
 };
 // O quanto a câmera abre: metros de chão que o lado maior da foto cobre para cada metro de altura.
 // Mavic 4 Pro (câmera L3D-100c, foto 3:2): vale o ângulo do fabricante (72° na diagonal) e a lente gravada na foto (14,45 mm num sensor
-// de 17,3 mm); pela distância equivalente (28 mm num quadro 4:3) a conta daria 3% a mais. As outras: distância equivalente, quadro 4:3.
-const ABERTURA_M4 = 1.203;
+// de 17,3 mm); pela distância equivalente (28 mm num quadro 4:3) a conta daria 3% a mais.
+// Mavic 2 Pro (câmera L1D-20c, foto 3:2): lente de 10,26 mm num sensor de 13,2 mm; o ângulo do fabricante ("cerca de 77°") daria 3% a mais.
+// As outras: distância equivalente, quadro 4:3.
+const ABERTURAS = [[/L3D-100c/i, 1.203], [/L1D-20c/i, 1.285]];
 export function aberturaDaLente(d) {
   const f = d.focal_35mm || 24, W = Math.max(d.largura || 0, d.altura || 0), H = Math.min(d.largura || 0, d.altura || 0);
-  if (/L3D-100c/i.test(d.modelo || '') && Math.abs(f - 28) < 1) { const forma = H ? W / H : 1.5; return forma < 1.45 ? ABERTURA_M4 / 1.5 * forma : ABERTURA_M4; }
+  const propria = Math.abs(f - 28) < 1 && ABERTURAS.find(([m]) => m.test(d.modelo || ''));
+  if (propria) { const forma = H ? W / H : 1.5; return forma < 1.45 ? propria[1] / 1.5 * forma : propria[1]; }          // foto cortada em 4:3 guarda a altura do quadro
   return DIAG_35MM * 0.8 / f;
 }
 export const TOLERANCIA_PADRAO = 5; // metros de folga na lateral, para o erro do GPS não tirar gente da borda
+// O motor marca cabeças, e a cabeça fica uns 1,6 m acima do chão. Na foto ela aparece um pouco mais longe do centro do que os pés
+// (0,7 m a 31 m do centro, voando a 70 m). Sem acertar isso, quem está na emenda entre duas fotos sumiria das duas.
+const ALTURA_CABECA = 1.6;
 
 export async function carregarPlanta(base) {
   const pegar = async nome => {
@@ -212,19 +219,21 @@ export function poseDaFoto(planta, d, ajuste) {
   const frente = h * Math.tan(fora * RAD);                  // câmera um pouco fora do prumo: o centro da foto anda para a frente
   const [x0, y0] = planta.paraXY(d.latitude, d.longitude);
   const ao = aj.ao_longo || 0, atr = aj.atraves || 0;
-  const paraPlanta = (u, v) => {
-    const xr = (u - W / 2) * gsd, yu = (H / 2 - v) * gsd + frente;
+  const doPixel = (u, v, k) => {                            // k: 1 no chão; um pouco menos no plano das cabeças
+    const xr = (u - W / 2) * gsd * k, yu = ((H / 2 - v) * gsd + frente) * k;
     const [dd, lat] = planta.xyParaEixo(x0 + xr * cos + yu * sin, y0 - xr * sin + yu * cos);
     return [planta.sDeD(dd) + ao, lat + atr];
   };
-  const paraPixel = (s, t) => {
+  const kCabeca = Math.max(0.5, (h - ALTURA_CABECA) / h);
+  const paraPlanta = (u, v) => doPixel(u, v, 1), cabecaParaPlanta = (u, v) => doPixel(u, v, kCabeca);
+  const noPixel = (s, t, k) => {
     const [x, y] = planta.eixoParaXY(planta.dDeS(s - ao), t - atr), e = x - x0, n = y - y0;
-    const xr = e * cos - n * sin, yu = e * sin + n * cos - frente;
-    return [W / 2 + xr / gsd, H / 2 - yu / gsd];
+    return [W / 2 + (e * cos - n * sin) / (gsd * k), H / 2 - ((e * sin + n * cos) / k - frente) / gsd];
   };
+  const paraPixel = (s, t) => noPixel(s, t, 1), cabecaParaPixel = (s, t) => noPixel(s, t, kCabeca);
   const [s, t] = paraPlanta(W / 2, H / 2);
   const cantos = [[0, 0], [W, 0], [W, H], [0, H]].map(([u, v]) => paraPlanta(u, v));
-  return { ok: true, h, gsd, giro: giro + (aj.giro || 0), s, t, W, H, cantos, largura_m: W * gsd, altura_m: H * gsd, paraPlanta, paraPixel };
+  return { ok: true, h, gsd, giro: giro + (aj.giro || 0), s, t, W, H, cantos, largura_m: W * gsd, altura_m: H * gsd, paraPlanta, cabecaParaPlanta, paraPixel, cabecaParaPixel };
 }
 
 // Junta o mapa de densidade em blocos de cerca de meio metro no chão. É o que fica guardado de cada foto.
@@ -247,7 +256,7 @@ export function projetar(planta, pose, red, tolerancia) {
   const nx = Math.ceil(red.w / K) + 1, ny = Math.ceil(red.h / K) + 1;
   const S = new Float64Array(nx * ny), T = new Float64Array(nx * ny);
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-    const [s, t] = pose.paraPlanta((i * K + 0.5) * lado, (j * K + 0.5) * lado);
+    const [s, t] = pose.cabecaParaPlanta((i * K + 0.5) * lado, (j * K + 0.5) * lado);
     S[j * nx + i] = s; T[j * nx + i] = t;
   }
   const { ns, nt, passo, tMax, rotulo } = planta, folga = planta.gradeComFolga(tolerancia ?? TOLERANCIA_PADRAO);
@@ -275,7 +284,7 @@ export function projetar(planta, pose, red, tolerancia) {
   tocadas.sort((p, q) => p - q);
   // A parte cabe inteira na foto? Conta de geometria: os quatro cantos do retângulo da parte caem dentro da imagem.
   // (A fração "vis" vem da soma dos blocos e oscila uns 10% numa parte pequena; para escolher a foto vale a geometria.)
-  const dentro = (s, t) => { const [u, v] = pose.paraPixel(s, t); return u >= 0 && u <= pose.W && v >= 0 && v <= pose.H; };
+  const dentro = (s, t) => { const [u, v] = pose.cabecaParaPixel(s, t); return u >= 0 && u <= pose.W && v >= 0 && v <= pose.H; };
   const cabe = i => { const c = planta.caixa, o = 4 * i; return dentro(c[o], c[o + 2]) && dentro(c[o + 1], c[o + 2]) && dentro(c[o], c[o + 3]) && dentro(c[o + 1], c[o + 3]); };
   return {
     idx: tocadas,
@@ -283,6 +292,21 @@ export function projetar(planta, pose, red, tolerancia) {
     vis: tocadas.map(i => Math.round(Math.min(1, cob[i] / planta.areaGrade[i]) * 1000) / 1000),
     int: tocadas.map(i => (cabe(i) ? 1 : 0)),
   };
+}
+
+// O que a foto alcança da área de público, só pela geometria, sem esperar a contagem: é o que diz, assim que o cartão é lido,
+// se ficou algum pedaço da avenida sem foto. Mesmo formato de projetar, com as cabeças em zero.
+export function partesVistas(planta, pose) {
+  const { ns, nt, passo, tMax, rotulo } = planta, cob = new Map(), ss = pose.cantos.map(c => c[0]);
+  const i0 = Math.max(0, Math.floor(Math.min(...ss) / passo) - 2), i1 = Math.min(ns - 1, Math.ceil(Math.max(...ss) / passo) + 2);
+  const vista = (s, t) => { const [u, v] = pose.cabecaParaPixel(s, t); return u >= 0 && u <= pose.W && v >= 0 && v <= pose.H; };
+  for (let j = 0; j < nt; j++) for (let i = i0; i <= i1; i++) {
+    const r = rotulo[j * ns + i];
+    if (r && vista((i + 0.5) * passo, (j + 0.5) * passo - tMax)) cob.set(r - 1, (cob.get(r - 1) || 0) + passo * passo);
+  }
+  const idx = [...cob.keys()].sort((a, b) => a - b), c = planta.caixa;
+  const cabe = i => { const o = 4 * i; return vista(c[o], c[o + 2]) && vista(c[o + 1], c[o + 2]) && vista(c[o], c[o + 3]) && vista(c[o + 1], c[o + 3]); };
+  return { idx, cab: idx.map(() => 0), vis: idx.map(i => Math.min(1, cob.get(i) / planta.areaGrade[i])), int: idx.map(i => (cabe(i) ? 1 : 0)) };
 }
 
 // Quais ladrilhos da contagem tocam a área de público, para não gastar tempo contando telhado e rua vizinha.
@@ -298,7 +322,7 @@ export function ladrilhosDaArea(planta, pose, W, H, fator, nucleo, tolerancia) {
     if (!grade[gj * ns + gi]) continue;
     // os quatro cantos da célula, com um palmo de sobra: o bloco da contagem que cai nela pode estar no ladrilho vizinho
     for (const ds of [-0.2, 1.2]) for (const dt of [-0.2, 1.2]) {
-      const [u, v] = pose.paraPixel((gi + ds) * passo, (gj + dt) * passo - tMax);
+      const [u, v] = pose.cabecaParaPixel((gi + ds) * passo, (gj + dt) * passo - tMax);
       if (u < 0 || v < 0 || u >= W || v >= H) continue;
       usar[Math.min(ny - 1, Math.floor(v / ladoY)) * nx + Math.min(nx - 1, Math.floor(u / ladoX))] = 1;
     }
@@ -344,12 +368,41 @@ export function setorDoLado(planta, lado, s) {
   return melhor;
 }
 
+// O chão que a foto cobre numa altura, e o tamanho da cabeça de uma pessoa nela (em pontos).
+function medidaDaFoto(c, altura) {
+  const abre = aberturaDaLente(c), ladoMaior = altura * abre;
+  return { abre, ladoMaior, ladoMenor: ladoMaior * c.altura / c.largura, cabeca: 0.2 / (ladoMaior / c.largura) };
+}
+
+// Rota por trecho: cada drone voa em cima do eixo da avenida, atravessado nela, e cada foto pega os dois lados.
+// grupos: [{ id, setores, camera }], na ordem da avenida, do palco para o fim. sobre: sobreposição mínima entre fotos seguidas
+// (o contrato pede 20%; a conta usa 25%, para o erro de posição do drone não furar os 20%). Na emenda entre os dois trechos as
+// fotos dos dois drones também se sobrepõem.
+export function rotaPorTrecho(planta, altura, grupos, sobre = 0.25) {
+  const PONTA = 3, m = grupos.map(g => medidaDaFoto(g.camera, altura)), emenda = Math.max(...m.map(x => x.ladoMaior)) * sobre / 2;
+  const trechos = grupos.map((g, k) => {
+    const st = planta.setores.filter(x => g.setores.includes(x.id)), s0 = Math.min(...st.map(x => x.s_ini)), s1 = Math.max(...st.map(x => x.s_fim));
+    const d0 = planta.dDeS(s0) - (k ? emenda : PONTA), d1 = planta.dDeS(s1) + (k < grupos.length - 1 ? emenda : PONTA), W = m[k].ladoMaior;
+    const n = Math.max(1, Math.ceil((d1 - d0 - W) / (W * (1 - sobre)) - 1e-9) + 1), passo = n > 1 ? (d1 - d0 - W) / (n - 1) : 0, pontos = [];
+    for (let i = 0; i < n; i++) {
+      const d = n > 1 ? d0 + W / 2 + i * passo : (d0 + d1) / 2, [x, y] = planta.eixoParaXY(d, 0), [lat, lon] = planta.paraGps(x, y);
+      // o pedaço da avenida pelo qual este ponto responde: até o meio do caminho para os vizinhos
+      const de = i ? planta.sDeD(d - passo / 2) : s0, ate = i < n - 1 ? planta.sDeD(d + passo / 2) : s1;
+      pontos.push({ n: i + 1, lat, lon, proa: (planta.azimuteEm(d) + 270) % 360, s: planta.sDeD(d), de, ate, setores: st.filter(q => q.s_fim > de + 1 && q.s_ini < ate - 1).map(q => q.id) });
+    }
+    return { id: g.id, ...m[k], s0, s1, comprimento: planta.dDeS(s1) - planta.dDeS(s0), passo, sobreposicao: n > 1 ? 1 - passo / W : 1, pontos };
+  });
+  return { trechos, total: trechos.reduce((a, x) => a + x.pontos.length, 0) };
+}
+
 // Rota de uma foto por setor: onde o drone para em cada setor, e se uma foto só cobre o setor na altura escolhida.
 // Setor comprido demais para uma foto ganha mais de um ponto. A proa atravessada deixa o lado maior da foto ao longo da avenida.
+// camera: a câmera dos dois drones, ou uma função que diz a câmera de cada lado da avenida (cada piloto tem o seu drone).
 export function rotaPorSetor(planta, altura, camera) {
-  const c = camera || CAMERAS.mavic3, abre = aberturaDaLente(c), ladoMaior = altura * abre, ladoMenor = ladoMaior * c.altura / c.largura, FOLGA = 6;   // 3 m de sobra em cada ponta
+  const FOLGA = 6, de = typeof camera === 'function' ? camera : () => (camera && camera.largura ? camera : CAMERAS.mavic3);   // 3 m de sobra em cada ponta
+  const medida = c => medidaDaFoto(c, altura);
   const setores = planta.setores.map(st => {
-    const d0 = planta.dDeS(st.s_ini), d1 = planta.dDeS(st.s_fim), comprimento = d1 - d0, t = st.lado === 'MASP' ? 12.5 : -12.5;
+    const d0 = planta.dDeS(st.s_ini), d1 = planta.dDeS(st.s_fim), comprimento = d1 - d0, t = st.lado === 'MASP' ? 12.5 : -12.5, { abre, ladoMaior } = medida(de(st.lado));
     const n = Math.max(1, Math.ceil((comprimento + FOLGA) / ladoMaior));
     const pontos = [];
     for (let k = 0; k < n; k++) {
@@ -358,7 +411,8 @@ export function rotaPorSetor(planta, altura, camera) {
     }
     return { id: st.id, lado: st.lado, comprimento, cabe: n === 1, fotos: n, cobre: Math.min(1, ladoMaior / (comprimento + FOLGA)), alturaParaCaber: (comprimento + FOLGA) / abre, pontos };
   });
-  return { setores, ladoMaior, ladoMenor, cabeca: 0.2 / (ladoMaior / c.largura) };
+  const lados = { MASP: medida(de('MASP')), 'Al. Santos': medida(de('Al. Santos')) };
+  return { setores, lados, ladoMaior: lados.MASP.ladoMaior, ladoMenor: lados.MASP.ladoMenor, cabeca: lados.MASP.cabeca };
 }
 
 // Pontos sugeridos para a rota de cada drone: n pontos por lado, no meio da faixa de público.

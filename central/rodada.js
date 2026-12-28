@@ -17,6 +17,9 @@ export const CONFIG = {
   area_min_alerta: 25.0, // parte menor que isso conta na soma mas não dispara alerta sozinha (proposta)
 };
 const VISTO_INTEIRO = 0.98;   // acima disso a parte conta como vista por inteiro
+// Quanto da parte a foto viu. Parte que cabe inteira na foto (conta de geometria) foi vista por inteiro: a fração medida pelos blocos
+// oscila uns pontos para baixo numa parte pequena, e dividir por ela inflava o público em cerca de 1%.
+const fracao = (p, k) => ((p.int && p.int[k] === 1) || p.vis[k] >= VISTO_INTEIRO ? 1 : p.vis[k]);
 const BEM_VISTO = 0.85;       // projeção antiga, sem a conta de geometria: acima disso a foto disputa a parte como quem a viu inteira
 
 export const classe = densidade => Math.min(5, Math.floor(densidade + 0.5));
@@ -56,8 +59,10 @@ export function resumir(medidas, setores, cfg = CONFIG) {
     const r = por[s];
     r.cobertura = r.area_total ? r.area_medida / r.area_total : 0;
     r.densidade = r.area_medida ? r.central / r.area_medida : 0;
-    r.ocupacao = r.central / setores[s].lotacao;
-    r.nivel = r.ocupacao >= cfg.ocup_critico ? 'critico' : r.ocupacao >= cfg.ocup_atencao ? 'atencao' : 'normal';
+    // A lotação é a da parte medida: num setor medido pela metade, metade da gente não pode parecer metade da lotação.
+    // O nível do setor só sai com pelo menos metade dele medida (a mesma regra do quadrante); os quadrantes críticos avisam sempre.
+    r.ocupacao = r.cobertura ? r.central / (setores[s].lotacao * r.cobertura) : 0;
+    r.nivel = r.cobertura < cfg.min_visivel ? 'normal' : r.ocupacao >= cfg.ocup_critico ? 'critico' : r.ocupacao >= cfg.ocup_atencao ? 'atencao' : 'normal';
     if (r.criticos) alertas.push({ nivel: 'critico', tipo: 'quadrantes', setor: s, n: r.criticos, pior: r.pior, dens_max: Math.round(r.dens_max * 10) / 10 });
     if (r.nivel !== 'normal') alertas.push({ nivel: r.nivel, tipo: 'ocupacao', setor: s, ocupacao: Math.round(r.ocupacao * 1000) / 1000 });
   }
@@ -72,18 +77,21 @@ export function resumir(medidas, setores, cfg = CONFIG) {
 
 // Escolhe, para cada parte da planta, a foto que vale, e mede. Ninguém é contado duas vezes: cada parte usa uma foto só.
 // fotos:    [{ id, s, t, lado, setor, proj: { idx, cab, vis, int } }]  contadas e com posição na planta;
-//           lado = lado do piloto que tirou; setor = o setor pelo qual a foto vale (ausente numa foto "a mais")
+//           lado = grupo do piloto que tirou (o lado ou o trecho dele); setor = o setor pelo qual a foto vale (ausente numa foto
+//           "a mais" e na divisão por trecho, em que a foto mede todos os setores que alcança)
+//           manual = número digitado pelo operador; manualSetor = onde ele vale: um setor, ou null para toda a área de público da
+//           foto. Sem manualSetor, vale no setor da foto.
 // inteiras: [{ id, setor, pessoas }]  foto sem GPS colocada num setor: a contagem da foto inteira vale pelo setor todo
-//           manual = número digitado pelo operador para "pessoas neste setor, nesta foto" (só vale em foto com setor)
 // opcoes.soComFoto: só entra na conta o setor que tem a foto dele. Setor sem foto fica pendente, sem medição, mesmo que
 //           apareça na foto de um vizinho.
-// Regra da escolha, em cada parte: o lado de cada piloto é medido pelas fotos dele. Primeiro a foto do próprio setor, se a
+// opcoes.grupoDoSetor: { setor: grupo do piloto responsável }. Sem ele, o grupo é o lado da avenida.
+// Regra da escolha, em cada parte: os setores de cada piloto são medidos pelas fotos dele. Primeiro a foto do próprio setor, se a
 // parte cabe inteira nela (proj.int, conta de geometria); depois outra foto do mesmo piloto em que ela caiba inteira; depois
 // a foto do mesmo piloto que vê mais da parte (pelo menos metade). A foto do outro piloto só entra onde as do piloto do lado
 // não conseguem medir. No empate, vale a que passou mais perto.
 export function calcular(planta, fotos, cfg = CONFIG, inteiras = [], opcoes = {}) {
   const n = planta.partes.length, ladoDoSetor = {};
-  for (const s of planta.setores) ladoDoSetor[s.id] = s.lado;
+  for (const s of planta.setores) ladoDoSetor[s.id] = opcoes.grupoDoSetor ? opcoes.grupoDoSetor[s.id] : s.lado;
   const porInteira = new Map();
   for (const x of inteiras) if (!porInteira.has(x.setor)) porInteira.set(x.setor, x);
   const comFoto = new Set([...fotos.filter(f => f.setor).map(f => f.setor), ...porInteira.keys()]);
@@ -94,27 +102,31 @@ export function calcular(planta, fotos, cfg = CONFIG, inteiras = [], opcoes = {}
     for (let k = 0; k < p.idx.length; k++) {
       const i = p.idx[k], parte = planta.partes[i];
       if (pendente(parte.setor)) continue;
-      const v = p.vis[k] >= VISTO_INTEIRO ? 1 : p.vis[k];
+      const v = fracao(p, k);
       const vista = Math.min(1, p.vis[k]), mede = vista >= cfg.min_visivel;           // a foto consegue medir a parte?
       const inteira = mede && (p.int ? p.int[k] === 1 : vista >= BEM_VISTO);
       const meu = f.setor === parte.setor ? 2 : f.lado && f.lado === ladoDoSetor[parte.setor] ? 1 : 0;   // foto do setor, do mesmo piloto, ou do outro
-      // a foto corrigida à mão responde por todos os pedaços do setor dela que ela mede: o número digitado vale para essa região inteira
-      const pontos = !mede ? vista : meu === 2 && temManual(f) ? 50 + vista : meu ? (inteira ? 40 + meu : 30 + vista) : (inteira ? 20 : 10 + vista);
+      // a foto corrigida à mão responde por todos os pedaços da região corrigida que ela mede: o número digitado vale para essa região
+      const pontos = !mede ? vista : corrige(f, parte.setor) ? 50 + vista : meu ? (inteira ? 40 + meu : 30 + vista) : (inteira ? 20 : 10 + vista);
       const dist = Math.hypot(parte.s - f.s, parte.t - f.t);
       if (dono[i] === null || pontos > nota[i] + 1e-9 || (Math.abs(pontos - nota[i]) <= 1e-9 && dist < longe[i])) { dono[i] = f; cab[i] = p.cab[k]; vis[i] = v; longe[i] = dist; nota[i] = pontos; }
     }
   }
-  // correção manual: o número digitado substitui a contagem automática nos pedaços do setor medidos pela foto.
-  // Onde o motor enxergou boa parte do público, o número é repartido como o motor repartiu; senão, por igual pela área.
+  // correção manual: o número digitado substitui a contagem automática na região corrigida (o setor, ou toda a área de público que
+  // a foto mede). Onde o motor enxergou boa parte do público, o número é repartido como o motor repartiu; senão, por igual pela área.
+  // Se duas fotos corrigidas dividem um pedaço, ele fica com uma só, e cada uma entra só com a parte do número que é dos pedaços dela.
   const manuais = new Map();
   for (const f of fotos) {
-    if (!temManual(f) || !f.setor) continue;
-    const R = [];
-    for (let i = 0; i < n; i++) if (dono[i] === f && planta.partes[i].setor === f.setor && vis[i] >= cfg.min_visivel) R.push(i);
-    const auto = R.reduce((a, i) => a + cab[i] / vis[i], 0), area = R.reduce((a, i) => a + planta.partes[i].area, 0);
+    if (!temManual(f) || regiaoManual(f) === undefined) continue;
+    const R = []; let auto = 0, area = 0, partes = 0, usado = 0;
+    for (let k = 0; k < f.proj.idx.length; k++) {
+      const i = f.proj.idx[k], p = planta.partes[i], v = fracao(f.proj, k);
+      if (!corrige(f, p.setor) || pendente(p.setor) || Math.min(1, f.proj.vis[k]) < cfg.min_visivel) continue;
+      R.push([i, f.proj.cab[k] / v, p.area, v]); auto += f.proj.cab[k] / v; area += p.area;
+    }
     const peloMotor = auto >= 3 && auto >= 0.25 * f.manual;
-    for (const i of R) cab[i] = f.manual * (peloMotor ? (cab[i] / vis[i]) / auto : planta.partes[i].area / area) * vis[i];
-    manuais.set(f.id, { setor: f.setor, valor: f.manual, auto, partes: R.length, area, reparticao: peloMotor ? 'motor' : 'area', aplicada: R.length > 0 });
+    for (const [i, c, a, v] of R) if (dono[i] === f) { const q = f.manual * (peloMotor ? c / auto : a / area); cab[i] = q * v; partes++; usado += q; }
+    manuais.set(f.id, { setor: regiaoManual(f), valor: f.manual, auto, partes, area, usado, reparticao: peloMotor ? 'motor' : 'area', aplicada: partes > 0 });
   }
   // setor medido pela foto inteira: a densidade fica igual em todas as partes dele
   const areaSetor = {};
@@ -139,17 +151,47 @@ export function calcular(planta, fotos, cfg = CONFIG, inteiras = [], opcoes = {}
 }
 
 const temManual = f => typeof f.manual === 'number' && f.manual >= 0;
+// Onde vale a correção da foto: um setor, null (toda a área de público que ela mede) ou undefined (não há onde aplicar).
+const regiaoManual = f => (f.manualSetor !== undefined ? f.manualSetor : f.setor || undefined);
+const corrige = (f, setor) => { if (!temManual(f)) return false; const r = regiaoManual(f); return r === null || r === setor; };
 
-// Quanto a contagem automática de uma foto dá dentro de um setor (só nos pedaços que a foto mede).
-// É a região em que vale a correção manual da foto. proj: { idx, cab, vis }.
+// Quanto a contagem automática de uma foto dá dentro de um setor, ou em toda a área de público (setor = null), só nos pedaços
+// que a foto mede. É a região em que vale a correção manual da foto. proj: { idx, cab, vis }.
 export function autoNoSetor(planta, proj, setor, cfg = CONFIG) {
   let pessoas = 0, area = 0, partes = 0;
   if (proj) for (let k = 0; k < proj.idx.length; k++) {
     const p = planta.partes[proj.idx[k]], vista = Math.min(1, proj.vis[k]);
-    if (p.setor !== setor || vista < cfg.min_visivel) continue;
-    pessoas += proj.cab[k] / (vista >= VISTO_INTEIRO ? 1 : vista); area += p.area; partes++;
+    if ((setor !== null && p.setor !== setor) || vista < cfg.min_visivel) continue;
+    pessoas += proj.cab[k] / fracao(proj, k); area += p.area; partes++;
   }
   return { pessoas, area, partes };
+}
+
+// Fotos que não precisam ser contadas. Se o piloto fotografa de poucos em poucos metros, a foto cujas vizinhas já veem inteiro tudo o
+// que ela mostra só gasta tempo. Percorre a avenida do começo ao fim: de cada foto que fica, pula para a mais distante que ainda
+// guarda 20% de sobreposição com ela (contrato), e tira as do meio, se nada do que elas mostram ficar sem foto.
+// fotos: [{ id, d, largura, fixa, vista: { idx, vis, int } }]. d: metros no terreno, ao longo da avenida. fixa: já foi contada, ou
+// alguém a escolheu à mão; essa fica.
+export function fotosDeSobra(fotos, cfg = CONFIG) {
+  const inteira = new Map(), metade = new Map(), soma = (m, i, v) => m.set(i, (m.get(i) || 0) + v);          // por parte: quantas das fotos que ficam a veem inteira, e ao menos pela metade
+  const registra = (f, v) => f.vista.idx.forEach((i, k) => { if (f.vista.vis[k] >= cfg.min_visivel || f.vista.int[k] === 1) { soma(metade, i, v); if (f.vista.int[k] === 1) soma(inteira, i, v); } });
+  for (const f of fotos) registra(f, 1);
+  const fila = [...fotos].sort((a, b) => a.d - b.d || a.id - b.id), sobra = new Set();
+  const tira = f => {                              // tira a foto, se nada do que ela mostra ficar sem outra que mostre igual
+    if (f.fixa || !f.vista.idx.every((i, k) => (f.vista.int[k] === 1 ? inteira.get(i) > 1 : f.vista.vis[k] < cfg.min_visivel || inteira.get(i) > 0 || metade.get(i) > 1))) return false;
+    registra(f, -1); sobra.add(f.id); return true;
+  };
+  let k = 0;
+  while (k < fila.length - 1 && tira(fila[k])) k++;                 // antes do começo do público
+  while (k < fila.length - 1) {
+    let j = k + 1;
+    while (j + 1 < fila.length && fila[j + 1].d - fila[k].d <= 0.8 * Math.min(fila[k].largura, fila[j + 1].largura)) j++;
+    let m = k + 1;
+    while (m < j && tira(fila[m])) m++;
+    k = m;                                         // a mais distante ou a primeira do meio que faz falta
+  }
+  for (let u = fila.length - 1; u > 0 && (sobra.has(fila[u].id) || tira(fila[u])); u--);              // depois do fim do público
+  return sobra;
 }
 
 // Subtotal de um grupo de setores (um lado da avenida, por exemplo), a partir do resumo da rodada.

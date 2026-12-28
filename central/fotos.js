@@ -163,6 +163,14 @@ export async function lerFoto(arquivo) {
     f.camera_direcao = num(d.GimbalYawDegree);
     f.voo_direcao = num(d.FlightYawDegree);
     if (f.latitude === null) { f.latitude = num(d.GpsLatitude); f.longitude = num(d.GpsLongitude || d.GpsLongtitude); }
+    // Com a câmera a prumo, a direção dela acompanha a do drone (nas fotos do Mavic 4 Pro a diferença foi de 15 graus). Alguns drones
+    // gravam a da câmera virada ao contrário quando ela passa um pouco do prumo: a foto cairia de cabeça para baixo na planta, com um
+    // lado da avenida no lugar do outro. Diferença perto de meia volta é isso, e é desvirada.
+    if (f.camera_direcao !== null && f.voo_direcao !== null && f.camera_inclinacao !== null && f.camera_inclinacao <= -70) {
+      const volta = g => ((g % 360) + 540) % 360 - 180, dif = Math.abs(volta(f.camera_direcao - f.voo_direcao));
+      if (dif > 120) { f.camera_direcao = volta(f.camera_direcao + 180); f.avisos.push('a direção da câmera veio gravada ao contrário da do drone: foi desvirada. Confira a planta sobre a foto'); }
+      else if (dif > 60) f.avisos.push(`a direção da câmera e a do drone diferem ${Math.round(dif)} graus: confira a planta sobre a foto`);
+    }
   }
   // Fuso: quando a câmera não grava o fuso no lugar padrão, ele vem na data do bloco do fabricante (o Mavic 4 Pro do voo de teste
   // estava em +08:00, e a hora aparecia 11 horas adiantada). Se a hora do arquivo mostrar que o relógio era o de Brasília, vale Brasília.
@@ -175,6 +183,13 @@ export async function lerFoto(arquivo) {
     }
   }
   f.quando = instante(f.data_hora, f.fuso);
+  // Sem fuso em lugar nenhum e com a hora no futuro: o relógio está adiantado. Se no fuso +08:00 (o do drone do voo de teste) a conta fecha, vale ele.
+  const agora = Date.now() + 3 * 60000;
+  if (!f.fuso && f.quando !== null && f.quando > agora) {
+    const outra = instante(f.data_hora, '+08:00');
+    if (outra <= agora) { f.fuso = '+08:00'; f.quando = outra; f.avisos.push('a hora gravada estava 11 horas no futuro (relógio do drone no fuso +08:00): foi convertida para a de Brasília'); }
+    else f.avisos.push('a hora gravada na foto está no futuro: confira o relógio do drone');
+  }
   f.tem_dados = Boolean(f.modelo || f.serie_aeronave || f.latitude !== null);
   if (!f.tem_dados) {
     f.avisos.push('sem dados da aeronave, da câmera e do GPS: o arquivo não é o original do drone');
