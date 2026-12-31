@@ -1,7 +1,7 @@
 // Central de operação (link do operador).
 // Carrega o cartão do drone, lê os dados de dentro das fotos, conta as pessoas, encaixa cada foto na planta pelo GPS,
 // calcula o público pelo método de Jacobs, organiza os 18 setores pelos dois pilotos e publica a rodada no link de resultados.
-import { lerFoto, distanciaKm, numeroDaFoto, porNumero } from './fotos.js';
+import { lerFoto, acertarDirecao, distanciaKm, numeroDaFoto, porNumero } from './fotos.js';
 import { Motor } from './motor.js';
 import { temChave, guardarChave, testar, gravarJson, lerJson, gravarArquivos } from './publicar.js';
 import { carregarPlanta, poseDaFoto, reduzir, projetar, partesVistas, tracosNaFoto, rotaPorSetor, rotaPorTrecho, setorDoLado, ondeFica, ladrilhosDaArea, aberturaDaLente, CAMERAS } from './planta.js';
@@ -9,7 +9,7 @@ import { interpretar, fraseDaAcao } from './observacao.js';
 import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.14.2';
+const VERSAO = '0.14.3';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -155,6 +155,7 @@ const fotos = (Array.isArray(guardado.fotos) ? guardado.fotos : []).map(r => ({
   ap: r.ap === 0 || r.ap === 1 ? r.ap : null, pilotoManual: r.pilotoManual === 0 || r.pilotoManual === 1 ? r.pilotoManual : null, localManual: localValido(r.localManual) ? r.localManual : null, obs: typeof r.obs === 'string' ? r.obs : '', toques: Array.isArray(r.toques) ? r.toques : [], zonas: Array.isArray(r.zonas) ? r.zonas : [], desf: Array.isArray(r.desf) ? r.desf : [], obsPend: typeof r.obsPend === 'string' ? r.obsPend : '', conferir: typeof r.conferir === 'number' ? r.conferir : r.conferir ? 1 : 0, recont: r.recont || null, conferida: Boolean(r.recont),
   situacao: typeof r.pessoas === 'number' ? 'contada' : 'sem-arquivo',
 }));
+for (const f of fotos) if (f.d) acertarDirecao(f.d);          // foto importada antes da 0.14.3: a direção gravada pela câmera vinha torta
 let seq = guardado.seq || 0, nLote = guardado.nLote || 0;
 function salvarHist() {
   const ok = gravar('central-hist', {
@@ -2995,7 +2996,7 @@ function anexarFotos(rs) {
     const conta = setoresNaConta(r, f), nomes = conta.length ? conta.map(x => nomeSetor(x.id)).join(', ') : situacaoNaRodada(f);
     const dados = [f.lado ? 'Piloto: ' + piloto(f.lado) : '', nomeDrone(chaveDrone(f)), horaFoto(f) !== null ? dia(horaFoto(f)) + ', ' + horaSeg(horaFoto(f)) : 'sem horário', f.d.altura_rel_m !== null ? Math.round(f.d.altura_rel_m) + ' m de altura' : '', f.d.arquivo].filter(Boolean);
     const quadro = conta.length ? `<table><tr><th>Setor</th><th>Entre as ruas</th><th class="n">Pessoas nesta foto</th><th class="n">Parte do setor</th></tr>${conta.map(x => `<tr><td>${nomeSetor(x.id)}</td><td>${esc(trecho(x.id))}</td><td class="n">${int(x.pessoas)}</td><td class="n">${pct(x.parte)}</td></tr>`).join('')}</table>`
-      : `<p>${f.situacao === 'contada' ? 'Esta foto não entrou na conta: o que ela vê foi medido pelas fotos vizinhas.' : 'Foto ainda sem contar.'}</p>`;
+      : `<p>${!f.pose ? 'Esta foto não entrou na conta' + (f.semLugar ? `: ${esc(f.semLugar)}` : '') + '.' : f.situacao === 'contada' ? 'Esta foto não entrou na conta: o que ela vê foi medido pelas fotos vizinhas.' : 'Foto ainda sem contar.'}</p>`;
     itens.push({ f, contam: new Set(conta.map(x => x.id)) });
     return `<figure data-rf="${i}"><div class="r-img"><span>Carregando a foto…</span></div><figcaption><b>Foto ${k + 1} · ${esc(nomes)}</b><br>${esc(dados.join(' · '))}${manualVale(f) ? ' · contagem corrigida à mão' : ''}</figcaption>${quadro}</figure>`;
   }).join('');

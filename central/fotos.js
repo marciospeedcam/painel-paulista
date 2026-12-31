@@ -106,6 +106,17 @@ function instante(dataHora, fuso) {
   return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) - min * 60000;
 }
 
+// Com a câmera a prumo, a direção que o drone grava para ela não serve: nas fotos reais de 30 e 31/12 veio de 10 a 20 graus torta no Mavic 4 Pro
+// e 50 graus no Mini 5 Pro, e o mapa dos setores caía torto na avenida. A câmera é presa ao drone: vale a direção do drone (conferida em 31 fotos,
+// pelas faixas da avenida, com diferença de até 4 graus). A gravada pela câmera fica guardada só para consulta.
+export function acertarDirecao(f) {
+  if (f.direcao_gravada !== undefined || f.voo_direcao === null || f.voo_direcao === undefined || f.camera_inclinacao === null || f.camera_inclinacao > -70) return false;
+  const g = f.camera_direcao ?? null, dif = g === null ? 0 : Math.abs((((g - f.voo_direcao) % 360) + 540) % 360 - 180);
+  f.direcao_gravada = g; f.camera_direcao = f.voo_direcao;
+  if (Array.isArray(f.avisos)) f.avisos = f.avisos.filter(a => !/direção da câmera/.test(a));
+  return dif > 1;
+}
+
 export async function lerFoto(arquivo) {
   const f = {
     arquivo: arquivo.name, bytes: arquivo.size, sha256: '', largura: 0, altura: 0,
@@ -165,14 +176,7 @@ export async function lerFoto(arquivo) {
     f.camera_direcao = num(d.GimbalYawDegree);
     f.voo_direcao = num(d.FlightYawDegree);
     if (f.latitude === null) { f.latitude = num(d.GpsLatitude); f.longitude = num(d.GpsLongitude || d.GpsLongtitude); }
-    // Com a câmera a prumo, a direção dela acompanha a do drone (nas fotos do Mavic 4 Pro a diferença foi de 15 graus). Alguns drones
-    // gravam a da câmera virada ao contrário quando ela passa um pouco do prumo: a foto cairia de cabeça para baixo na planta, com um
-    // lado da avenida no lugar do outro. Diferença perto de meia volta é isso, e é desvirada.
-    if (f.camera_direcao !== null && f.voo_direcao !== null && f.camera_inclinacao !== null && f.camera_inclinacao <= -70) {
-      const volta = g => ((g % 360) + 540) % 360 - 180, dif = Math.abs(volta(f.camera_direcao - f.voo_direcao));
-      if (dif > 120) { f.camera_direcao = volta(f.camera_direcao + 180); f.avisos.push('a direção da câmera veio gravada ao contrário da do drone: foi desvirada. Confira a planta sobre a foto'); }
-      else if (dif > 60) f.avisos.push(`a direção da câmera e a do drone diferem ${Math.round(dif)} graus: confira a planta sobre a foto`);
-    }
+    acertarDirecao(f);
   }
   // Fuso: quando a câmera não grava o fuso no lugar padrão, ele vem na data do bloco do fabricante (o Mavic 4 Pro do voo de teste
   // estava em +08:00, e a hora aparecia 11 horas adiantada). Se a hora do arquivo mostrar que o relógio era o de Brasília, vale Brasília.
