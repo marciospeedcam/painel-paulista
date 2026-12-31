@@ -9,7 +9,7 @@ import { interpretar, entender, fraseDaAcao } from './observacao.js';
 import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.14.7';
+const VERSAO = '0.14.8';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -340,16 +340,33 @@ const motor = new Motor(e => {
 // ---------- pontos de foto da rodada, para a altura e os drones do Cadastro
 // Por trecho: os pontos de cada drone, em cima do eixo. Por lado: um ponto no meio de cada setor.
 let memoRota = null;
+// Um piloto por vez: a volta de cada drone. Quando a foto atravessada não alcança as duas calçadas nessa altura (Mavic 4 Pro a 60 m pega 48 m
+// de largura, a mesma da avenida), o drone voa com o bico ao longo da avenida: a foto fica com o lado maior na largura e a volta leva mais fotos.
+const LARGURA_BASTA = 54;                        // metros: a avenida (48 m) e 3 m de sobra de cada lado
+function rotaSolo(i, altura) {
+  const g = SOLO[i], base = { id: g.id, setores: g.setores, camera: cameraDoGrupo(g.id) }, normal = rotaPorTrecho(planta, altura, [base], 0.25, cfg.fotos_rodada).trechos[0];
+  if (normal.ladoMenor >= LARGURA_BASTA || normal.ladoMaior < LARGURA_BASTA) return normal;
+  const n = Math.max(cfg.fotos_rodada, rotaPorTrecho(planta, altura, [{ ...base, comprido: true }], 0.18).total);
+  return rotaPorTrecho(planta, altura, [{ ...base, comprido: true, n }], 0.18).trechos[0];
+}
 function rotaAtual(altura = cfg.altura_rota) {
   if (!planta || !porTrecho()) return null;
   const chave = [cfg.divisao, cfg.fotos_rodada, altura, ...grupos().map(g => cameraDoGrupo(g.id).modelo), planta.geo.versao].join('|');
   if (!memoRota || memoRota.chave !== chave) {
     const gs = grupos().map(g => ({ id: g.id, setores: g.setores, camera: cameraDoGrupo(g.id) }));
-    memoRota = { chave, ...(solo() ? { trechos: gs.map(g => rotaPorTrecho(planta, altura, [g], 0.25, cfg.fotos_rodada).trechos[0]), total: cfg.fotos_rodada } : rotaPorTrecho(planta, altura, gs)) };
+    memoRota = { chave, ...(solo() ? { trechos: SOLO.map((g, i) => rotaSolo(i, altura)) } : rotaPorTrecho(planta, altura, gs)) };
+    if (solo()) memoRota.total = Math.max(...memoRota.trechos.map(x => x.pontos.length));
   }
   return memoRota;
 }
-const fotosPorRodada = () => { const r = rotaAtual(); return r ? r.total : solo() ? cfg.fotos_rodada : porTrecho() ? 22 : N_SETORES; };
+const fotosPorRodada = () => { const r = rotaAtual(); return r && solo() && cfg.piloto_atual !== null ? r.trechos[cfg.piloto_atual].pontos.length : r ? r.total : solo() ? cfg.fotos_rodada : porTrecho() ? 22 : N_SETORES; };
+// "Uma volta completa, a 60 m, tem 20 fotos e mede os 18 setores."
+function voltaTxt() {
+  const r = rotaAtual(), i = cfg.piloto_atual, h = int(cfg.altura_rota);
+  if (!r) return `Uma volta completa tem ${cfg.fotos_rodada} fotos e mede os 18 setores.`;
+  const de = x => `${x.pontos.length} fotos${x.comprido ? ', com o bico do drone ao longo da avenida' : ''}`;
+  return i === null && r.trechos.some(x => x.comprido) ? `Uma volta completa, a ${h} m: ${r.trechos.map(x => `${esc(piloto(x.id))}, ${de(x)}`).join('; ')}.` : `Uma volta completa, a ${h} m, tem ${de(r.trechos[i || 0])}, e mede os 18 setores.`;
+}
 // Fotos imaginárias nos pontos da rota: servem para saber a cobertura e quantos ladrilhos cada foto leva.
 function posesDaRota(altura) {
   const pose = (c, lat, lon, proa) => ({ c, pose: poseDaFoto(planta, { ...c, latitude: lat, longitude: lon, altura_rel_m: altura, camera_inclinacao: -90, camera_direcao: proa }, {}) });
@@ -1514,7 +1531,7 @@ function desenhar() {
   } else $('tRota').textContent = 'Rodadas: os 18 setores e os dois pilotos';
   $('resetCx').hidden = !podeZerar(); document.querySelector('.importar').classList.toggle('tem', fotos.length > 0);
   const caixa = $('rodadas');
-  if (solo() && !rodadas.some(r => cfg.piloto_atual === null || r.pil === cfg.piloto_atual)) caixa.innerHTML = `<p class="vazio">${cfg.piloto_atual === null ? 'Escolha o piloto e importe as fotos dele.' : `Nenhuma foto de ${esc(piloto(SOLO[cfg.piloto_atual].id))} ainda.`} Uma volta completa tem ${nFotos} fotos e mede os 18 setores.</p>`;
+  if (solo() && !rodadas.some(r => cfg.piloto_atual === null || r.pil === cfg.piloto_atual)) caixa.innerHTML = `<p class="vazio">${cfg.piloto_atual === null ? 'Escolha o piloto e importe as fotos dele.' : `Nenhuma foto de ${esc(piloto(SOLO[cfg.piloto_atual].id))} ainda.`} ${voltaTxt()}</p>`;
   else if (!fotos.length) caixa.innerHTML = `<p class="vazio">Nenhuma foto importada ainda. ${tr ? `Cada rodada completa tem ${nFotos} fotos, voando a ${int(cfg.altura_rota)} m: ${rota ? rota.trechos.map(x => `${x.pontos.length} do ${piloto(x.id)}`).join(' e ') : 'dos dois drones'}.` : 'Cada rodada completa tem 18 fotos: 10 do lado MASP e 8 do lado Alameda Santos.'}</p>`;
   else caixa.innerHTML = rodadas.map((r, ri) => {
     if (solo() && cfg.piloto_atual !== null && r.pil !== cfg.piloto_atual) return '';
@@ -2621,20 +2638,19 @@ function coberturaDaRota(altura) {
 }
 // Um piloto por vez: a volta de cada drone na avenida inteira, com a quantidade de fotos combinada.
 function coberturaSolo(i, altura) {
-  const g = SOLO[i], c = cameraDoGrupo(g.id), fs = rotaPorTrecho(planta, altura, [{ id: g.id, setores: g.setores, camera: c }], 0.25, cfg.fotos_rodada).trechos[0].pontos.map((p, k) => { const pose = poseDaFoto(planta, { ...c, latitude: p.lat, longitude: p.lon, altura_rel_m: altura, camera_inclinacao: -90, camera_direcao: p.proa }, {}); return { id: k + 1, s: pose.s, t: pose.t, lado: g.id, setor: null, proj: partesVistas(planta, pose) }; });
+  const g = SOLO[i], c = cameraDoGrupo(g.id), fs = rotaSolo(i, altura).pontos.map((p, k) => { const pose = poseDaFoto(planta, { ...c, latitude: p.lat, longitude: p.lon, altura_rel_m: altura, camera_inclinacao: -90, camera_direcao: p.proa }, {}); return { id: k + 1, s: pose.s, t: pose.t, lado: g.id, setor: null, proj: partesVistas(planta, pose) }; });
   return calcular(planta, fs, CONFIG, [], { grupoDoSetor: mapaDosGrupos({ pil: i }) }).resumo.total.cobertura;
 }
 function desenharRotaSolo() {
   const h = cfg.altura_rota, r = rotaAtual(), cob = [0, 1].map(i => coberturaSolo(i, h));
-  $('rotaTxt').textContent = `Cada piloto faz a avenida inteira, com ${cfg.fotos_rodada} fotos por volta, a ${int(h)} m, em cima do canteiro central e com a aeronave atravessada na avenida. ` + r.trechos.map((x, i) => `${piloto(x.id)} (${cameraDoGrupo(x.id).nome}): cada foto pega ${int(x.ladoMaior)} × ${int(x.ladoMenor)} m, uma a cada ${int(x.passo)} m; ${pct(cob[i])} da área medida, ${x.sobreposicao >= 0 ? pct(x.sobreposicao) + ' de sobreposição' : 'com um vão de ' + dec(-x.sobreposicao * x.ladoMaior) + ' m entre as fotos'}`).join('. ') + '.';
-  // Por drone: quem fica com menos de 18% de sobreposição, ou com a foto quase da largura da avenida (48 m), e a que altura as mesmas fotos resolvem.
-  const daAltura = (g, a) => rotaPorTrecho(planta, a, [{ id: g.id, setores: g.setores, camera: cameraDoGrupo(g.id) }], 0.25, cfg.fotos_rodada).trechos[0];
-  const curtos = SOLO.map((g, i) => ({ g, x: r.trechos[i] })).filter(({ x }) => x.sobreposicao < 0.18 || x.ladoMenor < 54);
-  $('rotaAviso').hidden = !curtos.length;
-  $('rotaAviso').textContent = curtos.map(({ g, x }) => {
-    let alt = Math.ceil(h); while (alt < 150 && (daAltura(g, alt).sobreposicao < 0.2 || daAltura(g, alt).ladoMenor < 58)) alt++;
-    return `${piloto(g.id)}, com o ${cameraDoGrupo(g.id).nome}: a ${int(h)} m cada foto pega ${int(x.ladoMaior)} × ${int(x.ladoMenor)} m, com ${pct(Math.max(0, x.sobreposicao))} de sobreposição${x.ladoMenor < 54 ? ', e a avenida tem uns 48 m de largura' : ''}. Qualquer desvio deixa um pedaço sem medição. As mesmas ${cfg.fotos_rodada} fotos fecham a avenida a ${alt} m, se a autorização de voo permitir.`;
-  }).join(' ');
+  $('rotaTxt').textContent = `Cada piloto faz a avenida inteira, a ${int(h)} m, em cima do canteiro central. ` + r.trechos.map((x, i) => {
+    const anda = x.comprido ? x.ladoMenor : x.ladoMaior, larg = x.comprido ? x.ladoMaior : x.ladoMenor;
+    return `${piloto(x.id)} (${cameraDoGrupo(x.id).nome}): ${x.pontos.length} fotos, com ${x.comprido ? 'o bico apontado ao longo da avenida' : 'a aeronave atravessada na avenida'}, uma a cada ${int(x.passo)} m; cada foto pega ${int(larg)} m na largura e ${int(anda)} m no comprimento da avenida; ${pct(cob[i])} da área medida, ${x.sobreposicao >= 0 ? pct(x.sobreposicao) + ' de sobreposição' : 'com um vão de ' + dec(-x.sobreposicao * anda) + ' m entre as fotos'}`;
+  }).join('. ') + '.';
+  const curtos = r.trechos.filter(x => x.sobreposicao < 0.18), virados = r.trechos.filter(x => x.comprido);
+  $('rotaAviso').hidden = !curtos.length && !virados.length;
+  $('rotaAviso').textContent = [...virados.map(x => `${piloto(x.id)}: a ${int(h)} m a foto atravessada do ${cameraDoGrupo(x.id).nome} pega só ${int(x.ladoMenor)} m, a largura da avenida. Voe com o bico ao longo dela, uma foto a cada ${int(x.passo)} m: são ${x.pontos.length} fotos.`),
+    ...curtos.map(x => `${piloto(x.id)}: só ${pct(Math.max(0, x.sobreposicao))} de sobreposição entre as fotos. Qualquer desvio deixa um pedaço sem medição; aumente a quantidade de fotos ou a altura.`)].join(' ');
   $('rotaResumo').textContent = 'Quem voa à mão pode disparar mais fotos: o programa conta só as que fazem falta.';
   $('rotaTab').innerHTML = '<tr><th>Ponto</th><th>Piloto</th><th>Setores na foto</th><th class="n">Metros do começo</th><th class="n">Latitude</th><th class="n">Longitude</th><th class="n">Proa</th></tr>' +
     r.trechos.map(x => x.pontos.map(p => `<tr><td>${ladoDe(x.id).drone} · ${p.n} de ${x.pontos.length}</td><td>${esc(piloto(x.id))}</td><td>${esc(listaSetores(p.setores))}</td><td class="n">${int(p.s)}</td><td class="n">${p.lat.toFixed(6)}</td><td class="n">${p.lon.toFixed(6)}</td><td class="n">${Math.round(p.proa)}°</td></tr>`).join('')).join('');

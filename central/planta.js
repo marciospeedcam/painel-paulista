@@ -376,23 +376,25 @@ function medidaDaFoto(c, altura) {
 }
 
 // Rota por trecho: cada drone voa em cima do eixo da avenida, atravessado nela, e cada foto pega os dois lados.
+// grupo.comprido: o bico aponta ao longo da avenida (do palco para o fim) e o lado maior da foto fica na largura dela. Serve para quando o
+// lado menor não alcança as duas calçadas, como o Mavic 4 Pro a 60 m; pede mais fotos, porque cada uma anda menos.
 // grupos: [{ id, setores, camera }], na ordem da avenida, do palco para o fim. sobre: sobreposição mínima entre fotos seguidas
 // (o contrato pede 20%; a conta usa 25%, para o erro de posição do drone não furar os 20%). Na emenda entre os dois trechos as
 // fotos dos dois drones também se sobrepõem.
 // nFixo: quantidade de fotos decidida de antemão (a sobreposição passa a ser a que der).
 export function rotaPorTrecho(planta, altura, grupos, sobre = 0.25, nFixo = 0) {
-  const PONTA = 3, m = grupos.map(g => medidaDaFoto(g.camera, altura)), emenda = Math.max(...m.map(x => x.ladoMaior)) * sobre / 2;
+  const PONTA = 3, m = grupos.map(g => medidaDaFoto(g.camera, altura)), anda = k => (grupos[k].comprido ? m[k].ladoMenor : m[k].ladoMaior), emenda = Math.max(...m.map((x, k) => anda(k))) * sobre / 2;
   const trechos = grupos.map((g, k) => {
     const st = planta.setores.filter(x => g.setores.includes(x.id)), s0 = Math.min(...st.map(x => x.s_ini)), s1 = Math.max(...st.map(x => x.s_fim));
-    const d0 = planta.dDeS(s0) - (k ? emenda : PONTA), d1 = planta.dDeS(s1) + (k < grupos.length - 1 ? emenda : PONTA), W = m[k].ladoMaior;
-    const n = nFixo || Math.max(1, Math.ceil((d1 - d0 - W) / (W * (1 - sobre)) - 1e-9) + 1), passo = n > 1 ? (d1 - d0 - W) / (n - 1) : 0, pontos = [];
+    const d0 = planta.dDeS(s0) - (k ? emenda : PONTA), d1 = planta.dDeS(s1) + (k < grupos.length - 1 ? emenda : PONTA), W = anda(k), vira = g.comprido ? 0 : 270;
+    const n = g.n || nFixo || Math.max(1, Math.ceil((d1 - d0 - W) / (W * (1 - sobre)) - 1e-9) + 1), passo = n > 1 ? (d1 - d0 - W) / (n - 1) : 0, pontos = [];
     for (let i = 0; i < n; i++) {
       const d = n > 1 ? d0 + W / 2 + i * passo : (d0 + d1) / 2, [x, y] = planta.eixoParaXY(d, 0), [lat, lon] = planta.paraGps(x, y);
       // o pedaço da avenida pelo qual este ponto responde: até o meio do caminho para os vizinhos
       const de = i ? planta.sDeD(d - passo / 2) : s0, ate = i < n - 1 ? planta.sDeD(d + passo / 2) : s1;
-      pontos.push({ n: i + 1, lat, lon, proa: (planta.azimuteEm(d) + 270) % 360, s: planta.sDeD(d), de, ate, setores: st.filter(q => q.s_fim > de + 1 && q.s_ini < ate - 1).map(q => q.id) });
+      pontos.push({ n: i + 1, lat, lon, proa: (planta.azimuteEm(d) + vira) % 360, s: planta.sDeD(d), de, ate, setores: st.filter(q => q.s_fim > de + 1 && q.s_ini < ate - 1).map(q => q.id) });
     }
-    return { id: g.id, ...m[k], s0, s1, comprimento: planta.dDeS(s1) - planta.dDeS(s0), passo, sobreposicao: n > 1 ? 1 - passo / W : 1, pontos };
+    return { id: g.id, ...m[k], comprido: Boolean(g.comprido), s0, s1, comprimento: planta.dDeS(s1) - planta.dDeS(s0), passo, sobreposicao: n > 1 ? 1 - passo / W : 1, pontos };
   });
   return { trechos, total: trechos.reduce((a, x) => a + x.pontos.length, 0) };
 }
