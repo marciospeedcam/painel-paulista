@@ -5,11 +5,11 @@ import { lerFoto, acertarDirecao, distanciaKm, numeroDaFoto, porNumero } from '.
 import { Motor } from './motor.js';
 import { temChave, guardarChave, testar, gravarJson, lerJson, gravarArquivos } from './publicar.js';
 import { carregarPlanta, poseDaFoto, reduzir, projetar, partesVistas, tracosNaFoto, rotaPorSetor, rotaPorTrecho, setorDoLado, ondeFica, ladrilhosDaArea, aberturaDaLente, CAMERAS } from './planta.js';
-import { interpretar, fraseDaAcao } from './observacao.js';
+import { interpretar, entender, fraseDaAcao } from './observacao.js';
 import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.14.3';
+const VERSAO = '0.14.4';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -436,12 +436,17 @@ function carga(e) {
 
 // ---------- encaixe da foto na planta
 const assinatura = () => { const e = cfg.encaixe; return ['p3', planta ? planta.geo.versao : '', e.decolagem, e.ao_longo, e.atraves, e.giro, e.folga].join('|'); };   // p3: projeção no plano das cabeças, com a conta de geometria (int)
+// Na ponta do palco o centro da foto cai fora da planta, com a multidão toda num dos lados: vale se a foto mede pelo menos 500 m² da área de público.
+function vePublico(p) { const v = partesVistas(planta, p); let area = 0; for (let k = 0; k < v.idx.length; k++) area += planta.partes[v.idx[k]].area * Math.min(1, v.vis[k]); return area >= 500; }
 function situar(f) {                           // posição da foto na planta, pelos dados gravados nela
   f.pose = null; f.semLugar = '';
   if (!planta) { f.semLugar = 'a planta ainda não foi carregada'; return null; }
+  // a foto da ponta do palco era recusada até a 0.14.3, e o jeito era pôr o lugar à mão, uns 50 m fora do certo: com o GPS valendo, ele manda
+  const g = f.localManual ? poseDaFoto(planta, f.d, cfg.encaixe) : null;
+  if (g && g.ok && ondeFica(planta, g.s, g.t).fora && Math.abs(planta.gpsParaPlanta(f.localManual.lat, f.localManual.lon).s - g.s) < 120 && vePublico(g)) f.localManual = null;
   const p = f.localManual ? poseNoPonto(f, f.localManual) : poseDaFoto(planta, f.d, cfg.encaixe);
   if (!p.ok) { f.semLugar = p.motivo; return null; }
-  if (ondeFica(planta, p.s, p.t).fora) { f.semLugar = 'fora da planta do evento'; return null; }
+  if (ondeFica(planta, p.s, p.t).fora && !(!f.localManual && vePublico(p))) { f.semLugar = 'fora da planta do evento'; return null; }
   f.pose = p;
   return p;
 }
@@ -466,6 +471,13 @@ function aplicarToques(f, red, soma, gsd) {
   let total = red.soma0;
   const jaSairam = new Set(), vistas = new Map();          // cada marcação sai uma vez só, e só responde por tantas pessoas acrescentadas quantas ela vale
   for (const t of f.toques || []) {
+    if (t.t === 'area') {          // a área riscada passa a valer t.n pessoas: 0 apaga; senão, a contagem dali é ajustada na proporção em que o motor a viu
+      const c = (v, m) => Math.max(0, Math.min(m, v)), x0 = c(Math.floor(t.x0 / lado), red.w - 1), x1 = c(Math.ceil(t.x1 / lado), red.w), y0 = c(Math.floor(t.y0 / lado), red.h - 1), y1 = c(Math.ceil(t.y1 / lado), red.h);
+      let soma = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) soma += dados[y * red.w + x];
+      const cel = Math.max(1, (x1 - x0) * (y1 - y0)), k = soma > 0.5 ? t.n / soma : 0, cada = soma > 0.5 ? 0 : t.n / cel;
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const o = y * red.w + x; dados[o] = dados[o] * k + cada; }
+      t.v = t.n - soma; total += t.v; continue;
+    }
     const bx = Math.max(0, Math.min(red.w - 1, Math.floor(t.x / lado))), by = Math.max(0, Math.min(red.h - 1, Math.floor(t.y / lado)));
     const i = marcaPerto(red, t.x, t.y, raio, t.t === 'tira' ? jaSairam : new Set([...vistas].filter(([j, n]) => n >= Math.max(1, Math.round(red.pts[3 * j + 2]))).map(([j]) => j)));
     if (t.t === 'poe') { t.v = i >= 0 ? 0 : 1; if (i >= 0) vistas.set(i, (vistas.get(i) || 0) + 1); dados[by * red.w + bx] += t.v; total += t.v; continue; }          // se a contagem nova já viu essa pessoa, não soma outra
@@ -503,7 +515,7 @@ async function tocarNaFoto(f, x, y, folga) {
 }
 function textoToques(f) {
   const a = (f.toques || []).filter(t => t.t === 'tira').length, b = (f.toques || []).filter(t => t.t === 'poe').length;
-  return [a ? `${plural(a, 'marcação retirada', 'marcações retiradas')} (não era gente)` : '', b ? plural(b, 'pessoa acrescentada', 'pessoas acrescentadas') : ''].filter(Boolean).join(', ');
+  return [a ? `${plural(a, 'marcação retirada', 'marcações retiradas')} (não era gente)` : '', b ? plural(b, 'pessoa acrescentada', 'pessoas acrescentadas') : '', ...(f.toques || []).filter(t => t.t === 'area').map(t => (t.n ? `área riscada com ${pessoasTxt(t.n)}` : 'área riscada, tirada da conta'))].filter(Boolean).join(', ');
 }
 const nomePonto = (grupo, q) => `ponto ${q.n} do ${ladoDe(grupo).drone} (${listaSetores(q.setores)})`;
 async function encaixar(f, red) {              // leva a contagem da foto para os quadrantes da planta
@@ -1564,6 +1576,7 @@ async function desenharDetalhe() {
   const f = selecionada, vez = ++vezDetalhe;          // dois pedidos ao mesmo tempo: só o último desenha na tela
   $('btCalor').hidden = !f || f.situacao !== 'contada'; $('btGrade').hidden = !f || !f.pose; $('btDescartar').hidden = !f; $('palco').hidden = !f || !f.arq;
   $('btPontos').hidden = !f || f.situacao !== 'contada' || !(f.motorV >= 2); $('palcoLegenda').hidden = true;
+  if (riscando && riscando.f !== f) pararDeRiscar(); if (!riscando) $('risco').hidden = true; $('btArea').hidden = !f || !f.arq || f.situacao !== 'contada' || Boolean(f.recontando);
   desenharCorrecao();
   if (!f) { $('btTrocar').hidden = true; $('btContarSobra').hidden = true; }
   $('detSetor').hidden = !f || f.descartada || tempo(f) === null || false; $('detPiloto').hidden = $('detSetor').hidden; $('detObsCx').hidden = !f || f.descartada;
@@ -1720,7 +1733,14 @@ async function desenharDetalhe() {
       $('palcoLegenda').textContent = (nDuv ? `Laranja: ${plural(nDuv, 'marcação em dúvida', 'marcações em dúvida')}; olhe ${nDuv === 1 ? 'essa' : 'essas'} primeiro. ` : '') + (n > MARCAS_MAX ? 'Gente demais para marcar uma a uma: vale a mancha de calor.' : !n ? 'Nenhuma marcação: o motor não viu ninguém nesta foto.'
         : (feitas ? `${plural(feitas, 'círculo', 'círculos')}, cada um é uma pessoa` : 'Multidão fechada') + (densas ? `; ${plural(densas, 'mancha com número', 'manchas com número')}, que ${densas === 1 ? 'soma' : 'somam'} ${int(somaDensas)} pessoas` : '') + '. O total é a soma de tudo, sem contar ninguém duas vezes.' + (feitas > densas ? ' Gente espalhada: o motor costuma deixar passar cerca de 1 em cada 4.' : ''));
     }
-    for (const t of f.situacao === 'contada' ? tocados : []) {          // vermelho com xis: retirado; verde: acrescentado
+    for (const t of f.situacao === 'contada' ? tocados.filter(t => t.t === 'area') : []) {
+      const k = tela.width / d.largura, x = t.x0 * k, y = t.y0 * k, w = (t.x1 - t.x0) * k, h = (t.y1 - t.y0) * k;
+      ctx.setLineDash([12, 8]); ctx.lineWidth = Math.max(3, tela.width / 420); ctx.strokeStyle = t.n ? '#3ddc84' : '#ff5a4d'; ctx.strokeRect(x, y, w, h); ctx.setLineDash([]);
+      ctx.fillStyle = t.n ? 'rgba(61,220,132,.12)' : 'rgba(255,90,77,.18)'; ctx.fillRect(x, y, w, h);
+      ctx.font = `700 ${Math.max(14, Math.round(tela.width / 62))}px system-ui, sans-serif`; ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,.85)';
+      const nome = t.n ? pessoasTxt(t.n) : 'fora da conta'; ctx.strokeText(nome, x + 8, y + 8); ctx.fillStyle = '#fff'; ctx.fillText(nome, x + 8, y + 8);
+    }
+    for (const t of f.situacao === 'contada' ? tocados.filter(t => t.t !== 'area') : []) {          // vermelho com xis: retirado; verde: acrescentado
       const k = tela.width / d.largura, x = t.x * k, y = t.y * k, r = Math.max(7, tela.width / 160);
       for (const [cor, esp] of [['rgba(0,0,0,.85)', 6], [t.t === 'tira' ? '#ff5252' : '#3ddc68', 3]]) {
         ctx.strokeStyle = cor; ctx.lineWidth = esp; ctx.beginPath();
@@ -1896,6 +1916,7 @@ const ORIGEM_OBS = 'Observação do operador';
 function tiradas(f, red) {                     // quais marcações os toques "tira" apagam
   const s = new Set(), raio = raioToque(f);
   for (const t of f.toques || []) if (t.t === 'tira') { const i = marcaPerto(red, t.x, t.y, raio, s); if (i >= 0) s.add(i); }
+    else if (t.t === 'area' && !t.n) for (let i = 0; red.pts && i < red.pts.length / 3; i++) if (red.pts[3 * i] >= t.x0 && red.pts[3 * i] <= t.x1 && red.pts[3 * i + 1] >= t.y0 && red.pts[3 * i + 1] <= t.y1) s.add(i);
   return s;
 }
 async function refazerSoma(f, red) { f.pessoas = aplicarToques(f, red, f.pessoas, 0); await guardaRed(f.id, red); await encaixar(f, red); }
@@ -1932,9 +1953,25 @@ function acompanharManual(f, autoAntes) {
 }
 const guardarAntes = (f, obsAntes) => ({ obs: obsAntes ?? f.obs ?? '', manual: f.manual || null, toques: [...(f.toques || [])], zonas: [...(f.zonas || [])], de: Math.round(oficial(f) || 0) });
 
+// A área que a pessoa riscou (ou a metade da foto que ela citou). O número entra no mapa da contagem, no lugar: setor, foto e rodada continuam somando.
+async function aplicarAreas(f, areas) {
+  const sai = { fez: [], notas: [], pergunta: null, rever: null, de: Math.round(oficial(f) || 0) }, red = f.red || (f.red = await pegaRed(f.id));
+  if (!red) { sai.notas.push('O mapa desta foto não está mais guardado: conte a foto de novo e repita.'); sai.para = sai.de; return sai; }
+  if (temManual(f)) { f.correcoes = [...(f.correcoes || []), { acao: 'restaurada', quando: Date.now(), valor: null, anterior: f.manual.valor, setor: f.manual.setor, regiao: f.manual.regiao, auto: Math.round((autoDaCorrecao(f) ?? 0) * 10) / 10, origem: ORIGEM_OBS }]; sai.notas.push(`O número digitado antes (${int(f.manual.valor)}) saiu: vale a contagem com a área corrigida.`); f.manual = null; }
+  const W = f.d.largura, H = f.d.altura, antes = Math.round(autoDaFoto(f) || 0);
+  for (const a of areas) { f.toques = [...(f.toques || []), { t: 'area', x0: a.x[0] * W, x1: a.x[1] * W, y0: a.y[0] * H, y1: a.y[1] * H, n: a.n }]; sai.fez.push(fraseDaAcao(a)); }
+  await refazerSoma(f, red); organizar();
+  const depois = Math.round(autoDaFoto(f) || 0);
+  f.correcoes = [...(f.correcoes || []), { acao: 'marcada', quando: Date.now(), anterior: antes, valor: depois, para: areas.map(fraseDaAcao).join(' e '), origem: ORIGEM_OBS }];
+  sai.para = Math.round(oficial(f) || 0);
+  if (antes === depois) sai.notas.push(areas.every(a => !a.n) ? 'O que está ali já não entrava na conta.' : 'Esta parte da foto fica fora da área de público, ou é medida por outra foto.');
+  return sai;
+}
+
 // Aplica as ações numa foto já contada. Devolve o que fez, ou a pergunta que precisa ser respondida antes (e então nada mudou).
 // lote: várias fotos de uma vez, sem perguntar: na dúvida, a foto fica como está e entra na revisão.
 async function aplicarAcoes(f, acoes, dito, lote = false) {
+  if (acoes.some(a => a.t === 'area')) return aplicarAreas(f, acoes.filter(a => a.t === 'area'));
   const sai = { fez: [], notas: [], pergunta: null, rever: null }, red = f.red || (f.red = await pegaRed(f.id));
   const troca = (a, ...novas) => ({ acoes: acoes.flatMap(x => (x === a ? novas : [x])), entendeu: true });
   const pergunta = (texto, ...opcoes) => { sai.pergunta = { texto, opcoes: opcoes.map(([rotulo, r]) => ({ rotulo, r })) }; return sai; };
@@ -2018,6 +2055,7 @@ const maiuscula = t => t.replace(/^./, c => c.toUpperCase());
 const dePara = (a, b) => (a === b ? `Continua em ${int(a)}.` : `De ${int(a)} para ${int(b)}.`);
 const redesenhar = async () => { organizar(); desenhar(); await desenharDetalhe(); };
 
+const vistoAgora = f => ({ visiveis: setoresNaFoto(f), atual: f.situacao === 'contada' ? Math.round(oficial(f) || 0) : undefined });
 async function salvarObs(f, txt) {
   if (ditado) ditado.stop();
   txt = txt.trim().slice(0, 300);
@@ -2026,11 +2064,14 @@ async function salvarObs(f, txt) {
   rascunhos.delete(f.id); if (selecionada === f) $('detObs').value = '';
   f.obs = [f.obs, txt].filter(Boolean).join('. ').slice(-1000); f.obsPend = txt; anotar(f, 'observacao', '', txt);
   if (f.situacao !== 'contada' || f.recontando) { f.obsPend = [pendente, txt].filter(Boolean).join('. ').slice(-300); f.fala = { txt: 'Observação salva. Ela corrige a contagem assim que esta foto for contada.' }; salvarHist(); await redesenhar(); return; }
-  await executarObs(f, interpretar(txt, { visiveis: setoresNaFoto(f) }), { txt, obsAntes });
+  await executarObs(f, entender(txt, vistoAgora(f)), { txt, obsAntes });
 }
 // Executa o que foi entendido (ou a opção que a pessoa escolheu) e diz numa frase o que mudou.
 async function executarObs(f, r, ctx) {
-  const antes = guardarAntes(f, ctx.obsAntes); f.fala = null; marcando = false;
+  const antes = guardarAntes(f, ctx.obsAntes); f.fala = null; marcando = false; pararDeRiscar();
+  if (r.local) { f.obsPend = ''; f.fala = { txt: `Isso é do lugar da foto, não da contagem: ${r.motivo.replace(/^para /, 'para ')}.` }; salvarHist(); await redesenhar(); return; }
+  if (r.area && r.revisao && (f.marcas || 0) <= 40 && !/do palco|do telhado|da parte construída|da árvore|da barraca/.test(r.area)) r = { ...r, area: '' };          // poucas marcações e coisa pequena (moto, luz): ver uma a uma é mais rápido que riscar
+  if (r.area) { f.fala = { txt: r.area, ctx, opcoes: [{ rotulo: 'Ver uma a uma', r: { acoes: [], entendeu: true, revisao: r.revisao || { motivo: 'Diga quais não são gente.', onde: null } } }] }; salvarHist(); await redesenhar(); riscar(f, ctx); return; }
   if (r.pergunta) f.fala = { txt: r.pergunta.texto, opcoes: r.pergunta.opcoes, ctx };
   else {
     let s = null, rev = r.revisao || null;
@@ -2056,13 +2097,38 @@ async function executarObs(f, r, ctx) {
 }
 // A observação foi salva antes de a foto ser contada: aplica agora. O que precisa de resposta espera a pessoa abrir a foto.
 async function aplicarPendente(f) {
-  const r = interpretar(f.obsPend, { visiveis: setoresNaFoto(f) }), antes = guardarAntes(f);
+  const r = entender(f.obsPend, vistoAgora(f)), antes = guardarAntes(f);
   if (!r.acoes.length) { if (r.certo) f.obsPend = ''; f.fala = null; return; }
   const s = await aplicarAcoes(f, r.acoes, f.obsPend);
   if (s.pergunta) { f.fala = null; return; }
   const frase = `Entendi: ${s.fez.join('; ')}. ${dePara(s.de, s.para)}`;
   if (s.fez.length) f.desf = [...(f.desf || []), { ...antes, frase, txt: f.obsPend }].slice(-3);
   f.fala = { txt: s.fez.length ? frase : `Nada mudou. ${s.notas.join(' ')}` }; f.obsPend = r.revisao ? f.obsPend : '';
+}
+// Riscar uma área na foto: arrasta, solta, e a tela pergunta o que há ali.
+let riscando = null;
+function pararDeRiscar() { if (!riscando) return; riscando = null; $('risco').hidden = true; $('tela').classList.remove('marcando'); $('btArea').setAttribute('aria-pressed', false); $('btArea').textContent = 'Riscar uma área'; }
+function riscar(f, ctx = { txt: 'área riscada na foto' }) {
+  if (f.situacao !== 'contada' || !f.arq) return;
+  marcando = false; riscando = { f, ctx, ini: null }; $('tela').classList.add('marcando'); $('btArea').setAttribute('aria-pressed', true); $('btArea').textContent = 'Cancelar o risco';
+  $('palco').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function noTela(e) { const q = $('tela').getBoundingClientRect(), c = v => Math.max(0, Math.min(1, v)); return [c((e.clientX - q.left) / q.width), c((e.clientY - q.top) / q.height)]; }
+function mostrarRisco(a, b) { Object.assign($('risco').style, { left: 100 * Math.min(a[0], b[0]) + '%', top: 100 * Math.min(a[1], b[1]) + '%', width: 100 * Math.abs(a[0] - b[0]) + '%', height: 100 * Math.abs(a[1] - b[1]) + '%' }); $('risco').hidden = false; }
+async function areaRiscada(f, a, b, ctx) {
+  const red = f.red || (f.red = await pegaRed(f.id)), x = [Math.min(a[0], b[0]), Math.max(a[0], b[0])], y = [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
+  if (!red) { f.fala = { txt: 'O mapa desta foto não está mais guardado: conte a foto de novo e repita.' }; desenharObs(f); return; }
+  const lado = red.lado || 8 * red.p, W = f.d.largura, H = f.d.altura; let soma = 0;
+  for (let j = Math.floor(y[0] * H / lado); j < Math.min(red.h, Math.ceil(y[1] * H / lado)); j++) for (let i = Math.floor(x[0] * W / lado); i < Math.min(red.w, Math.ceil(x[1] * W / lado)); i++) soma += red.dados[j * red.w + i];
+  const n = Math.round(soma), acao = q => ({ acoes: [{ t: 'area', x, y, n: q, nome: 'na área riscada' }], entendeu: true });
+  f.fala = { txt: `Na área riscada a contagem está em ${pessoasTxt(n)}. O que há ali?`, ctx, opcoes: [{ rotulo: 'Não é gente: tirar da conta', r: acao(0) }, { rotulo: 'É gente: dizer quantas', pede: { n, acao } }, { rotulo: 'Riscar de novo', r: { acoes: [], entendeu: true, area: 'Arraste sobre a foto, em volta da parte errada.' } }] };
+  desenharObs(f); $('detObsTxt').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+async function pedirNumero(f, p, ctx) {
+  const v = prompt(`Quantas pessoas há na área riscada? (a contagem está em ${int(p.n)})`, ''); if (v === null) return;
+  const n = parseInt(v.replace(/[.\s]/g, ''), 10);
+  if (!(n >= 0) || n > 200000) { $('detObsTxt').textContent = 'Digite só o número de pessoas, por exemplo 250.'; return; }
+  await executarObs(f, p.acao(n), ctx);
 }
 async function desfazerObs(f) {
   const d = (f.desf || []).at(-1);
@@ -2090,7 +2156,7 @@ function desenharObs(f) {
   if (temManual(f) && !manualVale(f) && !(fala && fala.opcoes)) fala = { txt: `O número ${int(f.manual.valor)}, que você disse, não vale mais para esta foto neste lugar. Diga o número de novo.` };
   $('detObsTxt').textContent = fala ? fala.txt : ult ? ult.frase : '';
   const fim = async () => { f.obsPend = ''; f.fala = { txt: 'Ficou como estava. A observação está anotada.' }; salvarHist(); desenharObs(f); };
-  botoes($('obsBts'), f.recontando ? [] : fala && fala.opcoes ? [...fala.opcoes.map(o => [o.rotulo, () => executarObs(f, o.refaz ? interpretar(f.obsPend, { visiveis: setoresNaFoto(f) }) : { revisao: null, ...o.r }, fala.ctx)]), ['Deixar como está', fim]]
+  botoes($('obsBts'), f.recontando ? [] : fala && fala.opcoes ? [...fala.opcoes.map(o => [o.rotulo, o.digitar ? () => { f.fala = null; f.obsPend = ''; desenharObs(f); $('btCorrigir').click(); $('detCorr').scrollIntoView({ behavior: 'smooth', block: 'center' }); } : o.pede ? () => pedirNumero(f, o.pede, fala.ctx) : () => executarObs(f, o.refaz ? entender(f.obsPend, vistoAgora(f)) : { revisao: null, ...o.r }, fala.ctx)]), ['Deixar como está', fim]]
     : ult ? [[!fala || fala.txt.startsWith(ult.frase) ? 'Desfazer' : 'Desfazer a última mudança', async () => { await desfazerObs(f); salvarHist(); await redesenhar(); }]] : []);
   $('obsJa').hidden = !f.obs; $('obsJaTxt').textContent = f.obs ? `Anotado: ${f.obs}` : '';
 }
@@ -3232,6 +3298,16 @@ for (const tipo of ['keydown', 'keyup']) $('revDlg').addEventListener(tipo, e =>
 });
 $('btFalar').hidden = !Ditado; $('btFalar').onclick = falar;
 $('btMarcar').onclick = () => { marcando = !marcando; if (marcando) marcas = true; $('btPontos').setAttribute('aria-pressed', marcas); desenharDetalhe(); if (marcando) $('palco').scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+$('btArea').onclick = () => { if (riscando) { const f = riscando.f; pararDeRiscar(); f.fala = null; desenharObs(f); } else if (selecionada) { selecionada.fala = { txt: 'Arraste sobre a foto, em volta da parte errada.' }; desenharObs(selecionada); riscar(selecionada); } };
+$('tela').addEventListener('pointerdown', e => { if (!riscando || riscando.f !== selecionada) return; e.preventDefault(); $('tela').setPointerCapture(e.pointerId); riscando.ini = noTela(e); mostrarRisco(riscando.ini, riscando.ini); });
+$('tela').addEventListener('pointermove', e => { if (riscando && riscando.ini) mostrarRisco(riscando.ini, noTela(e)); });
+$('tela').addEventListener('pointercancel', () => { if (riscando) { riscando.ini = null; $('risco').hidden = true; } });
+$('tela').addEventListener('pointerup', e => {
+  if (!riscando || !riscando.ini) return;
+  const { f, ini, ctx } = riscando, fim = noTela(e);
+  if (Math.abs(fim[0] - ini[0]) < 0.01 || Math.abs(fim[1] - ini[1]) < 0.01) { riscando.ini = null; $('risco').hidden = true; $('detObsTxt').textContent = 'Segure e arraste de um canto ao outro da parte errada.'; return; }
+  pararDeRiscar(); $('risco').hidden = false; naVez(() => areaRiscada(f, ini, fim, ctx));
+});
 let nToques = 0;          // toques seguidos: todos valem, um depois do outro, e a tela redesenha no último
 $('tela').onclick = e => {
   const f = selecionada;

@@ -119,6 +119,7 @@ const pes = n => `${n.toLocaleString('pt-BR')} ${n === 1 ? 'pessoa' : 'pessoas'}
 const noLugar = o => (o ? ' ' + o.nome.replace(/^d([oa]) /, 'n$1 ').replace(/^de cima/, 'em cima').replace(/^de baixo/, 'embaixo') : '');
 // A ação em palavras, para dizer o que foi entendido.
 export function fraseDaAcao(a) {
+  if (a.t === 'area') return a.n ? `${a.n === 1 ? 'é' : 'são'} ${pes(a.n)} ${a.nome}` : `tirar o que está ${a.nome}`;
   if (a.t === 'tira') return `tirar as marcações ${a.onde.nome}`;
   if (a.t === 'total') return (a.n === 0 ? 'não tem ninguém' : `${a.n === 1 ? 'é' : 'são'} ${pes(a.n)}`) + noLugar(a.onde);
   return (a.n > 0 ? `${a.n === 1 ? 'faltou' : 'faltaram'} ${pes(a.n)}` : `tirar ${pes(-a.n)}`) + noLugar(a.onde);
@@ -273,3 +274,79 @@ export function interpretar(texto, ctx = {}) {
   if (citados.length === 1 && !entendidos) { R.pergunta = { texto: `${pes(citados[0])} é o número certo?`, opcoes: [{ rotulo: 'Sim, usar ' + citados[0], r: com({ t: 'total', n: citados[0], onde: null }) }, REVER()] }; return R; }
   R.entendeu = false; R.motivo = motivo || (negados ? 'O texto diz qual número está errado, mas não o certo.' : ''); return R;
 }
+
+// ---------- fala livre
+// O que as pessoas mais dizem não traz número nem lugar exato: "tem muito mais gente", "contou pouco", "isso é o palco", "é o dobro". Aqui nada disso
+// termina em "não entendi": vira conta em cima do número que está valendo (ctx.atual), pedido para riscar a área na foto, ou uma pergunta com respostas prontas.
+// Além do que interpretar() devolve: area (texto que pede para riscar) e local (a pessoa fala do lugar da foto, não da contagem).
+const redondo = n => { const p = n >= 2000 ? 100 : n >= 200 ? 10 : 1; return Math.round(n / p) * p; };
+const TOTAL = n => com({ t: 'total', n, onde: null }), AREA = motivo => ({ ...nada(), area: motivo });
+const METADE = { direita: { x: [0.5, 1], y: [0, 1], nome: 'da direita' }, esquerda: { x: [0, 0.5], y: [0, 1], nome: 'da esquerda' }, cima: { x: [0, 1], y: [0, 0.5], nome: 'de cima' }, baixo: { x: [0, 1], y: [0.5, 1], nome: 'de baixo' } };
+const oposta = { direita: 'esquerda', esquerda: 'direita', cima: 'baixo', baixo: 'cima', masp: 'santos', santos: 'masp' };
+const RISCAR = { rotulo: 'Riscar a área na foto', r: AREA('Arraste sobre a foto, em volta da parte errada.') }, RECONTA = { rotulo: 'Contar de novo', r: { ...nada(), recontar: true } };
+export function perguntaFalta(a) {
+  const ns = a >= 40 ? [1.1, 1.25, 1.5, 2].map(k => redondo(a * k)) : [2, 5, 10, 20].map(k => a + k);
+  return { ...nada(), pergunta: { texto: `Entendi: falta gente. A foto está com ${pes(a)}. Quantas são?`, opcoes: [...[...new Set(ns)].map(n => ({ rotulo: n.toLocaleString('pt-BR'), r: TOTAL(n) })), { rotulo: 'Outro número', digitar: true }, RISCAR, RECONTA] } };
+}
+export function perguntaSobra(a) {
+  const ns = a >= 40 ? [0.9, 0.75, 0.5].map(k => redondo(a * k)) : [a - 2, a - 5, Math.floor(a / 2)].filter(n => n >= 0);
+  return { ...nada(), pergunta: { texto: `Entendi: contou a mais. A foto está com ${pes(a)}. Quantas são?`, opcoes: [...[...new Set(ns)].map(n => ({ rotulo: n.toLocaleString('pt-BR'), r: TOTAL(n) })), { rotulo: 'Outro número', digitar: true }, RISCAR, REVER()] } };
+}
+export function perguntaGeral(a, motivo = '') {
+  return { ...nada(), pergunta: { texto: `${motivo || 'O que está errado nesta foto?'} Agora ela está com ${pes(a)}.`, opcoes: [{ rotulo: 'Falta gente', r: perguntaFalta(a) }, { rotulo: 'Contou a mais', r: perguntaSobra(a) }, RISCAR, { rotulo: 'Digitar o número certo', digitar: true }] } };
+}
+export function entender(texto, ctx = {}) {
+  const t = normalizar(texto), a = ctx.atual, tem1 = r => r.test(t), num = /\d/.test(t.replace(/\b\d+ porcento\b/g, '')), comConta = typeof a === 'number' && a >= 0;
+  const naoGente = re('\\bnao (?:\\w+ ){0,3}?(?:GENTE|contam?|contar|vale)\\b|\\b(?:tir|remov|apag|desconsider|ignor|exclu|elimin|descont)\\w*').test(t);
+  if (tem1(/\b(?:setor|local|lugar|posicao|localizacao|piloto|drone)\b.*\b(?:errad|trocad|incorret|outr)[oa]s?\b|\bfora do (?:lugar|local)\b/) && !tem1(/\b(?:ponto|marcac|bolinha|circulo)/) && !num
+    || tem1(/^(?:ess[ea]|est[ea]|a) (?:foto|imagem) (?:eh|foi|fica) (?:tirada )?d[oae]\b/) && !tem1(re('\\bGENTE\\b'))) return { ...nada(), entendeu: false, local: true, motivo: 'para mudar o lugar ou o piloto, escolha em "Local da foto" ou "Piloto desta foto"' };
+  if (!comConta) return interpretar(texto, ctx);
+  // conta em cima do número de agora: dobro, metade, porcentagem
+  const pc = t.match(/\b(\d+) porcento\b/);
+  if (pc && !num) {
+    const p = +pc[1] / 100, mais = tem1(/\b(?:mais|aument\w+|falt\w+|som\w+|acrescent\w+|sob[ea]\w*)\b/), menos = tem1(/\b(?:menos|tir\w+|diminu\w+|sobr\w+|descont\w+|reduz\w*|baix\w+|a mais)\b/);
+    if (tem1(/\ba mais\b/) && tem1(CITA) || menos && !mais) return TOTAL(Math.max(0, Math.round(a * (1 - p))));
+    if (mais) return TOTAL(Math.round(a * (1 + p)));
+    return { ...nada(), pergunta: { texto: `${pc[1]}% para mais ou para menos?`, opcoes: [{ rotulo: 'Para mais: ' + Math.round(a * (1 + p)).toLocaleString('pt-BR'), r: TOTAL(Math.round(a * (1 + p))) }, { rotulo: 'Para menos: ' + Math.max(0, Math.round(a * (1 - p))).toLocaleString('pt-BR'), r: TOTAL(Math.max(0, Math.round(a * (1 - p)))) }] } };
+  }
+  if (!num && tem1(/\b(?:dobro|duas vezes mais|2 vezes mais)\b/)) return TOTAL(a * 2);
+  if (!num && tem1(/\btriplo\b/)) return TOTAL(a * 3);
+  if (!num && tem1(/\bmetade\b(?! d[aeo]s? (?:direita|esquerda|cima|baixo|foto|imagem|lado))/) && !tem1(/\b(?:direita|esquerda|cima|baixo)\b/)) return TOTAL(Math.round(a / 2));
+  // um número para cada metade da foto: a foto vale a soma
+  const cada = t.match(/\b(\d+)(?: pessoas)? (?:de|em|para|por) cada (?:um )?(?:lado|pista|metade|parte)\b/); if (cada) return TOTAL(2 * cada[1]);
+  const lados = [...t.matchAll(/\b(direita|esquerda|cima|baixo|masp|santos)\b(?! \d{1,2}\b(?! pessoas| ,|$))/g)].map(m => m[1]), ns = [...t.matchAll(/\b\d+\b/g)].map(m => +m[0]);
+  if (lados.length === 2 && ns.length === 2 && oposta[lados[0]] === lados[1] && !naoGente && !tem1(/\b(?:falt|sobr|mais|menos)\w*/)) return TOTAL(ns[0] + ns[1]);
+  if (lados.length === 1 && METADE[lados[0]] && ns.length === 1 && !naoGente && !tem1(/\b(?:falt|sobr|mais|menos|contou|marcou)\w*/)) {
+    const z = METADE[lados[0]], onde = lados[0] === 'direita' || lados[0] === 'esquerda' ? 'n' + z.nome.slice(1) : lados[0] === 'cima' ? 'em cima' : 'embaixo';
+    return { ...nada(), pergunta: { texto: `${pes(ns[0])} só ${onde}, ou na foto toda?`, opcoes: [{ rotulo: `Só ${onde}`, r: com({ t: 'area', x: z.x, y: z.y, n: ns[0], nome: 'na metade ' + z.nome }) }, { rotulo: 'Na foto toda', r: TOTAL(ns[0]) }, RISCAR] } };
+  }
+  const objeto = re('\\bOBJ\\b').test(t);
+  // "guarda-chuva também é gente", "tem gente embaixo da árvore": falta gente
+  if (!num && (tem1(re('\\btambem (?:contam?|sao|eh|vale)\\b|\\b(?:sao|eh) GENTE tambem\\b')) || objeto && !naoGente && !tem1(CITA) && tem1(re('\\b(?:tem|ha|existe\\w*)(?: mais| muita| muitas)? GENTE\\b')))) return perguntaFalta(a);
+  // sobra ou falta, dito sem número
+  const muito = '(?:muito|bem|bastante|super|tao|um pouco|meio)';
+  if (!num && !naoGente && !objeto && (tem1(re('\\b(?:GENTE|contou|contando|marcou|numero|contagem|total)\\b.*\\b(?:a mais|demais|exager\\w+|inflad\\w+)\\b')) && !tem1(/\bpouc[oa]s?\b|\bbaix[oa]\b/) || tem1(/\balt[oa]\b/) || tem1(re('\\b(?:tem|sao|ha|eh) (?:' + muito + ' )?menos\\b(?: GENTE)?')) || tem1(/\bexager\w+/))) return perguntaSobra(a);
+  const maisQue = /\b(?:muito |bem |bastante )?mais (?:do )?que (?:isso|isto|essa?s?|\d+)\b/;
+  if (!objeto && (tem1(maisQue) || !num && !naoGente && (
+    tem1(re('\\b' + muito + ' mais\\b|\\b(?:tem|ha|existe\\w*|sao|ter|vejo) (?:' + muito + ' )?mais GENTE\\b|^mais GENTE\\b|\\bmultidao\\b|\\bpouc[oa]s?\\b|\\b(?:contagem|numero|total|valor|esta|muito|bem|tao|ficou|deu) (?:\\w+ )?baix[oa]\\b|^baix[oa]$|\\bcontou (?:a )?menos\\b'))
+    || tem1(re('\\bnao (?:\\w+ ){0,2}(?:todo mundo|tod[oa]s|toda a? ?GENTE)\\b|\\bGENTE (?:que )?(?:nao (?:foi|foram|esta\\w*|ficou|ficaram|aparec\\w+|tem)|sem (?:bolinha|marca|ponto|circulo|contar))')))
+    || num && /\bnao (?:sao|eh|tem) \d+/.test(t) && tem1(/\b(?:muito|bem|tem) mais\b/))) return perguntaFalta(a);
+  if (!num && tem1(/^(?:por favor )?(?:pode )?(?:re ?cont\w*|recontagem|cont\w+ (?:tudo )?(?:de novo|novamente|outra vez)|refa\w+|(?:re)?analis\w+|verifi\w+|corrig\w+|arruma\w*|conserta\w*|tenta\w*)\b/)) return tem1(/cont|refa/) ? RECONTA.r : perguntaGeral(a);
+  if (!num && tem1(/\bso (?:conta|vale|considera|usa|contar|considerar|contam|valem)\w*\b/)) return AREA('Arraste sobre a foto, em volta da parte que não vale.');
+  const r = interpretar(texto, ctx);
+  // dois números, um de cada lado da avenida: a foto guarda um número só, e vale a soma
+  if (r.acoes.length === 2 && r.acoes.every(x => x.t === 'total' && x.onde && x.onde.tipo === 'lado') && r.acoes[0].onde.lado !== r.acoes[1].onde.lado) return TOTAL(r.acoes[0].n + r.acoes[1].n);
+  if (objeto && !num && lados.length === 1 && METADE[lados[0]] && !r.acoes.length) {
+    const z = METADE[lados[0]], F = { direita: [[0.6, 1], [0, 1]], esquerda: [[0, 0.4], [0, 1]], cima: [[0, 1], [0, 0.4]], baixo: [[0, 1], [0.6, 1]] }[lados[0]];
+    return { ...nada(), pergunta: { texto: `Tirar da conta tudo o que está na parte ${z.nome}?`, opcoes: [{ rotulo: 'Sim, tirar', r: com({ t: 'area', x: F[0], y: F[1], n: 0, nome: 'na parte ' + z.nome }) }, RISCAR, REVER()] } };
+  }
+  if (r.revisao && !r.acoes.length && !r.recontar && !r.revisao.onde) {
+    if (/\b(?:errad|fals|certo|direito|bate)\w*/.test(t) && !objeto && !naoGente && !/repetid|duplicad|dobrad|vezes/.test(t)) return perguntaGeral(a);
+    const o = OBJETOS.find(q => re(`\\b(?:${q[1]})\\b`).test(t));
+    return { ...r, area: `Arraste sobre a foto, em volta ${o ? (/^(moto|bicicleta|sombra|placa|árvore|barraca|lixeira|caixa|luz|parede)$/.test(o[0]) ? 'da ' : 'do ') + (o[0] === 'parede' ? 'construção' : o[0]).replace('construção', 'parte construída') : 'da parte errada'}. Tudo ali dentro sai da conta.` };
+  }
+  if (r.recontar && !r.acoes.length && !num) return perguntaFalta(a);
+  if (!r.entendeu) return r.motivo && !negadoMuitoMais(t) ? { ...perguntaGeral(a, r.motivo) } : perguntaGeral(a);
+  return r;
+}
+const negadoMuitoMais = t => /\bmais\b/.test(t);

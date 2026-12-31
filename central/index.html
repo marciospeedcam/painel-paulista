@@ -218,7 +218,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .seg-indo{position:absolute;inset:0;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;background:rgba(11,13,15,.6);color:#fff;font-weight:650}
 .seg-indo i{width:34px;height:34px;border-radius:50%;border:4px solid rgba(255,255,255,.35);border-top-color:#fff;animation:gira 1s linear infinite}@keyframes gira{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){.seg-indo i{animation-duration:4s}}
 .seg-num{display:flex;flex-wrap:wrap;gap:6px 26px}.seg-num div{display:grid}.seg-num b{font-size:26px;line-height:1.15;font-variant-numeric:tabular-nums}.seg-num span{font-size:13px;color:var(--tinta2)}
-.palco{border-radius:8px;overflow:hidden;background:#0b0d0f;margin-top:12px}.palco[hidden]{display:none}
+.palco{border-radius:8px;overflow:hidden;background:#0b0d0f;margin-top:12px}.palco{position:relative}.risco{position:absolute;border:3px dashed #ff5a4d;background:rgba(255,90,77,.16);pointer-events:none;box-sizing:border-box}.risco[hidden],.palco[hidden]{display:none}
 .palco canvas{display:block;width:100%;height:auto}
 .det-cab{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}
 .dados{margin-top:12px;font-size:13.5px}
@@ -233,7 +233,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .corr-cab{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}.corr-cab>div:first-child{flex:1 1 260px}
 .corr-form{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));align-items:end}.corr-form[hidden]{display:none}
 .corr-form .linha,.corr-form .nota{grid-column:1/-1}.corr-form input,.corr-form select{width:100%}
-.obs{display:grid;gap:8px;margin-top:12px;justify-items:start}.obs .campo{width:100%}.palco canvas.marcando{cursor:crosshair;touch-action:manipulation}.obs[hidden]{display:none}.obs .nota:empty{display:none}
+.obs{display:grid;gap:8px;margin-top:12px;justify-items:start}.obs .campo{width:100%}.palco canvas.marcando{cursor:crosshair;touch-action:none}.obs[hidden]{display:none}.obs .nota:empty{display:none}
 .obs-res{margin:0;font-weight:650;font-size:14.5px;overflow-wrap:anywhere}.obs-res:empty{display:none}
 .ver-cx{margin-top:8px;gap:6px}.ver-cx .bt{min-height:36px;padding:4px 11px;font-size:13.5px}.det-lugar .linha{margin-top:10px}@media (max-width:600px){.ver-cx .nota{flex-basis:100%}}
 .lk{background:none;border:0;padding:4px 2px;color:var(--acento);text-decoration:underline}#obsJa{overflow-wrap:anywhere}
@@ -288,7 +288,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
       <form class="linha" id="segForm" hidden novalidate><label class="campo"><span>Quantas pessoas o site mostrou?</span><input id="segValor" type="number" inputmode="numeric" min="0" max="500000" step="1" autocomplete="off"></label><button class="bt forte" type="submit">Usar este número</button></form>
       <div class="linha" id="segBts"></div><div class="nota" id="segUso"></div>
     </div>
-    <div class="palco" id="palco" hidden><canvas id="tela"></canvas></div>
+    <div class="palco" id="palco" hidden><canvas id="tela"></canvas><div class="risco" id="risco" hidden></div></div>
     <div class="linha ver-cx" id="verCx" hidden><span class="nota">Mostrar na foto:</span>
       <button class="bt ver" id="btCalor" type="button" hidden aria-pressed="true">Mapa de calor</button>
       <button class="bt ver" id="btPontos" type="button" hidden aria-pressed="true">Marcações</button>
@@ -297,8 +297,8 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
     <p class="nota legenda" id="palcoLegenda" hidden></p>
     <ul class="listaAvisos" id="detAvisos"></ul>
     <div class="obs" id="detObsCx" hidden>
-      <label class="campo"><span>O que está errado nesta imagem?</span><input id="detObs" type="text" maxlength="300" autocomplete="off" placeholder="são 12 pessoas · faltaram 5 · as da direita não são gente"></label>
-      <div class="linha"><button class="bt" id="btFalar" type="button" hidden>Falar</button><button class="bt forte" id="btObs" type="button">Salvar e corrigir</button><button class="bt" id="btRevisar" type="button" hidden>Ver uma a uma: é gente?</button><button class="bt" id="btMarcar" type="button" hidden aria-pressed="false">Marcar o erro na foto</button></div>
+      <label class="campo"><span>O que está errado nesta imagem?</span><input id="detObs" type="text" maxlength="300" autocomplete="off" placeholder="tem muito mais gente · são 1.500 · o palco não é gente"></label>
+      <div class="linha"><button class="bt" id="btFalar" type="button" hidden>Falar</button><button class="bt forte" id="btObs" type="button">Salvar e corrigir</button><button class="bt" id="btArea" type="button" aria-pressed="false">Riscar uma área</button><button class="bt" id="btRevisar" type="button" hidden>Ver uma a uma: é gente?</button><button class="bt" id="btMarcar" type="button" hidden aria-pressed="false">Marcar o erro na foto</button></div>
       <p class="obs-res" id="detObsTxt" role="status"></p>
       <div class="linha" id="obsBts" hidden></div>
       <div class="nota" id="obsJa" hidden><span id="obsJaTxt"></span> <button class="lk" id="btObsApagar" type="button">Apagar o texto</button></div>
