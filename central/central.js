@@ -9,7 +9,7 @@ import { interpretar, entender, fraseDaAcao } from './observacao.js';
 import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.14.9';
+const VERSAO = '0.15.0';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -153,24 +153,30 @@ const fotos = (Array.isArray(guardado.fotos) ? guardado.fotos : []).map(r => ({
   manual: r.manual && typeof r.manual.valor === 'number' ? r.manual : null, correcoes: Array.isArray(r.correcoes) ? r.correcoes : [],
   motorV: r.motorV || (typeof r.pessoas === 'number' ? 1 : 0), escala: r.escala || null,
   ap: r.ap === 0 || r.ap === 1 ? r.ap : null, pilotoManual: r.pilotoManual === 0 || r.pilotoManual === 1 ? r.pilotoManual : null, localManual: localValido(r.localManual) ? r.localManual : null, obs: typeof r.obs === 'string' ? r.obs : '', toques: Array.isArray(r.toques) ? r.toques : [], zonas: Array.isArray(r.zonas) ? r.zonas : [], desf: Array.isArray(r.desf) ? r.desf : [], obsPend: typeof r.obsPend === 'string' ? r.obsPend : '', conferir: typeof r.conferir === 'number' ? r.conferir : r.conferir ? 1 : 0, recont: r.recont || null, conferida: Boolean(r.recont),
+  pedidoRec: r.pedidoRec || null, recontando: Boolean(r.pedidoRec) && typeof r.pessoas === 'number',          // a correção automática pedida e ainda não feita continua ao reabrir a página
   situacao: typeof r.pessoas === 'number' ? 'contada' : 'sem-arquivo',
 }));
 for (const f of fotos) if (f.d) acertarDirecao(f.d);          // foto importada antes da 0.14.3: a direção gravada pela câmera vinha torta
 let seq = guardado.seq || 0, nLote = guardado.nLote || 0;
+// Sem espaço para o histórico inteiro, ele é gravado sem a parte que se refaz sozinha ao abrir a página: a medição de cada foto na planta, que
+// sai do mapa guardado no banco. Só das fotos que têm mesmo o mapa lá. As contagens, as correções e as observações vão sempre.
 function salvarHist() {
-  const ok = gravar('central-hist', {
+  const ok = gravarHist(false) || gravarHist(true);
+  $('avisoCheio').hidden = ok;
+  return ok;
+}
+function gravarHist(curto) {
+  return gravar('central-hist', {
     seq, nLote, lotes,
     fotos: fotos.map(f => ({
       id: f.id, d: { ...f.d, dji: undefined }, pessoas: typeof f.pessoas === 'number' ? f.pessoas : null, ms: f.ms || 0, modo: f.modo || '',
       lote: f.lote || 0, setorManual: f.setorManual || null, quandoManual: f.quandoManual, descartada: Boolean(f.descartada),
-      proj: f.proj || null, assin: f.assin || '',
+      proj: curto && comMapa.has(f.id) ? null : f.proj || null, assin: f.assin || '',
       manual: f.manual || null, correcoes: f.correcoes || [], motorV: f.motorV || 0, escala: f.escala || null, marcas: f.marcas || 0, ladr: f.ladr || null,     // a correção manual e o histórico dela ficam com a foto
-      ap: f.ap ?? undefined, pilotoManual: f.pilotoManual ?? undefined, localManual: f.localManual || undefined, obs: f.obs || undefined, toques: f.toques && f.toques.length ? f.toques : undefined, zonas: f.zonas && f.zonas.length ? f.zonas : undefined, desf: f.desf && f.desf.length ? f.desf : undefined, obsPend: f.obsPend || undefined, conferir: f.conferir || undefined, recont: f.recont || undefined,       // piloto e lugar trocados à mão, observação e recontagem conferida
+      ap: f.ap ?? undefined, pilotoManual: f.pilotoManual ?? undefined, localManual: f.localManual || undefined, obs: f.obs || undefined, toques: f.toques && f.toques.length ? f.toques : undefined, zonas: f.zonas && f.zonas.length ? f.zonas : undefined, desf: f.desf && f.desf.length ? f.desf : undefined, obsPend: f.obsPend || undefined, conferir: f.conferir || undefined, recont: f.recont || undefined, pedidoRec: (f.recontando && f.pedidoRec) || undefined,       // piloto e lugar trocados à mão, observação e recontagem conferida
       anulada: f.anulada || null, troca: f.troca || null, substitui: f.substitui || null, refaz: f.refaz || undefined, semFiltro: typeof f.semFiltro === 'number' ? f.semFiltro : undefined, filtro: f.filtro === undefined ? undefined : Boolean(f.filtro),       // rodada reiniciada, foto trocada e a contagem antes do filtro de presença
     })),
   });
-  $('avisoCheio').hidden = ok;
-  return ok;
 }
 // Relatórios emitidos: cada rodada guarda as versões do relatório dela (o que valia em cada uma e o que mudou de uma para a outra),
 // as trocas de foto e os reinícios. Nada daqui se apaga ao reabrir ou reiniciar a rodada: é o histórico dela.
@@ -190,6 +196,8 @@ let reinicioArmado = null, reaberta = null, relIni = null, relVersaoVista = null
 
 // ---------- mapas reduzidos das fotos: ficam no banco do navegador, fora do histórico pequeno
 let bancoP = null, semBanco = false;
+const comMapa = new Set();                        // fotos com o mapa guardado no banco
+banco().then(b => { const q = b.transaction('red').objectStore('red').getAllKeys(); q.onsuccess = () => { for (const id of q.result) comMapa.add(id); }; }).catch(() => {});
 function banco() {
   if (!bancoP) bancoP = new Promise((ok, falha) => {
     try {
@@ -204,7 +212,7 @@ async function guardaRed(id, red) {
   try {
     const b = await banco();
     await new Promise((ok, falha) => { const t = b.transaction('red', 'readwrite'); t.objectStore('red').put(red, id); t.oncomplete = ok; t.onerror = () => falha(t.error); t.onabort = () => falha(t.error); });
-    return true;
+    comMapa.add(id); return true;
   } catch { semBanco = true; return false; }
 }
 async function pegaRed(id) {
@@ -214,11 +222,13 @@ async function pegaRed(id) {
   } catch { return null; }
 }
 async function limpaRed() {
+  comMapa.clear();
   try { const b = await banco(); await new Promise(ok => { const t = b.transaction('red', 'readwrite'); t.objectStore('red').clear(); t.oncomplete = ok; t.onerror = ok; t.onabort = ok; }); } catch { /* sem banco: nada a limpar */ }
 }
 // Cópia das fotos importadas, no banco do navegador: o cartão pode sair logo depois da leitura, e a foto continua aberta para corrigir,
 // mesmo depois de recarregar a página. Ficam as mais novas; nada disso sai do computador.
 const FOTOS_GUARDADAS = 120;
+const faltaContar = f => !f.descartada && !f.sobra && ['fila', 'contando', 'espera'].includes(f.situacao);
 let bancoFotoP = null;
 function bancoFoto() {
   if (!bancoFotoP) bancoFotoP = new Promise((ok, falha) => {
@@ -236,11 +246,12 @@ async function guardaFoto(id, arq) {               // devolve a foto já guardad
   await podaFotos(false, 30);                      // sem espaço: solta as cópias mais antigas e tenta mais uma vez
   return porFoto(id, arq);
 }
+const copiaDe = new Map();                        // foto -> a cópia dela que está no banco: importar o cartão inteiro de novo não grava tudo outra vez
 async function porFoto(id, arq) {
   try {
     const b = await bancoFoto();
     await new Promise((ok, falha) => { const t = b.transaction('foto', 'readwrite'); t.objectStore('foto').put(arq, id); t.oncomplete = ok; t.onerror = () => falha(t.error); t.onabort = () => falha(t.error); });
-    return await pegaFoto(id);
+    const c = await pegaFoto(id); if (c) copiaDe.set(id, c); return c;
   } catch { return null; }
 }
 async function pegaFoto(id) {
@@ -249,25 +260,28 @@ async function pegaFoto(id) {
     return await new Promise((ok, falha) => { const q = b.transaction('foto').objectStore('foto').get(id); q.onsuccess = () => ok(q.result || null); q.onerror = () => falha(q.error); });
   } catch { return null; }
 }
-// Só ficam cópias de fotos que estão no histórico: as mais novas. Cópia de foto que não está mais nele (histórico zerado ou perdido) sai.
+// Só ficam cópias de fotos que estão no histórico: as mais novas e as que ainda não foram contadas (um cartão com a noite inteira tem mais de
+// 120, e recarregar a página no meio deixava as primeiras sem contar). Cópia de foto que não está mais nele (histórico zerado ou perdido) sai.
 async function podaFotos(tudo = false, quantas = FOTOS_GUARDADAS) {
   try {
     const b = await bancoFoto(), t = b.transaction('foto', 'readwrite'), g = t.objectStore('foto');
-    if (tudo) g.clear(); else { const ficam = new Set([...fotos].sort((a, b) => b.id - a.id).slice(0, quantas).map(f => f.id)), q = g.getAllKeys(); q.onsuccess = () => { for (const k of q.result) if (!ficam.has(k)) g.delete(k); }; }
+    if (tudo) { g.clear(); copiaDe.clear(); } else { const ficam = new Set([...fotos].sort((a, b) => b.id - a.id).slice(0, quantas).concat(quantas < FOTOS_GUARDADAS ? [] : fotos.filter(faltaContar)).map(f => f.id)), q = g.getAllKeys(); q.onsuccess = () => { for (const k of q.result) if (!ficam.has(k)) { g.delete(k); copiaDe.delete(k); } }; }
     await new Promise(ok => { t.oncomplete = ok; t.onerror = ok; t.onabort = ok; });
   } catch { /* sem banco: nada a limpar */ }
 }
 // Ao abrir a página: volta a ter as fotos guardadas na mão, e termina de contar o que tinha ficado pela metade.
 async function reabrirFotos() {
   let voltou = 0;
-  for (const f of [...fotos].sort((a, b) => b.id - a.id).slice(0, FOTOS_GUARDADAS)) {
-    if (f.arq) continue;
+  for (const [i, f] of [...fotos].sort((a, b) => b.id - a.id).entries()) {
+    if (f.arq || (i >= FOTOS_GUARDADAS && f.situacao !== 'sem-arquivo')) continue;          // das antigas, só as que faltou contar
     const arq = await pegaFoto(f.id);
     if (!arq || f.arq || (f.d.bytes && arq.size !== f.d.bytes)) continue;          // cópia que não é desta foto: não usa
-    f.arq = arq; voltou++;
+    f.arq = arq; copiaDe.set(f.id, arq); voltou++;
     if (f.situacao === 'sem-arquivo') f.situacao = CELULAR ? 'espera' : 'fila';
   }
-  if (!voltou) return;
+  let semCopia = 0;                                // pedida antes de recarregar, mas o arquivo não está mais aqui: vale o número que ela tem
+  for (const f of fotos) if (f.recontando && !f.arq) { f.recontando = false; if (f.pedidoRec) f.conferir = f.pedidoRec.conferirAntes; f.pedidoRec = null; semCopia++; }
+  if (!voltou && !semCopia) return;
   organizar(); desenhar(); desenharDetalhe(); fazerMiniaturas();
   if (naFila().length) processarFila();
 }
@@ -778,6 +792,13 @@ function porTrechoNaRodada(r, validas) {
   const uteis = naAvenida.filter(f => (f.situacao === 'contada' ? f.proj : f.situacao !== 'erro' && f.situacao !== 'sem-arquivo'));
   const sobra = fotosDeSobra(uteis.map(f => ({ id: f.id, d: planta.dDeS(f.pose.s), largura: f.pose.largura_m, fixa: f.situacao === 'contada' || f.situacao === 'contando' || temManual(f) || Boolean(f.localManual) || Boolean(f.substitui) || Boolean(f.pedida) || (f.quandoManual !== undefined && f.quandoManual !== null), vista: f.situacao === 'contada' ? f.proj : vistaDe(f) })));
   for (const f of uteis) f.sobra = sobra.has(f.id);
+  // Foto de sobra de um voo antigo: a cópia dela já saiu do computador, e ao recarregar a página ela voltava como "não contada", e a rodada
+  // publicada parecia ter mudado. Se as fotos contadas mostram tudo o que ela mostra, continua de sobra.
+  const semArq = naAvenida.filter(f => f.situacao === 'sem-arquivo');
+  if (semArq.length) {
+    const contadas = uteis.filter(f => f.situacao === 'contada'), item = (f, fixa) => ({ id: f.id, d: planta.dDeS(f.pose.s), largura: f.pose.largura_m, fixa, vista: fixa ? f.proj : vistaDe(f) });
+    for (const f of semArq) f.sobra = contadas.length > 0 && !f.pedida && fotosDeSobra([...contadas.map(x => item(x, true)), item(f, false)]).has(f.id);
+  }
   encaixarSoltas(r, validas.filter(f => !f.pose), grupoDaFoto, !naAvenida.length);
 }
 
@@ -910,6 +931,14 @@ function devolverVoos() {
   return voltaram;
 }
 function avisarVolta(h) { if (!h.length) return; $('pubAviso').hidden = false; $('pubAviso').className = 'aviso bom'; $('pubAviso').textContent = `${h.length === 1 ? 'A rodada das ' + h[0] + ' voltou' : 'As rodadas das ' + h.join(' e das ') + ' voltaram'} para o histórico: o voo seguinte era de outro horário, e cada voo é uma rodada. Para um voo novo, é só importar as fotos.`; }
+// A resposta de um envio se perdeu, mas ele entrou no link: passa a valer como enviado, para a próxima revisão dizer o que mudou em relação a ele.
+function envioEntrou(e, p) {
+  if (!e.envio || vigente(p).marca !== e.envio.marca) return false;
+  const { marca, texto, ...pub } = e.envio;
+  e.pub = { ...pub, n: p.n }; e.envio = null;
+  if (texto) e.eventos.push({ quando: pub.quando, tipo: 'revisao', texto });
+  return true;
+}
 function ligarRegistro() {
   const usados = new Set(); let mudou = false;
   for (const r of rodadas) {
@@ -925,6 +954,7 @@ function ligarRegistro() {
     }
     if (e.t0 !== r.ini || e.t1 !== r.fim) { e.t0 = r.ini; e.t1 = r.fim; mudou = true; }
     if (r.pub && e.pubN !== r.pub.n) { e.pubN = r.pub.n; mudou = true; }
+    if (r.pub && envioEntrou(e, r.pub)) mudou = true;
   }
   const donos = new Map(rodadas.filter(r => r.reg && r.reg.pubN).map(r => [r.reg.pubN, r]));          // uma publicação é de uma rodada só
   for (const r of rodadas) if (r.pub && !pubAntiga(r.pub) && donos.has(r.pub.n) && donos.get(r.pub.n) !== r) r.pub = null;
@@ -1110,6 +1140,10 @@ function desenharPiloto() {
     const dele = rodadas.filter(r => r.ini !== null && r.pil === i), n = dele.length, a = cfg.aeronaves[i], ult = dele.at(-1), falta = dele.filter(r => r.calc && !r.pub).length;
     return `<button type="button" class="pil" data-pil="${i}" aria-pressed="${cfg.piloto_atual === i}"><b>${esc(piloto(g.id))}</b><span class="pil-mod">${esc(modeloDo(i) || 'modelo a cadastrar')}</span><span>${g.drone}${a.serie ? ' · série ' + esc(a.serie) : ''}${n ? ' · ' + plural(n, 'rodada', 'rodadas') : ''}</span>${ult ? `<span>Última às ${hora(ult.ini)}${falta ? ` · <strong class="falta-pub">${falta} sem publicar</strong>` : ' · tudo publicado'}</span>` : ''}</button>`;
   }).join('');
+  // o que falta publicar, dos dois pilotos, da mais nova para a mais velha: tocar leva até a rodada, onde ficam os avisos e o botão de publicar
+  const devendo = rodadas.filter(r => r.ini !== null && r.calc && SOLO[r.pil] && (!r.pub || mudouDepoisDePublicar(r))).sort((a, b) => b.ini - a.ini), vista = devendo.slice(0, 6);
+  $('faltaPub').hidden = !devendo.length;
+  $('faltaPub').innerHTML = devendo.length ? '<b>Falta publicar:</b>' + vista.map(r => `<button type="button" class="bt" data-ver-rodada="${rodadas.indexOf(r)}">${hora(r.ini)} · ${esc(piloto(SOLO[r.pil].id))}${r.pub ? ' (revisão)' : r.aContar ? ' (contando)' : ''}</button>`).join('') + (devendo.length > vista.length ? `<span>e mais ${devendo.length - vista.length}</span>` : '') : '';
   $('btImportar').lastChild.textContent = cfg.piloto_atual === null ? 'Importar cartão' : 'Importar cartão de ' + piloto(SOLO[cfg.piloto_atual].id);
 }
 // Um cartão por vez: o segundo espera o primeiro acabar de ser lido (dois ao mesmo tempo repetiam fotos). O piloto é o da hora em que foi escolhido.
@@ -1155,7 +1189,7 @@ async function lerCartao(lista, origem, destino, pilotoDaHora) {
       if (ap !== null) ja.ap = ap;
       if (d.quando !== null && ja.d.data_hora === d.data_hora && ja.d.quando !== d.quando) { ja.d.quando = d.quando; ja.d.fuso = d.fuso; }      // importada antes da versão 0.7.1, sem o fuso do drone
       const fechada = !ja.arq || ja.situacao === 'erro';          // a que deu erro (cartão tirado antes da hora) volta para a fila com o arquivo novo
-      const copiaJa = await guardaFoto(ja.id, a); if (copiaJa) copiadas++; else semCopia++;
+      const copiaJa = !fechada && copiaDe.get(ja.id) === ja.arq ? ja.arq : await guardaFoto(ja.id, a); if (copiaJa) copiadas++; else semCopia++;
       if (!fechada && copiaJa) ja.arq = copiaJa;
       if (fechada) { ja.arq = copiaJa || a; ja.semMini = false; if (ja.situacao === 'sem-arquivo' || ja.situacao === 'erro') ja.situacao = CELULAR ? 'espera' : 'fila'; }
       if (antiga) {                                // troca de foto por uma que já estava no histórico: ela passa a valer por este setor
@@ -1289,7 +1323,7 @@ function soltarTela() { const t = telaAcesa; telaAcesa = null; if (t) t.release(
 document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; segurarTela(); if (!ocupado) document.title = TITULO; });
 addEventListener('focus', () => { if (!ocupado) document.title = TITULO; });
 let zeradas = 0;                                  // quantas vezes o aparelho foi zerado: o que estava no meio não entra no histórico novo
-const limpaSobraDe = f => { if (!fotos.some(x => x.id === f.id && x.situacao === 'contada')) banco().then(b => b.transaction('red', 'readwrite').objectStore('red').delete(f.id)).catch(() => {}); };
+const limpaSobraDe = f => { if (!fotos.some(x => x.id === f.id && x.situacao === 'contada')) comMapa.delete(f.id), banco().then(b => b.transaction('red', 'readwrite').objectStore('red').delete(f.id)).catch(() => {}); };
 // Cada foto é contada uma vez só. Trocar de setor, mexer no encaixe ou reabrir o aplicativo não conta de novo.
 async function processarFila() {
   if (ocupado) return;
@@ -1563,7 +1597,9 @@ function desenhar() {
     if (r.extras) avisos.push(`<div class="nota">${plural(r.extras, 'foto a mais', 'fotos a mais')} no mesmo setor: ${r.extras === 1 ? 'ajuda' : 'ajudam'} a completar a área, sem contar ninguém duas vezes.</div>`);
     const nSobra = r.fotos.filter(f => f.sobra).length;
     if (nSobra) avisos.push(`<div class="nota">${plural(nSobra, 'foto de sobra não foi contada', 'fotos de sobra não foram contadas')}, para não gastar tempo: as vizinhas já mostram inteiro tudo o que ${nSobra === 1 ? 'ela mostra' : 'elas mostram'}. Se uma foto contada for descartada, a de sobra entra sozinha no lugar dela.</div>`);
-    return `<div class="rodada" data-rodada="${ri}"><div class="rodada-cab"><h3>${r.titulo}</h3>${numero}</div>${extra}${acoes}${blocos}${avisos.join('')}</div>`;
+    // rodada antiga já publicada ocupa menos espaço (nada some); a mais nova, a que falta publicar e a que está em edição ficam grandes
+    const menor = solo() && ep.feito && !ep.revisar && reaberta !== r.ini && rodadas.some(x => x.ini !== null && x.pil === r.pil && x.ini > r.ini);
+    return `<div class="rodada${menor ? ' menor' : ''}" data-rodada="${ri}"><div class="rodada-cab"><h3>${r.titulo}</h3>${numero}</div>${extra}${acoes}${blocos}${avisos.join('')}</div>`;
   }).map((html, ri) => [rodadas[ri].ini, html]).sort((a, b) => (a[0] === null) - (b[0] === null) || b[0] - a[0]).map(x => x[1]).join('');     // a mais nova em cima
   // rodadas reiniciadas à espera das fotos novas
   const esperando = registro.rodadas.filter(e => e.refazer && !rodadas.some(r => r.reg === e) && (cfg.piloto_atual === null || mesmoPil(e, { pil: cfg.piloto_atual })));
@@ -2751,6 +2787,9 @@ async function rodadaParaOLink(r, n, anterior, extra) {
   });
 }
 
+// Enquanto o GitHub respondia, a pessoa pode ter corrigido ou importado foto: vai para o link a rodada como está agora, com total e fotos de acordo.
+const rodadaDeAgora = r => rodadas.find(x => x.chave === r.chave) || rodadas.find(x => x.ini !== null && mesmoPil(x, r) && x.ini <= r.fim && x.fim >= r.ini);
+const MUDOU_NO_ENVIO = 'Esta rodada mudou durante o envio e ainda tem foto sem contar. Nada foi publicado: espere a contagem e publique de novo.';
 async function publicarRodada(r) {
   if (publicando || !r || !r.calc || r.pub) return { ok: false, texto: '' };
   publicando = true; desenhar();
@@ -2759,6 +2798,7 @@ async function publicarRodada(r) {
     // 1. o que já está no link (direto do repositório, sem esperar o site)
     const atual = await lerJson('publicado.json', true);
     if (!atual.ok) return (res = { ok: false, texto: atual.texto });
+    r = rodadaDeAgora(r); if (!r || !r.calc || r.aContar) return (res = { ok: false, texto: MUDOU_NO_ENVIO });
     const indice = atual.existe && Array.isArray(atual.json.rodadas) && atual.json.rodadas.length ? atual.json : indiceVazio();
     const teste = cfg.tipo === 'teste';
     if (indice.rodadas.length && Boolean(indice.teste) !== teste) {
@@ -2771,18 +2811,18 @@ async function publicarRodada(r) {
     // 2. a rodada, com número e selo encadeado na anterior
     const ult = indice.rodadas[indice.rodadas.length - 1];
     const n = ult ? ult.n + 1 : 1, agora = Date.now();
-    const rod = await rodadaParaOLink(r, n, ult ? ult.selo : '', { situacao: 'preliminar', teste });
+    const ret = retrato(r), rod = await rodadaParaOLink(r, n, ult ? ult.selo : '', { situacao: 'preliminar', teste });
     const arquivo = `rodadas/rodada-${doisDig(n)}-${rod.selo.slice(0, 8)}.json`;
-    const ret = retrato(r);
     indice.rodadas.push({ n, ...(solo() ? { pil: r.pil, piloto: piloto(SOLO[r.pil].id) } : {}), hora: rod.hora, t0: r.ini, t1: r.fim, total: rod.total, situacao: rod.situacao, pendentes: r.pendentes.length, selo: rod.selo, selo_anterior: rod.selo_anterior, arquivo, publicada_em: agora, marca: fnv(marcaDe(soDoLink(ret))) });
     Object.assign(indice, { versao: 1, evento: cfg.evento, simulado: false, teste, gerado_em: isoBrasilia(agora), origem: 'Central de operação ' + VERSAO });
     if (teste) delete indice.proxima;
-    else { const fim = Math.max(...indice.rodadas.map(p => (vigente(p).t1 ?? p.t1))), h = new Date(fim - 3 * 3600000).getUTCHours(); indice.proxima = isoBrasilia(fim + (h >= 22 || h < 1 ? 20 : 40) * 60000); }   // contrato: 40 min, e 20 min entre 22h e 1h
+    else { const fim = Math.max(...indice.rodadas.map(p => (vigente(p).t1 ?? p.t1))), h = new Date(fim - 3 * 3600000).getUTCHours(); const prox = fim + (h >= 22 || h < 1 ? 20 : 40) * 60000; if (fim < FIM_EVENTO && prox >= FIM_EVENTO) delete indice.proxima; else indice.proxima = isoBrasilia(prox); }   // contrato: 40 min, e 20 min entre 22h e 1h
+    const reg = regDe(r, true); reg.envio = { marca: indice.rodadas.at(-1).marca, n, quando: agora, ...ret }; salvarReg();          // guardado antes de enviar: a resposta pode se perder
     // 3. grava a rodada e o índice num envio só
     res = await gravarArquivos([{ caminho: arquivo, texto: JSON.stringify(rod) }, { caminho: 'publicado.json', texto: JSON.stringify(indice) }], `Rodada ${n} publicada pela Central de operação`, atual.topo);
     if (res.ok) {
       publicado = { ...indice, gravou: true }; gravar('central-pub', publicado);
-      const e = regDe(r, true); e.pubN = n; e.pub = { n, quando: agora, ...ret }; salvarReg();          // o que foi para o link, para dizer depois o que mudou numa revisão
+      const e = regDe(r, true); e.pubN = n; e.pub = { n, quando: agora, ...ret }; e.envio = null; salvarReg();          // o que foi para o link, para dizer depois o que mudou numa revisão
       res.texto = `${solo() ? piloto(SOLO[r.pil].id) + ', das ' + hora(r.ini) + ': rodada' : 'Rodada'} ${n} publicada às ${hora(agora)}${r.completa ? '' : ', parcial (' + plural(r.pendentes.length, 'setor pendente', 'setores pendentes') + ')'}. O link de resultados mostra em cerca de um minuto.`;
       estadoLigacao(true, 'Ligada: este aparelho já publicou no link de resultados.');
     }
@@ -2803,21 +2843,26 @@ async function publicarRevisao(r) {
   try {
     const atual = await lerJson('publicado.json', true);
     if (!atual.ok) return (res = { ok: false, texto: atual.texto });
+    const pub = r.pub; r = rodadaDeAgora(r); if (!r || !r.calc || r.aContar) return (res = { ok: false, texto: MUDOU_NO_ENVIO });
+    r.pub = r.pub || pub;
     const indice = atual.existe && Array.isArray(atual.json.rodadas) ? atual.json : null, mesmoVoo = x => [x, ...(x.revisoes || [])].some(y => y.t0 <= r.fim && y.t1 >= r.ini), p = indice && (indice.rodadas.find(x => mesmoPil(x, r) && mesmoVoo(x)) || indice.rodadas.find(x => x.n === r.pub.n && mesmoVoo(x)));
     if (!p) return (res = { ok: false, texto: `A rodada ${r.pub.n} não está mais no link de resultados. Publique a rodada de novo.` });
     // a resposta do envio anterior se perdeu, mas a revisão tinha entrado (ou outra janela já a publicou): não repete
     if (p.marca && vigente(p).marca === fnv(marcaDe(soDoLink(retrato(r)))) && (!solo() || p.pil === r.pil)) { publicado = { ...indice, gravou: publicado.gravou }; gravar('central-pub', publicado); return (res = { ok: true, texto: `O link de resultados já está com estes números da rodada ${p.n}.` }); }
     const antes = vigente(p), agora = Date.now(), k = (p.revisoes || []).length + 1, e = regDe(r, true), ret = retrato(r);
+    envioEntrou(e, p);
     const motivo = e.pub && e.pub.setores ? mudancas(soDoLink(e.pub), soDoLink(ret), e) : [];
     if (solo() && p.pil !== r.pil) { motivo.unshift(`Piloto corrigido: ${piloto(SOLO[r.pil].id)}`); p.pil = r.pil; p.piloto = piloto(SOLO[r.pil].id); }
     const rod = await rodadaParaOLink(r, p.n, antes.selo, { situacao: 'revisado', teste: Boolean(indice.teste), revisao: { k, substitui: antes.selo, publicada_em: isoBrasilia(agora), total_anterior: antes.total.central, motivo } });
     const arquivo = `rodadas/rodada-${doisDig(p.n)}-rev${k}-${rod.selo.slice(0, 8)}.json`;
     p.revisoes = [...(p.revisoes || []), { k, hora: rod.hora, t0: r.ini, t1: r.fim, total: rod.total, situacao: 'revisado', pendentes: r.pendentes.length, selo: rod.selo, selo_anterior: rod.selo_anterior, arquivo, publicada_em: agora, marca: fnv(marcaDe(soDoLink(ret))), total_anterior: antes.total.central, motivo }];
     Object.assign(indice, { gerado_em: isoBrasilia(agora), origem: 'Central de operação ' + VERSAO });
+    const texto = `Revisão ${k} da rodada ${p.n} publicada no link de resultados às ${horaSeg(agora)}: total de ${cem(antes.total.central)} para ${cem(rod.total.central)}`;
+    e.envio = { marca: vigente(p).marca, texto, n: p.n, quando: agora, ...ret }; salvarReg();
     res = await gravarArquivos([{ caminho: arquivo, texto: JSON.stringify(rod) }, { caminho: 'publicado.json', texto: JSON.stringify(indice) }], `Rodada ${p.n}: revisão ${k} publicada pela Central de operação`, atual.topo);
     if (res.ok) {
       publicado = { ...indice, gravou: true }; gravar('central-pub', publicado);
-      e.pubN = p.n; e.pub = { n: p.n, quando: agora, ...ret }; e.eventos.push({ quando: agora, tipo: 'revisao', texto: `Revisão ${k} da rodada ${p.n} publicada no link de resultados às ${horaSeg(agora)}: total de ${cem(antes.total.central)} para ${cem(rod.total.central)}` }); salvarReg();
+      e.pubN = p.n; e.pub = { n: p.n, quando: agora, ...ret }; e.eventos.push({ quando: agora, tipo: 'revisao', texto }); e.envio = null; salvarReg();
       res.texto = `Revisão ${k} da rodada ${p.n} publicada às ${hora(agora)}: o total foi de ${cem(antes.total.central)} para ${cem(rod.total.central)}. A publicação anterior continua guardada no link. Ele mostra a revisão em cerca de um minuto.`;
     }
     return res;
@@ -2842,6 +2887,7 @@ async function publicarSozinho() {
 // Devolve o texto do que aconteceu.
 // Antes das 15h de 31/12 tudo é ensaio, mesmo publicado como oficial: isso pode ser zerado. Da primeira foto ou publicação do evento em diante, não.
 const INICIO_EVENTO = Date.parse('2026-12-31T15:00:00-03:00');
+const FIM_EVENTO = Date.parse('2027-01-01T03:00:00-03:00');          // a operação acaba às 3h: depois disso não se espera outra medição
 const doEnsaio = rods => rods.every(x => [x, ...(x.revisoes || [])].every(y => typeof y.t1 === 'number' && y.t1 < INICIO_EVENTO && !(y.publicada_em >= INICIO_EVENTO)));
 const soEnsaio = () => doEnsaio(publicado.rodadas) && fotos.every(f => (tempo(f) ?? Date.now()) < INICIO_EVENTO);
 const temOficial = () => publicado.rodadas.length > 0 && !publicado.teste && !doEnsaio(publicado.rodadas);
@@ -3310,6 +3356,12 @@ $('lista').addEventListener('change', e => { const m = e.target.closest('[data-m
 $('loteTudo').onchange = e => { marcadas.clear(); if (e.target.checked) for (const f of fotos) if (doAtual(f) && !f.anulada && !f.descartada) marcadas.add(f.id); $('loteTxt').textContent = ''; for (const m of document.querySelectorAll('[data-marca]')) m.checked = marcadas.has(+m.dataset.marca); desenharLote(); };
 $('loteAuto').onclick = corrigirLote; $('loteSalvar').onclick = () => emFila(() => anotarLote());
 $('loteObs').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('loteSalvar').onclick(); } };
+$('faltaPub').onclick = e => {
+  const b = e.target.closest('[data-ver-rodada]'), r = b && rodadas[+b.dataset.verRodada];
+  if (!r) return;
+  if (r.pil !== cfg.piloto_atual) escolherPiloto(r.pil);
+  mostrarRodada(r);
+};
 $('pilBts').onclick = e => { const b = e.target.closest('[data-pil]'); if (b) escolherPiloto(+b.dataset.pil); };
 $('btRevisar').onclick = () => { const f = selecionada; if (f) emFila(async () => { f.fala = null; if (!await abrirRevisao([f], {})) desenharObs(f); }); };
 $('btObsApagar').onclick = () => { const f = selecionada; if (!f || !f.obs) return; f.obs = ''; f.obsPend = ''; anotar(f, 'observacao', '', ''); f.fala = { txt: 'Texto apagado. O número não mudou.' }; salvarHist(); organizar(); desenhar(); desenharDetalhe(); };
@@ -3406,9 +3458,12 @@ $('btRelReabrir').onclick = () => {
   if (!r) return;
   reaberta = r.ini; evento(regDe(r, true), 'reaberta', `Rodada reaberta para edição às ${horaSeg(Date.now())}`);
   irPara('operacao'); desenhar();
+  mostrarRodada(r);
+};
+function mostrarRodada(r) {
   const el = document.querySelector(`[data-rodada="${rodadas.indexOf(r)}"]`);
   if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('piscar'); }
-};
+}
 $('btRelTroca').onclick = () => {
   const r = rodadaAberta(), cx = $('relTrocaCx');
   if (!r) return;

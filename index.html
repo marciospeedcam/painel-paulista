@@ -69,6 +69,8 @@ html.espera main>*:not(.demo),html.espera .estado,html.baixando main>*:not(.demo
 .filtro a.bt{background:var(--sup);border:1px solid var(--eixo);border-radius:8px;padding:7px 12px;min-height:38px;display:inline-flex;align-items:center;color:inherit;text-decoration:none}
 .filtro a.bt:hover{background:var(--sup2)}.filtro a.bt:focus-visible{outline:2px solid var(--acento);outline-offset:2px}.filtro a.bt[hidden]{display:none}
 #recente{border-color:var(--acento);color:var(--acento);font-weight:650}
+@media (max-width:560px){.filtro:not(.rels){gap:8px}.filtro #ant,.filtro #seg{flex:none;min-width:46px;font-size:20px;line-height:1}.filtro #rodada{flex:1 1 0;width:0;font-size:16px}
+.filtro button,.filtro select,.filtro a.bt{min-height:46px}#recente{flex:1 0 100%}}
 @media (max-width:820px){.demo{order:-4}.filtro{order:-3}.duo{order:-2}.filtro.rels{order:-1}html.geral .filtro.rels{order:-3}.filtro #ant span,.filtro #seg span{display:none}.filtro .prox{margin-left:0;flex-basis:100%}}
 </style>
 <div class="filtro" aria-label="Escolher a rodada">
@@ -133,10 +135,16 @@ html.geral #hist tr.atual{background:none}
 .cheio .semm{margin:12px 0 0;border:1px solid var(--aten);background:color-mix(in srgb,var(--aten) 14%,var(--sup));border-radius:8px;padding:8px 12px;font-size:13.5px}.cheio .semm b{display:block;margin-top:4px}.cheio .semm[hidden],.cheio .velha[hidden]{display:none}
 .cheio .velha{margin:10px 0 0;border:1px solid var(--crit);background:color-mix(in srgb,var(--crit) 12%,var(--sup));border-radius:8px;padding:8px 12px;font-size:14px;font-weight:650}
 .cheio .quando{display:block;font-size:16px;color:var(--tinta)}
+/* Celular: público e horário da medição abrem a página; no computador e no papel eles já estão ao lado, no quadro "Público presente". */
+.topo-cel{display:none}
+@media screen and (max-width:820px){.topo-cel{display:grid;grid-template-columns:minmax(0,max-content) max-content;gap:0 14px;margin:0 0 12px;padding:0 0 12px;border-bottom:1px solid var(--fio)}.topo-cel>div+div{border-left:3px solid var(--acento);padding-left:14px}
+.topo-cel b{display:block;font-size:clamp(34px,10.5vw,56px);font-weight:700;line-height:1.05;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}.topo-cel span{display:block;font-size:13.5px;font-weight:650;color:var(--tinta2);margin-top:2px}.topo-cel>div:last-child span{width:min-content;min-width:100%}.cheio #cfTot{display:none}}
+@media screen and (max-width:560px){.heroi .dest{flex-wrap:nowrap;gap:8px 14px}.heroi .dest .num{font-size:clamp(34px,10.5vw,46px);white-space:nowrap}.heroi .dhora{padding-left:14px}}
 .cheio .resumo{display:flex;flex-wrap:wrap;gap:6px 8px;margin-top:8px}.cheio .nt{margin:12px 0 0;font-size:12.5px;color:var(--tinta2)}
 </style>
 <div class="duo">
   <section class="cartao cheio" aria-labelledby="cfTit">
+    <div class="topo-cel"><div><b id="tcNum">–</b><span id="tcNumTxt">pessoas</span></div><div><b id="tcHora">–</b><span id="tcHoraTxt">horário da medição</span></div></div>
     <h2 id="cfTit">Onde está mais cheio agora</h2>
     <p class="sub" id="cfSub">&nbsp;</p>
     <div class="velha" id="cfVelha" role="alert" hidden></div>
@@ -189,6 +197,7 @@ html.geral #hist tr.atual{background:none}
 .st .tr{grid-column:2/4;position:relative;height:8px;border-radius:999px;background:color-mix(in srgb,var(--cor) 20%,var(--sup))}
 .st .tr span{display:block;height:100%;border-radius:999px;background:var(--cor);max-width:100%}
 .st .tr i{position:absolute;top:-2px;bottom:-2px;left:75%;width:1px;background:var(--tinta2);opacity:.55}
+@media screen and (max-width:560px){.st .fig{white-space:normal;max-width:104px}.st .fig b{white-space:nowrap}}
 .st{--cor:var(--acento)}.st.aten{--cor:var(--aten)}.st.crit{--cor:var(--crit)}
 .pils{list-style:none;margin:10px 0 4px;padding:0;display:grid;gap:6px 28px;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));font-size:13.5px}.pils[hidden]{display:none}
 .pils li{padding:8px 10px;background:var(--sup2);border-radius:8px}.pils b{font-weight:650}.pils span{color:var(--tinta2)}
@@ -289,6 +298,8 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
 
 <style>
 #hist tr[data-i]{cursor:pointer}#hist tr[data-i]:hover td{background:var(--sup2)}#hist tr.atual td{background:color-mix(in srgb,var(--acento) 10%,var(--sup))}
+#hist td:nth-child(2),#hist td:nth-child(3){font-weight:650}
+@media screen and (max-width:560px){#hist th,#hist td{padding:9px 7px}#hist tr[data-i] td:first-child{white-space:normal;min-width:104px;padding-left:2px}#hist th:first-child{padding-left:2px}}
 #hist tr.lac td{color:var(--tinta2);font-style:normal;text-align:left;background:var(--sup2)}
 .notas{font-size:13px;color:var(--tinta2);display:grid;gap:6px;margin-top:14px}.notas p{margin:0;max-width:75ch}.notas code{font-size:12px;overflow-wrap:anywhere}
 .rev{list-style:none;margin:8px 0 0;padding:0;font-size:13px;display:grid;gap:6px}.rev li{padding:8px 10px;background:var(--sup2);border-radius:8px}
@@ -461,7 +472,7 @@ function preparar() {
   $("nFaixa").textContent = String(Dd.config.faixa).replace(".", ",");
   const s = $("rodada"); s.textContent = "";
   for (let i = Dd.rodadas.length - 1; i >= 0; i--) {
-    const o = H("option", null, "Rodada " + Dd.rodadas[i].n + (Dd.rodadas[i].piloto ? " · " + Dd.rodadas[i].piloto : "") + " · " + HM(Dd.rodadas[i].hora), s); o.value = i;
+    const o = H("option", null, "Rodada " + Dd.rodadas[i].n + " · " + HM(Dd.rodadas[i].hora) + (Dd.rodadas[i].piloto ? " · " + Dd.rodadas[i].piloto : ""), s); o.value = i;
   }
 }
 // Antes da primeira medição aparecer, um aviso no lugar dos quadros vazios: quadro vazio parece avenida vazia.
@@ -623,7 +634,9 @@ function cheios(r) {
   const med = {}; for (const m of r.medicoes || []) med[m.setor] = m;
   $("cfTit").textContent = ult ? "Onde está mais cheio agora" : "Onde estava mais cheio às " + HM(r.hora);
   const sub = $("cfSub"); sub.textContent = ""; const qd = H("b", "quando", "Medição das " + HM(r.hora), sub); H("span", null, "", qd).id = "cfTempo";
-  sub.appendChild(document.createTextNode(C100(t.central) + " pessoas na avenida" + (t.cobertura < 0.95 ? " (só na parte medida)" : ", " + PS(t.central / (lotTotal * t.cobertura)) + " da lotação") + "."));
+  const ondeTot = "pessoas na avenida" + (t.cobertura < 0.95 ? " (só na parte medida)" : ", " + PS(t.central / (lotTotal * t.cobertura)) + " da lotação");
+  H("span", null, C100(t.central) + " " + ondeTot + ".", sub).id = "cfTot";
+  $("tcNum").textContent = C100(t.central); $("tcNumTxt").textContent = ondeTot + (Dd.simulado ? " (simulado)" : Dd.teste ? " (teste)" : ""); $("tcHora").textContent = HM(r.hora); $("tcHoraTxt").textContent = "horário da medição · " + r.hora.slice(8, 10) + "/" + r.hora.slice(5, 7);
   const todos = r.setores.map((v, i) => ({ id: i + 1, v, s: setor[i + 1], cob: v[5], oc: v[4] }));
   const lista = todos.filter(x => x.cob >= MEDIDO_MIN).sort((a, b) => b.oc - a.oc || b.v[9] - a.v[9]), sem = todos.filter(x => x.cob < MEDIDO_MIN);
   for (const x of lista) x.outra = outraMedicao(x.id, r, x.v[8]);
@@ -922,8 +935,8 @@ const soParte = r => r.total.cobertura < 0.95;
 function curva() {
   const cx = $("curva"), R = Dd.rodadas, W = impr ? 700 : Math.max(280, cx.clientWidth), Ht = impr ? 215 : (W < 520 ? 230 : 280);
   const mg = { e: 58, d: 18, t: 22, b: 28 }, pw = W - mg.e - mg.d, ph = Ht - mg.t - mg.b;
-  const t0 = new Date(R[0].hora); t0.setMinutes(0, 0, 0);
-  const tA = t0.getTime(), tB = Math.max(tA + 12 * 3600e3, T(R[R.length - 1].hora) + 1200e3);
+  const tA = Math.floor(T(R[0].hora) / 3600e3) * 3600e3,                       // a hora cheia de Brasília, qualquer que seja o fuso do aparelho
+    tB = Math.max(tA + 12 * 3600e3, T(R[R.length - 1].hora) + 1200e3);
   let ymax = lotTotal; for (const r of R) ymax = Math.max(ymax, r.total.max);
   const passo = ymax > 240000 ? 100000 : ymax > 120000 ? 50000 : 25000; ymax = Math.ceil(ymax / passo) * passo;
   const X = t => mg.e + (t - tA) / (tB - tA) * pw, Y = v => mg.t + ph - v / ymax * ph;
@@ -934,7 +947,7 @@ function curva() {
     S("text", { x: mg.e - 8, y: Y(v) + 4, "text-anchor": "end" }, sv).textContent = v ? (v / 1000) + " mil" : "0";
   }
   for (let t = tA; t <= tB; t += 2 * 3600e3) {
-    const h = new Date(t).getHours();
+    const h = new Date(t - 3 * 3600e3).getUTCHours();              // horário de Brasília (UTC-3), não o do aparelho
     S("text", { x: X(t), y: Ht - 8, "text-anchor": "middle" }, sv).textContent = String(h).padStart(2, "0") + "h";
     S("line", { x1: X(t), x2: X(t), y1: mg.t + ph, y2: mg.t + ph + 4, class: "bx" }, sv);
   }
@@ -1031,7 +1044,7 @@ function doCadastro(r) {
 const DMA = iso => iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4);
 addEventListener("beforeprint", () => {
   if (!Dd || !Dd.rodadas[sel].dens) return; impr = true; const r = Dd.rodadas[sel], ag = new Date();
-  const emis = Dd.simulado ? DMA(Dd.gerado_em) + " às " + HM(Dd.gerado_em) : ag.toLocaleDateString("pt-BR") + " às " + ag.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  const emis = Dd.simulado ? DMA(Dd.gerado_em) + " às " + HM(Dd.gerado_em) : ag.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) + " às " + ag.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
   $("impLinha").textContent = geral
     ? "Relatório geral · rodadas 1 a " + Dd.rodadas.length + " · " + DMA(Dd.rodadas[0].hora) + " a " + DMA(Dd.rodadas[Dd.rodadas.length - 1].hora) + " · emitido em " + emis
     : "Boletim da rodada " + r.n + " · medição das " + HM(r.hora) + " de " + DMA(r.hora) + " · emitido em " + emis;
