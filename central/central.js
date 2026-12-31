@@ -319,7 +319,7 @@ function rotaAtual(altura = cfg.altura_rota) {
   }
   return memoRota;
 }
-const fotosPorRodada = () => { const r = rotaAtual(); return r ? r.total : porTrecho() ? 22 : N_SETORES; };
+const fotosPorRodada = () => { const r = rotaAtual(); return r ? r.total : solo() ? cfg.fotos_rodada : porTrecho() ? 22 : N_SETORES; };
 // Fotos imaginárias nos pontos da rota: servem para saber a cobertura e quantos ladrilhos cada foto leva.
 function posesDaRota(altura) {
   const pose = (c, lat, lon, proa) => ({ c, pose: poseDaFoto(planta, { ...c, latitude: lat, longitude: lon, altura_rel_m: altura, camera_inclinacao: -90, camera_direcao: proa }, {}) });
