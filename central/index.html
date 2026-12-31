@@ -104,7 +104,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 <section class="cartao importar" aria-labelledby="tImp">
   <div>
     <h2 id="tImp">Carregar o cartão do drone</h2>
-    <p class="sub">Coloque o cartão no computador e escolha as fotos. O programa lê de dentro de cada foto qual drone tirou, a lente, a hora e o lugar, e conta as pessoas. As fotos ficam neste aparelho, não vão para a internet.</p>
+    <p class="sub">Coloque o cartão no computador e escolha as fotos. O programa lê de dentro de cada foto qual drone tirou, a lente, a hora e o lugar, e conta as pessoas. As fotos ficam neste aparelho. Só sai daqui a foto em que você pedir a segunda opinião.</p>
   </div>
   <div class="solte" id="solte">
     <button class="grande" id="btImportar" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M7 3h7.5L19 7.5V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M9.5 3.4v3.4M12 3.4v3.4M14.5 5.2v2"/><path d="M12 11v6M9.5 14.8 12 17.3l2.5-2.5"/></svg>Importar cartão</button>
@@ -206,6 +206,10 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .foto .alerta{font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 .foto .alerta::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--aten);margin-right:6px}
 .foto .num{text-align:right;font-variant-numeric:tabular-nums;min-width:64px}.foto .num b{font-size:20px;display:block;line-height:1.1}.foto .num small{font-size:11.5px;color:var(--tinta2)}
+.seg-fig{position:relative;border-radius:8px;overflow:hidden;background:#0b0d0f}.seg-fig[hidden],.seg-num[hidden],.seg-indo[hidden]{display:none}.seg-fig a{display:block}.seg-fig img{display:block;width:100%;max-height:62vh;object-fit:contain}
+.seg-indo{position:absolute;inset:0;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;background:rgba(11,13,15,.6);color:#fff;font-weight:650}
+.seg-indo i{width:34px;height:34px;border-radius:50%;border:4px solid rgba(255,255,255,.35);border-top-color:#fff;animation:gira 1s linear infinite}@keyframes gira{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){.seg-indo i{animation-duration:4s}}
+.seg-num{display:flex;flex-wrap:wrap;gap:6px 26px}.seg-num div{display:grid}.seg-num b{font-size:26px;line-height:1.15;font-variant-numeric:tabular-nums}.seg-num span{font-size:13px;color:var(--tinta2)}
 .palco{border-radius:8px;overflow:hidden;background:#0b0d0f;margin-top:12px}.palco[hidden]{display:none}
 .palco canvas{display:block;width:100%;height:auto}
 .det-cab{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}
@@ -262,6 +266,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
         <button class="bt ver" id="btPontos" type="button" hidden aria-pressed="true">Marcações</button>
         <button class="bt ver" id="btGrade" type="button" hidden aria-pressed="true">Planta</button>
         <button class="bt forte" id="btAuto" type="button" hidden>Corrigir automaticamente</button>
+        <button class="bt" id="btSegunda" type="button" hidden>Segunda opinião (SkyeBrowse)</button>
         <button class="bt" id="btCorrigirTopo" type="button" hidden>Corrigir contagem</button>
         <button class="bt forte" id="btContarSobra" type="button" hidden>Contar esta foto assim mesmo</button>
         <button class="bt" id="btTrocar" type="button" hidden>Trocar a foto deste setor</button>
@@ -269,6 +274,13 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
       </div>
     </div>
     <p class="nota forte-nota auto-txt" id="autoTxt" role="status"></p>
+    <div class="corr seg" id="segCx" hidden>
+      <b id="segTit" tabindex="-1">Segunda opinião: SkyeBrowse</b>
+      <div class="seg-fig" id="segFig" hidden><a id="segZoom" target="_blank" rel="noopener" title="Abrir em tamanho grande"><img id="segImg" alt="Foto enviada ao SkyeBrowse"></a><div class="seg-indo" id="segIndo" hidden><i></i><span id="segPasso"></span></div></div>
+      <div class="seg-num" id="segNum" hidden></div>
+      <div class="nota" id="segTxt" role="status"></div>
+      <div class="linha" id="segBts"></div>
+    </div>
     <div class="palco" id="palco" hidden><canvas id="tela"></canvas></div>
     <p class="nota legenda" id="palcoLegenda" hidden></p>
     <div class="campos">

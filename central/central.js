@@ -6,9 +6,10 @@ import { Motor } from './motor.js';
 import { temChave, guardarChave, testar, gravarJson, lerJson, gravarArquivos } from './publicar.js';
 import { carregarPlanta, poseDaFoto, reduzir, projetar, partesVistas, tracosNaFoto, rotaPorSetor, rotaPorTrecho, setorDoLado, ondeFica, ladrilhosDaArea, aberturaDaLente, CAMERAS } from './planta.js';
 import { interpretar, fraseDaAcao } from './observacao.js';
+import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.11.0';
+const VERSAO = '0.12.0';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -1704,7 +1705,7 @@ function desenharAuto() {
   $('btAuto').disabled = !f || !f.arq || Boolean(f.recontando); $('btObs').disabled = false;          // durante a análise a observação é salva; só não pede outra análise
 }
 function desenharCorrecao() {
-  desenharAuto();
+  desenharAuto(); desenharSegunda();
   const f = selecionada, cx = $('detCorr');
   cx.hidden = !f || f.situacao !== 'contada' || f.descartada;
   $('btCorrigirTopo').hidden = true; $('btAuto').hidden = !f || f.situacao !== 'contada' || f.descartada;
@@ -2207,28 +2208,106 @@ function recontar(lista) {
   organizar(); desenhar(); desenharDetalhe(); processarFila();
 }
 // Para conferir em outro programa: a foto com tudo o que está fora do setor (ou da área de público) apagado, em preto.
+// A foto com tudo o que não é a área de público (ou o setor pedido) apagado. apara: corta fora também as sobras pretas em volta.
+async function fotoSoComPublico(f, alvo, apara = false) {
+  const b = await createImageBitmap(f.arq), c = document.createElement('canvas');
+  c.width = b.width; c.height = b.height;
+  const ctx = c.getContext('2d'); let dx = 0, dy = 0;
+  if (f.pose && (alvo || pelaPlanta(f))) {
+    const qs = tracosNaFoto(planta, f.pose).quadras.filter(x => (alvo ? x.id === alvo : true));
+    if (!qs.length) { b.close && b.close(); throw new Error('o setor não aparece nesta foto'); }
+    const kx = c.width / f.pose.W, ky = c.height / f.pose.H;
+    if (apara) {
+      const X = qs.flatMap(q => q.pontos.map(p => p[0] * kx)), Y = qs.flatMap(q => q.pontos.map(p => p[1] * ky)), lim = (v, m) => Math.max(0, Math.min(m, v));
+      dx = Math.floor(lim(Math.min(...X), b.width)); dy = Math.floor(lim(Math.min(...Y), b.height));
+      const w = Math.ceil(lim(Math.max(...X), b.width)) - dx, h = Math.ceil(lim(Math.max(...Y), b.height)) - dy;
+      if (w < 8 || h < 8) { b.close && b.close(); throw new Error('o setor não aparece nesta foto'); }
+      c.width = w; c.height = h;
+    }
+    ctx.drawImage(b, -dx, -dy);
+    ctx.beginPath(); ctx.rect(0, 0, c.width, c.height);
+    for (const q of qs) { q.pontos.forEach(([u, v], i) => (i ? ctx.lineTo(u * kx - dx, v * ky - dy) : ctx.moveTo(u * kx - dx, v * ky - dy))); ctx.closePath(); }
+    ctx.fillStyle = '#000'; ctx.fill('evenodd');
+  } else ctx.drawImage(b, 0, 0);
+  b.close && b.close();
+  const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.92));
+  if (!blob) throw new Error('o navegador não gerou a imagem');
+  return blob;
+}
 async function baixarRecorte() {
   const f = selecionada, bt = $('btRecorte');
   const alvo = f ? (pelaPlanta(f) ? alvoDoForm(f) : f.setor) : null;
   if (!f || !f.arq || !f.pose || (!alvo && !pelaPlanta(f))) return;
   bt.disabled = true; $('corrErro').textContent = '';
   try {
-    const qs = tracosNaFoto(planta, f.pose).quadras.filter(x => (alvo ? x.id === alvo : true));
-    if (!qs.length) throw new Error('o setor não aparece nesta foto');
-    const b = await createImageBitmap(f.arq), c = document.createElement('canvas');
-    c.width = b.width; c.height = b.height;
-    const ctx = c.getContext('2d'), kx = c.width / f.pose.W, ky = c.height / f.pose.H;
-    ctx.drawImage(b, 0, 0); b.close && b.close();
-    ctx.beginPath(); ctx.rect(0, 0, c.width, c.height);
-    for (const q of qs) { q.pontos.forEach(([u, v], i) => (i ? ctx.lineTo(u * kx, v * ky) : ctx.moveTo(u * kx, v * ky))); ctx.closePath(); }
-    ctx.fillStyle = '#000'; ctx.fill('evenodd');
-    const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.92));
-    if (!blob) throw new Error('o navegador não gerou a imagem');
+    const blob = await fotoSoComPublico(f, alvo);
     const a = document.createElement('a'), url = URL.createObjectURL(blob);
     a.href = url; a.download = f.d.arquivo.replace(/\.[^.]+$/, '') + '_so_' + (alvo ? nomeSetor(alvo).replace(/\s+/g, '') : 'area_de_publico') + '.jpg';
     document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
     window.central.ultimoRecorte = { nome: a.download, bytes: blob.size };
   } catch (e) { $('corrErro').textContent = 'Não consegui gerar a imagem: ' + String(e && e.message || e); } finally { bt.disabled = false; }
+}
+
+// ---------- segunda opinião (SkyeBrowse)
+// Uma foto por vez, só quando o operador pede. O número só passa a valer se ele tocar em "Usar", e entra como correção manual.
+const segundas = new Map();                    // id da foto -> { fase, passo, n, img, lugar, erro }
+const lugarDaSegunda = f => { const r = regiaoDaFoto(f); return [r.tipo, r.setor || '', f.pose ? [Math.round(f.pose.s), Math.round(f.pose.t)] : ''].join('|'); };
+function esquecerSegunda(id) { const s = segundas.get(id); if (s && s.img) URL.revokeObjectURL(s.img); segundas.delete(id); }
+function esquecerSegundas() { for (const id of [...segundas.keys()]) esquecerSegunda(id); }
+function podeSegunda(f) {
+  if (!f || f.situacao !== 'contada' || f.descartada || !f.arq) return false;
+  const r = regiaoDaFoto(f);
+  return r.tipo === 'foto' || ((r.tipo === 'setor' || pelaPlanta(f)) && r.partes > 0);
+}
+const jaAvisou = () => { try { return localStorage.getItem('central-segunda') === '1'; } catch { return false; } };
+function desenharSegunda() {
+  const f = selecionada, s = f && segundas.get(f.id), pode = podeSegunda(f);
+  $('btSegunda').hidden = !pode; $('btSegunda').disabled = Boolean(s && s.fase === 'indo');
+  $('segCx').hidden = !pode || !s;
+  if ($('segCx').hidden) return;
+  const reg = regiaoDaFoto(f), mudou = s.fase === 'pronta' && s.lugar !== lugarDaSegunda(f);
+  $('segFig').hidden = !s.img; if (s.img && $('segImg').getAttribute('src') !== s.img) { $('segImg').src = s.img; $('segZoom').href = s.img; }
+  $('segIndo').hidden = s.fase !== 'indo'; $('segPasso').textContent = s.passo || '';
+  $('segNum').hidden = s.fase !== 'pronta';
+  const botoes = [];
+  if (s.fase === 'avisar') {
+    $('segTxt').textContent = 'A foto vai sair deste computador. O SkyeBrowse guarda uma cópia e, pelos termos deles, pode usar e repassar a imagem. Só vai a área de público, sem o GPS e sem os dados do drone.';
+    botoes.push(['Entendi, enviar esta foto', () => { try { localStorage.setItem('central-segunda', '1'); } catch { /* pergunta de novo na próxima */ } pedirSegunda(f); }, 1], ['Não enviar', fecharSegunda]);
+  } else if (s.fase === 'indo') $('segTxt').textContent = 'Pode continuar em outra foto: o resultado fica guardado aqui.';
+  else if (s.fase === 'erro') { $('segTxt').textContent = s.erro + ' O número da Central continua valendo.'; botoes.push(['Tentar de novo', () => pedirSegunda(f), 1], ['Abrir o site do SkyeBrowse', () => window.open(SITE_SKYE, '_blank', 'noopener')], ['Fechar', fecharSegunda]); }
+  else {
+    const naMao = manualVale(f) && !(pelaPlanta(f) && f.manual.setor), aqui = Math.round(naMao ? f.manual.valor : reg.pessoas), usado = naMao && f.manual.origem === 'SkyeBrowse' && f.manual.valor === s.n;
+    const dif = s.n - aqui, p = aqui ? Math.round(100 * Math.abs(dif) / aqui) : null;
+    $('segNum').innerHTML = `<div><span>SkyeBrowse</span><b>${int(s.n)}</b></div>` + (usado ? '' : `<div><span>${naMao ? 'Vale agora (digitado)' : 'Central'}</span><b>${int(aqui)}</b></div><div><span>Diferença</span><b>${dif > 0 ? '+' : dif < 0 ? '−' : ''}${int(Math.abs(dif))}${p !== null && dif ? ` (${p}%)` : ''}</b></div>`);
+    $('segTxt').textContent = mudou ? 'O lugar desta foto mudou depois deste envio: peça a segunda opinião de novo.' : usado ? `O número do SkyeBrowse está valendo ${textoRegiao(reg)}.` : `As duas contagens são ${textoRegiao(reg)}. Cada ponto na imagem é uma pessoa para o SkyeBrowse: veja se faltou gente ou se marcou o que não é gente antes de escolher.`;
+    if (!mudou && !usado) botoes.push([`Usar ${pessoasTxt(s.n)}`, () => usarSegunda(f), 1], [`Manter ${int(aqui)}`, fecharSegunda]);
+    if (mudou) botoes.push(['Enviar de novo', () => pedirSegunda(f), 1]);
+    if (mudou || usado) botoes.push(['Fechar', fecharSegunda]);
+  }
+  $('segBts').replaceChildren(...botoes.map(([t, fn, forte]) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'bt' + (forte ? ' forte' : ''); b.textContent = t; b.onclick = fn; return b; }));
+}
+function fecharSegunda() { if (selecionada) esquecerSegunda(selecionada.id); desenharSegunda(); }
+function mudaSegunda(f, s, novo) { if (segundas.get(f.id) !== s) return false; Object.assign(s, novo); if (selecionada === f) desenharSegunda(); return true; }
+async function pedirSegunda(f) {
+  if (!podeSegunda(f)) return;
+  const velha = segundas.get(f.id); if (velha && velha.fase === 'indo') return;
+  esquecerSegunda(f.id);
+  const s = { fase: jaAvisou() ? 'indo' : 'avisar', passo: 'Preparando a foto…', lugar: lugarDaSegunda(f) }; segundas.set(f.id, s); desenharSegunda();
+  $('segCx').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  if (s.fase === 'avisar') return;
+  try {
+    const blob = await fotoSoComPublico(f, pelaPlanta(f) ? null : f.pose && f.proj ? f.setor : null, true);
+    if (!mudaSegunda(f, s, { img: URL.createObjectURL(blob) })) return;
+    const r = await contarNoSkye(blob, passo => mudaSegunda(f, s, { passo }));
+    const antes = s.img, img = r.pontos ? URL.createObjectURL(r.pontos) : antes;
+    if (mudaSegunda(f, s, { fase: 'pronta', n: r.n, img })) { if (img !== antes) URL.revokeObjectURL(antes); } else if (img !== antes) URL.revokeObjectURL(img);
+  } catch (e) { mudaSegunda(f, s, { fase: 'erro', erro: String(e && e.message || e) }); }
+}
+function usarSegunda(f) {
+  const s = segundas.get(f.id);
+  if (selecionada !== f || !s || s.fase !== 'pronta' || s.lugar !== lugarDaSegunda(f)) return;
+  $('btCorrigir').onclick(); $('corrRegiao').value = ''; $('corrValor').value = s.n; $('corrOrigem').value = 'SkyeBrowse'; $('corrObs').value = '';
+  salvarCorrecao(); desenharSegunda();
 }
 
 // ---------- telas: cadastro
@@ -2528,7 +2607,7 @@ async function despublicar() {
 }
 // Apaga deste aparelho as fotos importadas, as contagens e os cartões. O cadastro fica.
 function zerarAparelho() {
-  zeradas++; motor.parar(); fotos.length = 0; lotes.length = 0; seq = 0; nLote = 0; selecionada = null; faltaAlvo = null; limpaRed(); podaFotos(true); rascunhos.clear(); marcadas.clear(); cartaoLivre = false; cartaoPreso = false;
+  zeradas++; motor.parar(); fotos.length = 0; lotes.length = 0; seq = 0; nLote = 0; selecionada = null; faltaAlvo = null; limpaRed(); podaFotos(true); rascunhos.clear(); esquecerSegundas(); marcadas.clear(); cartaoLivre = false; cartaoPreso = false;
   vistasComoGente.clear(); loteRev = null; loteDesf = []; $('loteTxt').textContent = ''; $('loteBts').innerHTML = '';          // os números das fotos recomeçam: nada da foto 1 antiga vale para a nova
   registro = { seq: 0, rodadas: [] }; salvarReg(); limpaRel(); reinicioArmado = null; reaberta = null; relIni = null; trocaAlvo = null;
   salvarHist(); organizar(); desenhar(); desenharDetalhe(); desenharCadastroAchadas(); carga(null);
@@ -2848,6 +2927,7 @@ $('btCorrCancelar').onclick = () => { corrAberta = false; desenharCorrecao(); };
 $('corrForm').onsubmit = e => { e.preventDefault(); salvarCorrecao(); };
 $('btRestaurar').onclick = restaurarAutomatica;
 $('btRecorte').onclick = baixarRecorte;
+$('btSegunda').onclick = () => { if (selecionada) pedirSegunda(selecionada); };
 $('btRecontar').onclick = () => recontarFoto(selecionada, false);
 $('btAuto').onclick = () => recontarFoto(selecionada, true);
 $('selPiloto').onchange = e => { if (selecionada) trocarPiloto(selecionada, e.target.value); };

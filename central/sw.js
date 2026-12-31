@@ -1,10 +1,10 @@
 // Serviço da Central: guarda os arquivos para abrir sem internet e libera vários núcleos do processador para o motor.
-const VERSAO = 'central-0.11.0';
+const VERSAO = 'central-0.12.0';
 const PESADO = 'central-pesado-1';       // motor e modelo (115 MB): guarda à parte, para não baixar de novo a cada versão da página
 const ehPesado = caminho => /\/(ort|modelo)\//.test(caminho);
 
 // A versão nova já guarda a página inteira ao ser instalada: abre sem internet mesmo se só foi aberta uma vez.
-const LEVES = ['./', './central.js', './fotos.js', './motor.js', './motor-worker.js', './motor.json', './publicar.js', './planta.js', './rodada.js', './observacao.js', './georef.json', './mapa_base.json', './manifest.json'];
+const LEVES = ['./', './central.js', './fotos.js', './motor.js', './motor-worker.js', './motor.json', './publicar.js', './planta.js', './rodada.js', './observacao.js', './segunda.js', './georef.json', './mapa_base.json', './manifest.json'];
 self.addEventListener('install', e => {
   self.skipWaiting();
   e.waitUntil(caches.open(VERSAO).then(c => Promise.all(LEVES.map(async a => {
