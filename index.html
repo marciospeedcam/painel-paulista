@@ -315,7 +315,7 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
     <p>O número é o público presente ao mesmo tempo no momento de cada medição. Não é o total de pessoas que passaram pelo evento.</p>
     <p>Cálculo: método de Jacobs. Público = soma de área útil × densidade em cada quadrante. Mínimo e máximo: <span id="nFaixa">0,5</span> pessoa por m² para menos e para mais nos quadrantes com gente. Os números aparecem sem arredondar, mas continuam sendo estimativas, com a margem indicada.</p>
     <p id="nDiv"></p>
-    <p>Onde a multidão está apertada (mais de umas 2 pessoas por m²), a contagem automática recebe um acréscimo, medido em fotos deste evento contadas a olho. À noite esse acréscimo ainda não foi conferido.</p>
+    <p>Onde a multidão está apertada (mais de umas 2 pessoas por m²), a contagem automática recebe um acréscimo, medido em fotos deste evento contadas a olho. À noite a contagem é menos confiável: em pedaço escuro, apertado e com a foto tremida ela pode ficar bem abaixo do real.</p>
     <p>Quadrante sem imagem válida fica como “sem medição” e não entra na soma.</p>
     <p>A contagem automática de uma foto pode ser corrigida à mão pelo operador antes da publicação, quando ele confere a imagem e vê diferença. O setor corrigido sai marcado, com o número automático, a hora e a origem da correção.</p>
     <p>Selo desta rodada: <code id="nSelo">–</code></p>
@@ -732,7 +732,7 @@ function linhaCheio(ol, x, pos, r, ant, m) {
   }
   const a = H("span", "inf", null, bt), g = H("span", null, null, a), falta = x.s.lotacao * (1 - x.oc);          // o pedaço sem foto não é lugar vago: conta pela densidade da parte medida
   H("b", null, C10(v[0]), g);
-  g.appendChild(document.createTextNode(" pessoas" + (inteiro ? "" : " em " + PS(x.cob) + " da área") + (x.cob < 0.9 ? "" : falta >= 5 && oNiv !== "crit" ? " · cabem mais uns " + CE(falta) : falta <= -5 ? " · uns " + CE(-falta) + " acima da lotação" : "")));
+  g.appendChild(document.createTextNode(" pessoas" + (inteiro ? "" : " em " + PS(x.cob) + " da área") + (x.cob < 0.9 ? "" : falta >= 5 && oNiv !== "crit" && $("cfNoite").hidden ? " · cabem mais uns " + CE(falta) : falta <= -5 ? " · uns " + CE(-falta) + " acima da lotação" : "")));
   const b = H("span", "inf", null, bt), va = ant && ant.setores ? ant.setores[x.id - 1] : null;
   if (va && va[5] >= MEDIDO_MIN && !(x.outra && T(x.outra.hora) >= T(ant.hora))) {   // sem tendência quando uma medição mais nova que a anterior a contradiz; variação em relação à rodada anterior; menos de 4 pontos da lotação é estável
     const d = x.oc - va[4], t = H("span", null, null, b);
