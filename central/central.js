@@ -9,7 +9,7 @@ import { interpretar, fraseDaAcao } from './observacao.js';
 import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.14.0';
+const VERSAO = '0.14.2';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -98,8 +98,8 @@ const PADRAO = {
     { funcao: 'Analista de processamento', nome: '', obs: '' }, { funcao: 'Analista de processamento', nome: '', obs: '' },
   ],
   aeronaves: [
-    { apelido: 'Drone 01', modelo: 'DJI Mavic 4 Pro', serie: '98JFN6P5S022X1', funcao: 'principal' },          // Miqueias; confirmado pelo operador em 31/12, 12h
-    { apelido: 'Drone 02', modelo: 'DJI Mini 5 Pro', serie: '', funcao: 'principal' },                          // Igor; a série entra sozinha com a primeira foto dele
+    { apelido: 'Drone 01', modelo: 'DJI Mavic 4 Pro', serie: '75MQN637AF00KF', funcao: 'principal' },          // Miqueias; série lida em 36 fotos reais (L3D-100c) em 31/12, 12h52
+    { apelido: 'Drone 02', modelo: 'DJI Mini 5 Pro', serie: '98JFN6P5S022X1', funcao: 'principal' },            // Igor; série lida em 30 fotos reais (FC9313) em 31/12, 12h52
     { apelido: 'Reserva', modelo: 'DJI Mavic 3 Pro', serie: '', funcao: 'reserva técnica, pronta no local' },
   ],
 };
@@ -124,15 +124,12 @@ function arrumarCfg(c) {
   n.equipe.forEach((p, i) => { const v = (c.equipe || [])[i] || {}; p.nome = String(v.nome || p.nome || ''); p.obs = String(v.obs || ''); });   // piloto sem nome gravado fica com o da escala
   n.aeronaves.forEach((a, i) => { const v = (c.aeronaves || [])[i] || {}; if (typeof v.modelo === 'string' && !(!(c.v >= 6) && i < 2 && v.modelo === MODELO_ANTIGO)) a.modelo = v.modelo; a.serie = String(v.serie || ''); });
   if (!(c.v >= 8)) [0, 1].forEach(i => { n.aeronaves[i].modelo = PADRAO.aeronaves[i].modelo; n.aeronaves[i].serie = PADRAO.aeronaves[i].serie; });      // séries definidas pelo Márcio em 30/12: 98JFN6P5S022X1 com o Miqueias, 75MQN637AF00KF (Mavic 4 Pro) com o Igor
-  if (!(c.v >= 13)) {                          // as duplas de antes não valem mais (dono, 31/12 12h): Miqueias com o Mavic 4 Pro X1 e Igor com o Mini 5 Pro. A série do Mini já lida das fotos fica
-    const mini = String((c.aeronaves && c.aeronaves[1] || {}).serie || '').trim(), dele = ehModelo('mini5', (c.aeronaves && c.aeronaves[1] || {}).modelo) && !['98JFN6P5S022X1', '75MQN637AF00KF'].some(x => igual(mini, x));
-    [0, 1].forEach(i => { n.aeronaves[i].modelo = PADRAO.aeronaves[i].modelo; n.aeronaves[i].serie = i && dele ? mini : PADRAO.aeronaves[i].serie; });
-  }
+  if (!(c.v >= 14)) [0, 1].forEach(i => { n.aeronaves[i].modelo = PADRAO.aeronaves[i].modelo; n.aeronaves[i].serie = PADRAO.aeronaves[i].serie; });          // as duplas de antes não valem mais: série e modelo conferidos nas fotos reais dos dois drones em 31/12
   n.tempo_rodada = numero(c.tempo_rodada, [1, 60], 5);
   n.rapida = c.rapida === true;
   n.filtro = c.filtro !== false;
   if (igual(n.aeronaves[2].serie, n.aeronaves[0].serie) || igual(n.aeronaves[2].serie, n.aeronaves[1].serie)) n.aeronaves[2].serie = '';
-  n.v = 13;
+  n.v = 14;
   return n;
 }
 const cfg = arrumarCfg(ler('central-cfg'));
@@ -1036,7 +1033,7 @@ function itensAntes() {
   const L = [], por = (ok, curto, txt, ir) => L.push({ ok, curto, txt, ir }), e = motor.estado;
   por(cfg.tipo === 'oficial', 'tipo de operação', cfg.tipo === 'oficial' ? 'Operação oficial.' : 'A operação está como TESTE. Antes da primeira medição de verdade, mude para "Oficial".', 'cadTipo');
   por(ligada, 'chave de acesso', ligada ? 'Chave de acesso ligada: dá para publicar.' : 'A chave de acesso não está ligada: não dá para publicar.', 'ligaChave');
-  const velhas = rodadas.filter(rodadaVelha).length, noLink = publicado.teste ? publicado.rodadas.length : 0;
+  const velhas = rodadas.filter(rodadaVelha).length, noLink = publicado.teste || doEnsaio(publicado.rodadas) ? publicado.rodadas.length : 0;
   if (velhas || noLink) por(false, 'sobras de teste', [velhas ? `${plural(velhas, 'rodada antiga', 'rodadas antigas')} neste aparelho` : '', noLink ? `${plural(noLink, 'rodada de teste', 'rodadas de teste')} no link do cliente` : ''].filter(Boolean).join(' e ') + '. Tire em Relatórios, "Começar do zero".', 'btZerar');
   if (e.fase === 'pronto') por(e.modo === 'webgpu', 'placa de vídeo', e.modo === 'webgpu' ? 'Contagem na placa de vídeo.' : 'A contagem não está na placa de vídeo e vai demorar: use o Chrome atualizado neste computador.');
   else por(false, 'motor de contagem', e.fase === 'erro' ? 'O motor de contagem não ligou: recarregue a página.' : 'O motor de contagem ainda está ligando.');
@@ -1482,7 +1479,7 @@ function desenhar() {
     $('tRota').textContent = quem ? `Pessoas por setor · ${quem}` : 'Pessoas por setor'; $('pontosTxt').textContent = '';
     $('tRotaSub').textContent = 'Os 18 setores, pelo lugar em que cada foto foi tirada. Verde: medido. Amarelo: medido só em parte. Tracejado: sem foto. Toque num setor para ver a foto.';
   } else $('tRota').textContent = 'Rodadas: os 18 setores e os dois pilotos';
-  $('resetCx').hidden = cfg.tipo !== 'teste'; document.querySelector('.importar').classList.toggle('tem', fotos.length > 0);
+  $('resetCx').hidden = !podeZerar(); document.querySelector('.importar').classList.toggle('tem', fotos.length > 0);
   const caixa = $('rodadas');
   if (solo() && !rodadas.some(r => cfg.piloto_atual === null || r.pil === cfg.piloto_atual)) caixa.innerHTML = `<p class="vazio">${cfg.piloto_atual === null ? 'Escolha o piloto e importe as fotos dele.' : `Nenhuma foto de ${esc(piloto(SOLO[cfg.piloto_atual].id))} ainda.`} Uma volta completa tem ${nFotos} fotos e mede os 18 setores.</p>`;
   else if (!fotos.length) caixa.innerHTML = `<p class="vazio">Nenhuma foto importada ainda. ${tr ? `Cada rodada completa tem ${nFotos} fotos, voando a ${int(cfg.altura_rota)} m: ${rota ? rota.trechos.map(x => `${x.pontos.length} do ${piloto(x.id)}`).join(' e ') : 'dos dois drones'}.` : 'Cada rodada completa tem 18 fotos: 10 do lado MASP e 8 do lado Alameda Santos.'}</p>`;
@@ -2752,15 +2749,21 @@ async function publicarSozinho() {
 }
 // Só para os testes: tira do link de resultados as rodadas publicadas. Na operação oficial o histórico não se apaga.
 // Devolve o texto do que aconteceu.
+// Antes das 15h de 31/12 tudo é ensaio, mesmo publicado como oficial: isso pode ser zerado. Da primeira foto ou publicação do evento em diante, não.
+const INICIO_EVENTO = Date.parse('2026-12-31T15:00:00-03:00');
+const doEnsaio = rods => rods.every(x => [x, ...(x.revisoes || [])].every(y => typeof y.t1 === 'number' && y.t1 < INICIO_EVENTO && !(y.publicada_em >= INICIO_EVENTO)));
+const soEnsaio = () => doEnsaio(publicado.rodadas) && fotos.every(f => (tempo(f) ?? Date.now()) < INICIO_EVENTO);
+const temOficial = () => publicado.rodadas.length > 0 && !publicado.teste && !doEnsaio(publicado.rodadas);
+const podeZerar = () => cfg.tipo === 'teste' || (soEnsaio() && (fotos.length > 0 || publicado.rodadas.length > 0));
 async function despublicar() {
   const atual = await lerJson('publicado.json', true);
   if (!atual.ok) return atual.texto;
   const rods = atual.existe && Array.isArray(atual.json.rodadas) ? atual.json.rodadas : [];
   if (!rods.length) { publicado = { rodadas: [], gravou: publicado.gravou }; gravar('central-pub', publicado); organizar(); desenhar(); return 'Não há rodadas publicadas no link de resultados.'; }
-  if (!atual.json.teste) return 'As rodadas publicadas são da operação oficial. O histórico oficial não se apaga.';
+  if (!atual.json.teste && !doEnsaio(rods)) return 'Há rodadas do evento publicadas. O histórico oficial não se apaga.';
   const r = await gravarArquivos([{ caminho: 'publicado.json', texto: JSON.stringify(indiceVazio()) }, ...rods.flatMap(x => [x, ...(x.revisoes || [])]).filter(x => /^rodadas\/[\w.-]+\.json$/.test(x.arquivo || '')).map(x => ({ caminho: x.arquivo, apagar: true }))], 'Rodadas de teste tiradas do link de resultados', atual.topo);
   if (r.ok) { publicado = { rodadas: [], gravou: true }; gravar('central-pub', publicado); organizar(); desenhar(); }
-  return r.ok ? `${plural(rods.length, 'rodada de teste tirada', 'rodadas de teste tiradas')} do link às ${hora(Date.now())}. O link volta a mostrar a demonstração em cerca de um minuto.` : r.texto;
+  return r.ok ? `${plural(rods.length, 'rodada de teste tirada', 'rodadas de teste tiradas')} do link às ${hora(Date.now())}. Em cerca de um minuto o link mostra "Aguardando" até a próxima rodada.` : r.texto;
 }
 // Apaga deste aparelho as fotos importadas, as contagens e os cartões. O cadastro fica.
 function zerarAparelho() {
@@ -2925,7 +2928,7 @@ function montarRelatorio() {
     <table><tr><th>Quando</th><th>Rodada</th><th>Foto</th><th>Setor</th><th>O que foi feito</th><th class="n">Automática na hora</th><th>Origem</th><th>Vale agora?</th></tr>${fotos.flatMap(f => (f.correcoes || []).map(c => [c, f])).sort((a, b) => a[0].quando - b[0].quando).map(([c, f]) => { const r = rodadaDe(f), daConta = c.acao === 'corrigida' || c.acao === 'restaurada', ultima = daConta && f.correcoes.filter(x => x.acao === 'corrigida' || x.acao === 'restaurada').at(-1) === c; return `<tr><td class="q">${dia(c.quando)}, ${horaSeg(c.quando)}</td><td class="q">${r && r.ini !== null ? hora(r.ini) : '—'}</td><td class="q">${esc(f.d.arquivo)}</td><td class="q">${c.setor ? nomeSetor(c.setor) : c.regiao === 'publico' ? 'área de público da foto' : c.regiao ? 'foto inteira' : '—'}</td><td>${feitoNaFoto(c)}</td><td class="n">${typeof c.auto === 'number' ? int(c.auto) : '—'}</td><td>${esc(c.origem || '')}${c.obs ? ' · ' + esc(c.obs) : ''}</td><td>${ultima && c.acao === 'corrigida' ? (manualVale(f) ? 'sim' : 'não (a foto mudou de lugar ou foi descartada)') : ultima ? 'vale a automática' : daConta ? 'substituída' : '—'}</td></tr>`; }).join('')}</table>` : ''}
     <h3>Cartões baixados</h3>
     ${lotes.length ? tabelaCartoes('') : '<p>Nenhum cartão baixado.</p>'}
-    <h3>Fotos</h3><p class="r-sub">As imagens, com o setor de cada uma, saem no relatório de cada rodada.</p>
+    <h3>Fotos</h3><p class="r-sub">As imagens, com o setor de cada uma, estão no fim deste relatório.</p>
     ${fotos.length ? `<table><tr><th>Rodada</th><th>${porTrecho() ? 'Setores' : 'Setor'}</th><th>Piloto</th><th>Arquivo</th><th>Aeronave</th><th>Hora</th><th class="n">Altura</th><th class="n">Pessoas contadas</th><th>Observações</th><th>Selo</th></tr>${rodadas.map(r => naOrdem(r.fotos).map(f =>
       `<tr><td>${r.ini === null ? 'sem horário' : hora(r.ini)}</td><td${porTrecho() ? '' : ' class="q"'}>${situacaoNaRodada(f)}</td><td class="q">${f.lado ? esc(piloto(f.lado)) : '—'}</td><td class="q">${esc(f.d.arquivo)}</td><td class="q">${esc(nomeDrone(chaveDrone(f)))}</td><td class="q">${horaFoto(f) !== null ? hora(horaFoto(f)) : '—'}</td><td class="n">${f.d.altura_rel_m !== null ? Math.round(f.d.altura_rel_m) + ' m' : '—'}</td><td class="n">${f.situacao === 'contada' ? int(oficial(f)) + (manualVale(f) ? ' (manual)' : '') : '—'}</td><td>${esc(obsDaFoto(f))}</td><td class="mono">${selo(f)}</td></tr>`).join('')).join('')}</table>` : '<p>Nenhuma foto importada.</p>'}
     ${fotos.some(f => f.anulada) ? `<h3>Fotos anuladas (rodadas reiniciadas)</h3>
@@ -2935,7 +2938,7 @@ function montarRelatorio() {
 // ---------- as fotos no relatório da rodada
 // Cada foto que vale na rodada, com o contorno e o nome dos setores por cima e, embaixo, o que ela mediu de cada setor. Sai junto no PDF.
 let vezAnexo = 0, anexo = null, urlsAnexo = [];
-function limparAnexo() { vezAnexo++; anexo = null; for (const u of urlsAnexo) URL.revokeObjectURL(u); urlsAnexo = []; }
+function limparAnexo() { $('btRelImprimir').textContent = 'Exportar em PDF ou imprimir'; vezAnexo++; anexo = null; for (const u of urlsAnexo) URL.revokeObjectURL(u); urlsAnexo = []; }
 // O que a foto mediu de cada setor: pessoas que entraram na conta e parte da área do setor. As pessoas somam o "Entrou na conta" da foto.
 function setoresNaConta(r, f) {
   if (!r.calc) return [];
@@ -2970,34 +2973,40 @@ function desenharSetoresNaFoto(ctx, f, contam) {
     ctx.lineWidth = corpo / 4; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(nome, x, y); ctx.fillStyle = vale ? '#fff' : 'rgba(255,255,255,.75)'; ctx.fillText(nome, x, y);
   }
 }
-async function fotoDoRelatorio(f, contam) {
+async function fotoDoRelatorio(f, contam, larga = FOTO_REL) {
   const guardada = await pegaFotoRel(f), fonte = guardada || f.arq;
   if (!fonte) return null;
   const b = guardada ? await createImageBitmap(guardada) : await abrirReduzida(f.arq, Math.min(FOTO_REL, f.d.largura || FOTO_REL));
-  const c = document.createElement('canvas'); c.width = b.width; c.height = b.height;
-  const ctx = c.getContext('2d'); ctx.drawImage(b, 0, 0); b.close && b.close();
+  const e = Math.min(1, larga / b.width), c = document.createElement('canvas'); c.width = Math.round(b.width * e); c.height = Math.round(b.height * e);
+  const ctx = c.getContext('2d'); ctx.imageSmoothingQuality = 'high'; ctx.drawImage(b, 0, 0, c.width, c.height); b.close && b.close();
   if (f.pose && planta) desenharSetoresNaFoto(ctx, f, contam);
-  return new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.82));
+  return new Promise(ok => c.toBlob(ok, 'image/jpeg', larga < FOTO_REL ? 0.75 : 0.82));
 }
-function anexarFotos(r) {
+// rs: a rodada do relatório, ou todas elas no relatório geral (cada uma com o seu título; com muitas fotos elas saem um pouco menores, para o PDF caber).
+function anexarFotos(rs) {
   limparAnexo();
-  const vez = vezAnexo, todas = naOrdem(r.fotos).filter(f => !f.descartada && !f.sobra), fora = r.fotos.length - todas.length;
-  if (!todas.length) return;
+  const vez = vezAnexo, geral = !(rs.length === 1 && rodadaAberta() === rs[0]), valem = r => naOrdem(r.fotos).filter(f => !f.descartada && !f.sobra);
+  const n = rs.reduce((q, r) => q + valem(r).length, 0), fora = rs.reduce((q, r) => q + r.fotos.length, 0) - n, larga = n > 48 ? 1100 : FOTO_REL;
+  if (!n) return;
   const trecho = id => { const st = planta && planta.setores.find(x => x.id === id); return st ? st.trecho : ''; };
-  const itens = todas.map((f, i) => {
+  let feito = 0;
+  const itens = [], daRodada = r => valem(r).map((f, k) => {
+    const i = feito++;
     const conta = setoresNaConta(r, f), nomes = conta.length ? conta.map(x => nomeSetor(x.id)).join(', ') : situacaoNaRodada(f);
     const dados = [f.lado ? 'Piloto: ' + piloto(f.lado) : '', nomeDrone(chaveDrone(f)), horaFoto(f) !== null ? dia(horaFoto(f)) + ', ' + horaSeg(horaFoto(f)) : 'sem horário', f.d.altura_rel_m !== null ? Math.round(f.d.altura_rel_m) + ' m de altura' : '', f.d.arquivo].filter(Boolean);
     const quadro = conta.length ? `<table><tr><th>Setor</th><th>Entre as ruas</th><th class="n">Pessoas nesta foto</th><th class="n">Parte do setor</th></tr>${conta.map(x => `<tr><td>${nomeSetor(x.id)}</td><td>${esc(trecho(x.id))}</td><td class="n">${int(x.pessoas)}</td><td class="n">${pct(x.parte)}</td></tr>`).join('')}</table>`
       : `<p>${f.situacao === 'contada' ? 'Esta foto não entrou na conta: o que ela vê foi medido pelas fotos vizinhas.' : 'Foto ainda sem contar.'}</p>`;
-    return { f, contam: new Set(conta.map(x => x.id)), html: `<figure data-rf="${i}"><div class="r-img"><span>Carregando a foto…</span></div><figcaption><b>Foto ${i + 1} · ${esc(nomes)}</b><br>${esc(dados.join(' · '))}${manualVale(f) ? ' · contagem corrigida à mão' : ''}</figcaption>${quadro}</figure>` };
-  });
+    itens.push({ f, contam: new Set(conta.map(x => x.id)) });
+    return `<figure data-rf="${i}"><div class="r-img"><span>Carregando a foto…</span></div><figcaption><b>Foto ${k + 1} · ${esc(nomes)}</b><br>${esc(dados.join(' · '))}${manualVale(f) ? ' · contagem corrigida à mão' : ''}</figcaption>${quadro}</figure>`;
+  }).join('');
+  const blocos = rs.map(r => (valem(r).length ? `${geral ? `<h3 class="r-rod">${esc(r.titulo)}</h3>` : ''}<div class="r-grade">${daRodada(r)}</div>` : '')).join('');
   const cx = document.createElement('section'); cx.className = 'r-fotos'; cx.id = 'relFotos';
-  cx.innerHTML = `<h3>Fotos da rodada, setor por setor</h3><p class="r-sub">O contorno azul é do lado MASP e o rosa, do lado Alameda Santos. Contorno colorido: setor em que a foto entrou na conta. Contorno branco: setor vizinho, medido por outra foto. As pessoas são as vistas na foto; o público do setor, na tabela do começo, pode ser um pouco maior, porque completa o pedaço que nenhuma foto alcançou.${fora ? ` ${plural(fora, 'foto descartada ou de sobra não aparece', 'fotos descartadas ou de sobra não aparecem')} aqui.` : ''}</p><div class="r-grade">${itens.map(x => x.html).join('')}</div>`;
+  cx.innerHTML = `<h3>${geral ? 'Fotos de todas as rodadas' : 'Fotos da rodada'}, setor por setor</h3><p class="r-sub">O contorno azul é do lado MASP e o rosa, do lado Alameda Santos. Contorno colorido: setor em que a foto entrou na conta. Contorno branco: setor vizinho, medido por outra foto. As pessoas são as vistas na foto; o público do setor, na tabela do começo, pode ser um pouco maior, porque completa o pedaço que nenhuma foto alcançou.${fora ? ` ${plural(fora, 'foto descartada ou de sobra não aparece', 'fotos descartadas ou de sobra não aparecem')} aqui.` : ''}</p>${blocos}`;
   $('relatorio').appendChild(cx);
   const eu = anexo = { feitas: 0, total: itens.length, faltam: 0, pronto: null };
   eu.pronto = (async () => {
     for (const [i, x] of itens.entries()) {
-      let blob = null; try { blob = await fotoDoRelatorio(x.f, x.contam); } catch { /* foto que não abre: fica o aviso */ }
+      let blob = null; try { blob = await fotoDoRelatorio(x.f, x.contam, larga); } catch { /* foto que não abre: fica o aviso */ }
       if (vez !== vezAnexo) return false;
       const lugar = cx.querySelector(`[data-rf="${i}"] .r-img`);
       if (blob) {
@@ -3020,6 +3029,11 @@ const nomeDoPdf = () => { const r = rodadaAberta(), t = r ? `${r.titulo}${relVer
 async function exportarPdf() {
   const bt = $('btRelImprimir'), a = anexo;
   if (a && $('relComFotos').checked && a.feitas < a.total) { bt.disabled = true; try { if (!(await a.pronto)) return; } finally { bt.disabled = false; } }
+  const comFotos = a && $('relComFotos').checked;
+  if (comFotos && a.faltam && !a.avisou) {          // não abre a janela com foto faltando sem a pessoa saber
+    a.avisou = true; bt.textContent = `Exportar mesmo faltando ${plural(a.faltam, 'foto', 'fotos')}`;
+    $('relMsg').textContent = `Atenção: ${plural(a.faltam, 'foto não está mais', 'fotos não estão mais')} neste computador e ${a.faltam === 1 ? 'sai' : 'saem'} em branco no PDF. Para ${a.faltam === 1 ? 'ela aparecer' : 'elas aparecerem'}, importe o cartão de novo. Se quiser assim mesmo, toque de novo em Exportar.`; return;
+  }
   document.title = nomeDoPdf();
   try { print(); } finally { setTimeout(() => { document.title = TITULO; }, 1500); }
 }
@@ -3028,7 +3042,7 @@ function abrirRelatorio(qual) {
   let ver = null; relVersaoVista = null; limparAnexo();
   if (qual === true) { relIni = null; montarRelatorio(); } else if (qual) { relIni = qual.chave; ver = montarRelatorioRodada(qual); } else relIni = null;
   $('relLista').hidden = Boolean(qual); $('relVisao').hidden = !qual;
-  if (ver) anexarFotos(qual);
+  if (ver) anexarFotos([qual]); else if (qual === true) anexarFotos(rodadas);
   $('relFotosCx').hidden = !anexo; textoAnexo();
   barraDoRelatorio(qual && qual !== true ? qual : null, ver);
   if (ver && ver.nova) { desenhar(); }           // a rodada passou a ter relatório emitido: a primeira tela mostra a versão
@@ -3337,13 +3351,12 @@ function doisToques(botao, textoArmado, onde, fazer, travado = () => false) {
   };
 }
 // O histórico da operação oficial não se apaga pelo aplicativo: é dele que sai o relatório final.
-const temOficial = () => publicado.rodadas.length > 0 && !publicado.teste;
-const AVISO_OFICIAL = 'Há rodadas oficiais publicadas. O histórico deste aparelho não se apaga por aqui.';
+const AVISO_OFICIAL = 'Há rodadas do evento publicadas. O histórico delas não se apaga por aqui.';
 doisToques($('btZerar'), 'Confirmar: apagar tudo', $('zerarTxt'), async () => { if (temOficial()) return AVISO_OFICIAL; zerarAparelho(); return 'Apagado.'; });
 doisToques($('btDespublicar'), 'Confirmar: tirar do link', $('despubTxt'), despublicar, () => !ligada);
 // Zerar o teste: apaga as fotos e contagens deste aparelho e tira do link as rodadas de teste publicadas. Só existe no modo teste.
 doisToques($('btReset'), 'Confirmar: zerar o teste', $('resetTxt'), async () => {
-  if (cfg.tipo !== 'teste') return 'Só dá para zerar no modo teste.';
+  if (!podeZerar()) return 'Já há foto ou rodada do evento: não dá para zerar.';
   if (temOficial()) return AVISO_OFICIAL;
   zerarAparelho();
   if (!ligada) return 'Teste zerado neste aparelho.' + (publicado.rodadas.length ? ' As rodadas de teste continuam no link de resultados: ligue a chave no Cadastro para tirar.' : '');

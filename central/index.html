@@ -339,7 +339,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 </div>
   <div class="reset" id="resetCx" hidden>
     <button class="bt" id="btReset" type="button">Zerar o teste</button>
-    <span class="nota">Apaga as fotos e as contagens deste aparelho e tira do link de resultados as rodadas de teste. O cadastro fica.</span>
+    <span class="nota">Apaga as fotos e as contagens deste aparelho e tira do link de resultados as rodadas de antes do evento. O cadastro fica. O botão some quando entrar a primeira foto do evento, para ninguém apagar a operação sem querer.</span>
     <span class="nota forte-nota" id="resetTxt" role="status"></span>
   </div>
 
@@ -477,7 +477,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 #relatorio .r-resumo{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 18px;margin-top:8px}
 #relatorio .r-resumo b{display:block;font-size:20px}#relatorio .r-assina{display:grid;grid-template-columns:repeat(3,1fr);gap:28px;margin-top:46px}
 #relatorio .r-assina div{border-top:1px solid #111;padding-top:4px;font-size:11.5px;text-align:center}
-#relatorio .r-fotos{break-before:page}#relatorio.sem-fotos .r-fotos{display:none}
+#relatorio .r-fotos{break-before:page}#relatorio .r-rod{break-after:avoid}#relatorio .r-grade+.r-rod{break-before:page}#relatorio.sem-fotos .r-fotos{display:none}
 #relatorio .r-grade{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 20px;margin-top:10px}
 #relatorio figure{margin:0;break-inside:avoid;min-width:0}#relatorio figcaption{margin:7px 0 4px;overflow-wrap:anywhere}#relatorio figure p{margin:4px 0}
 #relatorio .r-grade td,#relatorio .r-grade th{padding-top:3px;padding-bottom:3px}#relatorio .r-grade td:nth-child(2){width:46%}
@@ -499,14 +499,14 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
   </section>
   <section class="cartao" aria-labelledby="tGeral">
     <h2 id="tGeral">Relatório geral da operação</h2>
-    <p class="sub">Junta tudo num documento só: pilotos e setores, equipe, aeronaves, todas as rodadas com o subtotal de cada piloto, os cartões baixados e a lista de fotos com a contagem de cada uma. Dá para imprimir ou salvar em PDF.</p>
+    <p class="sub">Junta tudo num documento só: pilotos e setores, equipe, aeronaves, todas as rodadas com o subtotal de cada piloto, os cartões baixados e as fotos de cada rodada, com o setor de cada uma. Dá para imprimir ou salvar em PDF.</p>
     <div class="linha" style="margin-top:12px"><button class="bt forte" id="btRelGeral" type="button">Abrir o relatório geral</button><button class="bt" id="btGeralPdf" type="button">Exportar em PDF</button></div>
   </section>
   <section class="cartao perigo" aria-labelledby="tZera">
     <h2 id="tZera">Começar do zero</h2>
     <p class="sub">Apaga deste aparelho as fotos importadas, as contagens e os cartões baixados. O cadastro continua. Serve para os testes; na operação não se usa. O botão "Zerar o teste", na primeira tela, faz isto e também tira do link as rodadas de teste.</p>
     <div class="linha" style="margin-top:12px"><button class="bt" id="btZerar" type="button">Apagar os testes deste aparelho</button><span class="nota" id="zerarTxt"></span></div>
-    <p class="sub" style="margin-top:14px">As rodadas de teste que já foram para o link de resultados saem por aqui. O link volta a mostrar a demonstração. Rodada oficial não se apaga.</p>
+    <p class="sub" style="margin-top:14px">As rodadas de teste que já foram para o link de resultados saem por aqui. Rodada do evento não se apaga.</p>
     <div class="linha" style="margin-top:12px"><button class="bt" id="btDespublicar" type="button" disabled>Tirar as rodadas de teste do link de resultados</button><span class="nota" id="despubTxt"></span></div>
   </section>
 </div>
