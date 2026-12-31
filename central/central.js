@@ -9,7 +9,7 @@ import { interpretar, entender, fraseDaAcao, perguntaFalta } from './observacao.
 import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.17.0';
+const VERSAO = '0.17.1';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -462,8 +462,7 @@ const assinatura = () => { const e = cfg.encaixe; return ['p3', planta ? planta.
 // Foto de noite: ISO alto ou pouca luz (luz da cena pela abertura, tempo e ISO). Nelas o motor 6 mede também a lotação pela aparência da multidão (Jacobs).
 // Conferido em 31/12, 19h31: num pedaço escuro e tremido o motor 5 viu 51 de umas 90 pessoas; o 6, 89.
 const fotoNoturna = f => { const d = f.d || {}; return (d.iso || 0) >= 800 || Boolean(d.iso && d.exposicao_s && Math.log2((d.abertura || 2) ** 2 / d.exposicao_s) - Math.log2(d.iso / 100) <= 5); };
-// O motor 6 só muda foto de noite: foto de dia contada pelo 5 dá o mesmo número e não precisa ser refeita.
-const motorEmDia = f => f.motorV === MOTOR_V || MOTOR_V === 6 && f.motorV === 5 && !fotoNoturna(f);
+const motorEmDia = f => f.motorV === MOTOR_V;
 function vePublico(p) { const v = partesVistas(planta, p); let area = 0; for (let k = 0; k < v.idx.length; k++) area += planta.partes[v.idx[k]].area * Math.min(1, v.vis[k]); return area >= 120; }
 function situar(f) {                           // posição da foto na planta, pelos dados gravados nela
   f.pose = null; f.semLugar = '';
@@ -1302,7 +1301,8 @@ async function fazerMiniaturas() {
 // Foto nova espera como "fila". Foto já contada que vai ser contada de novo continua valendo, com o número que tem, até o novo ficar pronto.
 // Ordem: a foto que o operador acabou de pedir, as fotos novas, e por último as recontagens de várias de uma vez.
 const vezNaFila = f => (f.urgente ? 0 : f.recontando ? 2 : 1);
-const naFila = () => fotos.filter(f => f.arq && !f.descartada && (f.recontando ? f.situacao === 'contada' : f.situacao === 'fila' && !f.sobra)).sort((a, b) => vezNaFila(a) - vezNaFila(b));
+const refeita = f => Boolean(f.recontando && f.pedidoRec && f.pedidoRec.refeita);
+const naFila = () => fotos.filter(f => f.arq && !f.descartada && (f.recontando ? f.situacao === 'contada' : f.situacao === 'fila' && !f.sobra)).sort((a, b) => vezNaFila(a) - vezNaFila(b) || (refeita(a) && refeita(b) ? (tempo(b) || 0) - (tempo(a) || 0) : 0));     // refazendo tudo: da rodada mais nova para a mais antiga
 const megas = f => (f.d.largura * f.d.altura) / 1e6 || 12;
 
 function mostrarCorrida(f) {
@@ -1641,7 +1641,7 @@ function desenhar() {
   const antigas = MOTOR_V ? fotos.filter(f => f.situacao === 'contada' && !f.descartada && desatualizada(f)) : [], abertas = antigas.filter(f => f.arq);
   $('avisoMotorAntigo').hidden = !antigas.length;
   const refazendoAgora = fotos.filter(f => f.recontando && f.pedidoRec && f.pedidoRec.refeita).length;
-  $('motorAntigoTxt').textContent = refazendoAgora ? `Refazendo as fotos com a contagem corrigida: faltam ${plural(refazendoAgora, 'foto', 'fotos')}. Pode importar voo novo: ele passa na frente.` : `${plural(antigas.length, 'foto foi contada', 'fotos foram contadas')} ${antigas.every(motorEmDia) ? 'com o filtro de presença ' + (cfg.filtro ? 'desligado' : 'ligado') + ', diferente do que está no Cadastro' : 'com o motor antigo'}.` + (abertas.length < antigas.length ? ` ${abertas.length ? 'Só ' + abertas.length + ' estão' : 'Nenhuma está'} com o arquivo aberto: importe as fotos de novo para poder contar.` : '');
+  $('motorAntigoTxt').textContent = refazendoAgora ? `Refazendo todas as rodadas com a contagem corrigida, das mais novas para as mais antigas: faltam ${plural(refazendoAgora, 'foto', 'fotos')}. Pode importar voo novo: ele passa na frente.` : `${plural(antigas.length, 'foto foi contada', 'fotos foram contadas')} ${antigas.every(motorEmDia) ? 'com o filtro de presença ' + (cfg.filtro ? 'desligado' : 'ligado') + ', diferente do que está no Cadastro' : 'com o motor antigo'}.` + (abertas.length < antigas.length ? ` ${abertas.length ? 'Só ' + abertas.length + ' estão' : 'Nenhuma está'} com o arquivo aberto: importe as fotos de novo para poder contar.` : '');
   $('btRecontarAntigas').hidden = !abertas.length || refazendoAgora > 0; $('btRecontarAntigas').disabled = ocupado;
   desenharCartoes();
 }
