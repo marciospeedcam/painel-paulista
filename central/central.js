@@ -9,7 +9,7 @@ import { interpretar, entender, fraseDaAcao } from './observacao.js';
 import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.14.4';
+const VERSAO = '0.14.5';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -2890,6 +2890,8 @@ function droneLido(r, L) {
   const t = [cams.join(', '), series.length ? 'série ' + series.join(', ') : ''].filter(Boolean).join(', ');
   return t ? ` (${esc(t)})` : '';
 }
+// O que mais importa em destaque, logo no alto: quanta gente e a que horas foi medido.
+const destaque = (publico, faixa, rotulo, ini, fim, extra = '') => `<div class="r-dest"><div><span>${rotulo}</span><b>${publico}</b><small>${faixa}</small></div><div><span>Horário da medição</span><b>${hora(ini)}${fim !== null && hora(fim) !== hora(ini) ? ' às ' + hora(fim) : ''}</b><small>${dia(ini)}${extra ? ' · ' + extra : ''}</small></div></div>`;
 // Relatório de uma rodada, completo (18 setores) ou parcial (com setores pendentes): os dois pilotos e os setores de cada um.
 function montarRelatorioRodada(r) {
   const ver = versaoDoRelatorio(r), e = ver.e, v = ver.v;
@@ -2908,16 +2910,15 @@ function montarRelatorioRodada(r) {
   const tr = porTrecho();
   const linhaSetor = m => {
     const v = r.calc ? r.calc.resumo.setores[m.setor] : null, st = planta ? planta.setores.find(x => x.id === m.setor) : null, tem = v && v.area_medida > 0;
-    return `<tr><td>${m.nome}</td><td>${st ? esc(st.trecho) : ''}</td><td class="q">${m.hora || '—'}${m.hora_fim ? ' a ' + m.hora_fim : ''}</td><td${tr ? '' : ' class="q"'}>${esc(m.arq) || '—'}</td><td class="n">${tem ? cem(v.central) : '—'}</td><td class="n">${tem ? cem(v.minimo) : '—'}</td><td class="n">${tem ? cem(v.maximo) : '—'}</td><td class="n">${tem ? dec(v.densidade, 2) : '—'}</td><td class="n">${tem ? pct(v.ocupacao) : '—'}</td><td class="n">${v ? pct(v.cobertura) : '—'}</td><td>${situacaoTxt[m.situacao]}${m.do_outro_piloto >= 0.02 ? `; ${Math.round(100 * m.do_outro_piloto)}% da área pela foto do outro piloto` : ''}${m.manual ? `; <b>contagem corrigida à mão</b> (automática: ${int(m.manual.auto)})` : ''}</td></tr>`;
+    return `<tr><td>${m.nome}</td><td>${st ? esc(st.trecho) : ''}</td><td class="q r-hor">${m.hora || '—'}${m.hora_fim ? ' a ' + m.hora_fim : ''}</td><td${tr ? '' : ' class="q"'}>${esc(m.arq) || '—'}</td><td class="n r-pub">${tem ? cem(v.central) : '—'}</td><td class="n">${tem ? cem(v.minimo) : '—'}</td><td class="n">${tem ? cem(v.maximo) : '—'}</td><td class="n">${tem ? dec(v.densidade, 2) : '—'}</td><td class="n">${tem ? pct(v.ocupacao) : '—'}</td><td class="n">${v ? pct(v.cobertura) : '—'}</td><td>${situacaoTxt[m.situacao]}${m.do_outro_piloto >= 0.02 ? `; ${Math.round(100 * m.do_outro_piloto)}% da área pela foto do outro piloto` : ''}${m.manual ? `; <b>contagem corrigida à mão</b> (automática: ${int(m.manual.auto)})` : ''}</td></tr>`;
   };
   const linhaTotal = (nome, meio, s, medidos, n) => `<tr><td>${nome}</td>${meio}<td class="n">${medidos} de ${n}</td><td class="n">${s ? cem(s.central) : '—'}</td><td class="n">${s ? cem(s.minimo) : '—'}</td><td class="n">${s ? cem(s.maximo) : '—'}</td><td class="n">${s ? pct(s.cobertura) : '—'}</td></tr>`;
-  $('relatorio').innerHTML = cabRelatorio(`Relatório ${r.completa ? 'completo' : 'parcial'} da rodada`, agora) + `
+  $('relatorio').innerHTML = cabRelatorio(`Relatório ${r.completa ? 'completo' : 'parcial'} da rodada`, agora) + destaque(t ? cem(t.central) : '—', t ? `pessoas · entre ${cem(t.minimo)} e ${cem(t.maximo)}` : 'ainda sem contagem', 'Público estimado' + (r.completa ? '' : ' (medição parcial)'), r.ini, r.fim, solo() ? 'piloto ' + esc(piloto(r.lados[0].id)) : '') + `
     <div class="r-sub"><b>${esc(r.titulo)}</b> · fotos das ${horaSeg(r.ini)} às ${horaSeg(r.fim)} · ${r.pub ? `publicada no link de resultados como rodada ${r.pub.n}, selo ${esc(vigente(r.pub).selo.slice(0, 16))}` + (vigente(r.pub) !== r.pub ? `; revisão ${vigente(r.pub).k} publicada às ${hora(vigente(r.pub).publicada_em)}` : '') : 'ainda não publicada'}</div>
     ${linhaVersao}
     ${r.completa ? '' : `<div class="r-nota"><b>Relatório parcial.</b> ${r.pendentes.length ? `${plural(r.pendentes.length, 'setor pendente', 'setores pendentes')}: ${esc(textoPendentes(r))}.` : 'Há fotos ainda sem contar.'} O total abaixo soma só o que foi medido.</div>`}
     <h3>Resumo da rodada</h3>
     <div class="r-resumo">
-      <div><b>${t ? cem(t.central) : '—'}</b>público estimado${solo() ? '' : ', soma dos dois pilotos'}</div>
       <div><b>${t ? cem(t.minimo) + ' a ' + cem(t.maximo) : '—'}</b>mínimo e máximo</div>
       ${solo() ? '' : r.lados.map(L => `<div><b>${L.sub ? cem(L.sub.central) : '—'}</b>${esc(piloto(L.id))} · ${L.nome}</div>`).join('')}
       <div><b>${r.medidos} de ${N_SETORES}</b>${tr ? 'setores medidos' : 'setores com foto contada'}</div>
@@ -2959,8 +2960,8 @@ function montarRelatorio() {
   const usadas = new Map();
   for (const f of fotos) if (!f.descartada) { const n = nomeDrone(chaveDrone(f)); usadas.set(n, (usadas.get(n) || 0) + 1); }
   const selo = f => f.d.sha256 ? f.d.sha256.slice(0, 12) : '—';
-  const comHora = rodadas.filter(r => r.ini !== null);
-  $('relatorio').innerHTML = cabRelatorio('Relatório geral da operação', agora) + notaMetodo() + `
+  const comHora = rodadas.filter(r => r.ini !== null), ultima = comHora.filter(r => r.calc).sort((a, b) => a.fim - b.fim).at(-1) || null;
+  $('relatorio').innerHTML = cabRelatorio('Relatório geral da operação', agora) + (ultima ? destaque(cem(ultima.calc.resumo.total.central), `pessoas · entre ${cem(ultima.calc.resumo.total.minimo)} e ${cem(ultima.calc.resumo.total.maximo)}`, 'Público na última medição' + (ultima.completa ? '' : ' (parcial)'), ultima.ini, ultima.fim, solo() ? 'piloto ' + esc(piloto(ultima.lados[0].id)) : '') : '') + notaMetodo() + `
     <h3>Resumo</h3>
     <div class="r-resumo">
       <div><b>${int(comHora.length)}</b>rodadas</div>
@@ -2982,7 +2983,7 @@ function montarRelatorio() {
     <h3>Público por rodada</h3>
     ${comHora.length ? `<table><tr><th>Rodada</th><th class="n">Público${solo() ? '' : ' (soma dos dois pilotos)'}</th><th class="n">Mínimo</th><th class="n">Máximo</th>${solo() ? '' : grupos().map(L => `<th class="n">${esc(piloto(L.id))} · ${L.curto}</th>`).join('')}<th class="n">${porTrecho() ? 'Setores medidos' : 'Setores com foto'}</th><th>Pendentes</th><th class="n">Área medida</th><th>Publicação</th></tr>${comHora.map(r => {
       const t = r.calc ? r.calc.resumo.total : null;
-      return `<tr><td>${esc(r.titulo)}</td><td class="n">${t ? cem(t.central) : '—'}</td><td class="n">${t ? cem(t.minimo) : '—'}</td><td class="n">${t ? cem(t.maximo) : '—'}</td>${solo() ? '' : r.lados.map(L => `<td class="n">${L.sub ? cem(L.sub.central) : '—'}<br><span class="nota">${L.medidos} de ${L.setores.length}</span></td>`).join('')}<td class="n">${r.medidos} de ${N_SETORES}</td><td>${r.pendentes.length ? esc(r.pendentes.map(id => nomePendente(r, id)).join(', ')) : 'nenhum'}</td><td class="n">${t ? pct(t.cobertura) : '—'}</td><td>${r.pub ? `rodada ${r.pub.n}${vigente(r.pub) !== r.pub ? `, revisão ${vigente(r.pub).k}` : ''}, selo ${esc(vigente(r.pub).selo.slice(0, 12))}` : t ? 'não publicada' : 'sem setor medido'}</td></tr>`;
+      return `<tr><td class="r-hor">${esc(r.titulo)}</td><td class="n r-pub">${t ? cem(t.central) : '—'}</td><td class="n">${t ? cem(t.minimo) : '—'}</td><td class="n">${t ? cem(t.maximo) : '—'}</td>${solo() ? '' : r.lados.map(L => `<td class="n">${L.sub ? cem(L.sub.central) : '—'}<br><span class="nota">${L.medidos} de ${L.setores.length}</span></td>`).join('')}<td class="n">${r.medidos} de ${N_SETORES}</td><td>${r.pendentes.length ? esc(r.pendentes.map(id => nomePendente(r, id)).join(', ')) : 'nenhum'}</td><td class="n">${t ? pct(t.cobertura) : '—'}</td><td>${r.pub ? `rodada ${r.pub.n}${vigente(r.pub) !== r.pub ? `, revisão ${vigente(r.pub).k}` : ''}, selo ${esc(vigente(r.pub).selo.slice(0, 12))}` : t ? 'não publicada' : 'sem setor medido'}</td></tr>`;
     }).join('')}</table>` : '<p>Nenhuma rodada com horário.</p>'}
     ${registro.rodadas.some(e => e.versoes.length || e.eventos.length) ? `<h3>Versões dos relatórios das rodadas, trocas de foto e reinícios</h3>
     <table><tr><th>Rodada</th><th>Quando</th><th>O que foi</th><th class="n">Público</th><th>Detalhe</th></tr>${registro.rodadas.flatMap(e => {

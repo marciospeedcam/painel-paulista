@@ -97,6 +97,7 @@ html.espera main>*:not(.demo),html.espera .estado,html.baixando main>*:not(.demo
 @media (max-width:820px){.duo{grid-template-columns:minmax(0,1fr)}}
 .heroi .rot{color:var(--tinta2);font-size:14px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
 .heroi .num{font-size:clamp(46px,9vw,68px);font-weight:700;line-height:1.05;letter-spacing:-.02em;margin:6px 0 2px}
+#rodada{max-width:calc(100vw - 48px);min-width:0}.heroi .dest{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:flex-end}.heroi .dest small{font-size:14px;font-weight:650;color:var(--tinta2)}.heroi .dhora{border-left:3px solid var(--acento);padding-left:18px}
 .heroi .faixa{font-size:14px;margin-top:8px}.heroi .delta{color:var(--tinta2);font-size:14px;margin-top:2px}
 .medidor{height:10px;border-radius:999px;background:color-mix(in srgb,var(--acento) 18%,var(--sup));overflow:hidden;margin:14px 0 5px}
 .medidor span{display:block;height:100%;border-radius:999px;background:var(--acento)}
@@ -148,7 +149,7 @@ html.geral #hist tr.atual{background:none}
   <div class="col">
   <section class="cartao heroi" aria-labelledby="hRot">
     <div class="rot"><span id="hRot">Público presente</span><span class="selo neutro" id="hSit"></span></div>
-    <div class="num" id="hNum">–</div>
+    <div class="dest"><div><div class="num" id="hNum">–</div><small>pessoas</small></div><div class="dhora"><div class="num" id="hHora">–</div><small id="hHoraTxt">horário da medição</small></div></div>
     <div class="delta" id="hDelta">&nbsp;</div>
     <div class="medidor" role="img" id="hMed" aria-label="Ocupação da avenida"><span id="hMedF" style="width:0"></span></div>
     <div class="sub" id="hOcup">&nbsp;</div>
@@ -741,6 +742,7 @@ function heroi(r) {
   $("hRot").textContent = "Público presente às " + HM(r.hora) + (Dd.simulado ? " (simulado)" : Dd.teste ? " (teste)" : "") + (t.cobertura < 0.95 ? " · só na parte medida da avenida" : "");
   $("hSit").textContent = r.situacao === "revisado" ? "Revisado" + (r.revisao ? " · revisão " + r.revisao.k + (r.original ? " (antes: " + C100(r.original.total.central) + ")" : "") : "") : "Preliminar";
   $("hNum").textContent = C100(t.central);
+  $("hHora").textContent = HM(r.hora); $("hHoraTxt").textContent = "horário da medição · " + r.hora.slice(8, 10) + "/" + r.hora.slice(5, 7);
   $("hFaixa").textContent = "Margem da estimativa: entre " + C100(t.min) + " e " + C100(t.max) + " pessoas.";
   const ant = anteriorDe(sel);
   if (ant && Math.abs(t.cobertura - ant.total.cobertura) > 0.05) $("hDelta").textContent = "Sem comparação com as " + HM(ant.hora) + ": a área medida foi diferente.";
