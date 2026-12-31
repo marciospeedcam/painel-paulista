@@ -45,6 +45,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .abas .in{max-width:1180px;margin:0 auto;padding:0 16px;display:flex;gap:4px;overflow-x:auto}
 .abas button{background:none;border:0;color:var(--faixa2);padding:10px 16px;font-size:15px;font-weight:650;border-radius:8px 8px 0 0;min-height:44px;white-space:nowrap}
 .abas button[aria-selected="true"]{background:var(--bg);color:var(--tinta)}
+@media (max-width:700px){.topo .dir{justify-items:start}.abas .in{gap:0;padding:0 10px}.abas button{padding:10px 11px}}
 .abas button:focus-visible{outline-color:#fff;outline-offset:-3px}
 </style>
 <header class="topo"><div class="in">
@@ -73,9 +74,9 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .importar{display:grid;gap:12px}
 .pil-cx{display:grid;gap:10px}.pil-cx[hidden]{display:none}.pil-cx.falta{border-color:var(--crit)}
 .pil-bts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.pil{display:grid;gap:2px;text-align:left;padding:12px 14px;min-height:60px;border:2px solid var(--eixo);border-radius:10px;background:var(--sup)}.pil b{font-size:18px}.pil span{font-size:12.5px;color:var(--tinta2);overflow-wrap:anywhere}
+.pil{display:grid;gap:2px;text-align:left;padding:12px 14px;min-height:60px;border:2px solid var(--eixo);border-radius:10px;background:var(--sup)}.pil b{font-size:18px}.pil .pil-mod{font-size:16px;font-weight:650;color:var(--tinta)}.pil span{font-size:12.5px;color:var(--tinta2);overflow-wrap:anywhere}
 .antes summary{cursor:pointer}.antes ul{list-style:none;margin:10px 0 2px;padding:0;display:grid;gap:8px}.antes li::before{content:"!";display:inline-block;width:20px;font-weight:700}.antes li.espera::before{content:"·"}.antes li.ok::before{content:"✓";color:var(--bom)}.antes li .bt{min-height:30px;padding:2px 10px;font-size:13px;margin-left:6px}
-.pil-cab{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;justify-content:space-between}.relogio{font-size:14px;font-weight:650;font-variant-numeric:tabular-nums}.relogio.tarde{border-left:4px solid var(--crit);padding-left:8px}.pil .falta-pub{color:var(--tinta)}.pil{align-content:start}
+.pil-cab{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;justify-content:space-between}.relogio{font-size:14px;font-weight:650;font-variant-numeric:tabular-nums}.relogio.tarde{border-left:4px solid var(--crit);padding-left:8px}.pil .falta-pub{color:var(--tinta);white-space:nowrap;font-size:13.5px;border-radius:6px;padding:1px 7px;background:color-mix(in srgb,var(--aten) 32%,var(--sup))}.pil{align-content:start}
 .pil:hover{background:var(--sup2)}.pil[aria-pressed="true"]{border-color:var(--acento);background:color-mix(in srgb,var(--acento) 14%,var(--sup))}.pil[aria-pressed="true"] b::after{content:" ✓";color:var(--acento)}
 .solte{border:2px dashed var(--eixo);border-radius:12px;padding:22px 16px;display:grid;gap:12px;justify-items:center;text-align:center;background:var(--sup2)}
 .solte.sobre{border-color:var(--acento);background:color-mix(in srgb,var(--acento) 10%,var(--sup))}
@@ -161,6 +162,11 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .setores{display:grid;grid-template-columns:repeat(auto-fill,minmax(126px,1fr));gap:6px}
 .st{border:1px solid var(--fio);border-radius:8px;padding:6px 6px 7px;text-align:center;background:var(--sup);min-height:68px;display:grid;align-content:center;gap:1px;font-variant-numeric:tabular-nums;width:100%}
 .st small{font-size:11.5px;color:var(--tinta2);font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.st b{font-size:17px;line-height:1.15}.st span{font-size:11.5px;color:var(--tinta2)}
+.quadro .setores{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}
+.quadro .st{padding:8px 6px 9px;min-height:78px}.quadro .st small{font-size:13px;color:var(--tinta)}.quadro .st b{font-size:25px;font-weight:700}.quadro .st span{font-size:12.5px}.quadro .st.falta b{font-size:18px;color:var(--crit)}
+@media (min-width:900px){.quadro .setores{grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}.quadro .st small{font-size:15px}.quadro .st b{font-size:30px}.quadro .st.falta b{font-size:21px}.quadro .st span{font-size:13px}}
+@media (max-width:420px){.quadro{padding:8px}}
+@media (prefers-color-scheme:dark){.quadro .st.falta b{color:#ff8a8a}}
 .st:hover{border-color:var(--eixo)}
 .st.ok{border-color:color-mix(in srgb,var(--bom) 55%,var(--fio));background:color-mix(in srgb,var(--bom) 10%,var(--sup))}
 .st.ok span::before{content:"✓ ";color:var(--bom);font-weight:700}
@@ -200,12 +206,14 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .foto{display:grid;grid-template-columns:76px minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--fio);border-radius:10px;padding:8px;background:var(--sup);text-align:left;width:100%}
 .foto:hover{background:var(--sup2)}.foto.sel{border-color:var(--acento);box-shadow:0 0 0 1px var(--acento)}
 .foto img,.foto .sem{width:76px;height:54px;border-radius:6px;object-fit:cover;background:var(--sup2);display:block}
-.foto .nome{font-weight:650;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
-.foto .inf{font-size:12.5px;color:var(--tinta2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.foto>span:nth-child(2){display:flex;flex-direction:column;gap:1px;min-width:0}.foto .nome{font-size:12px;color:var(--tinta2);overflow-wrap:anywhere;display:block}
+.foto .inf{order:-1;font-size:14px;font-weight:650;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 .duas .foto .inf{white-space:normal}
 .foto .alerta{font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 .foto .alerta::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--aten);margin-right:6px}
 .foto .num{text-align:right;font-variant-numeric:tabular-nums;min-width:64px}.foto .num b{font-size:20px;display:block;line-height:1.1}.foto .num small{font-size:11.5px;color:var(--tinta2)}
+.todas{display:grid;gap:8px;margin:12px 0;justify-items:start}.todas .corr{width:100%;margin:0}.todas-rol{overflow-x:auto}#todasTab{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:14px}#todasTab th,#todasTab td{padding:5px 8px 5px 0;text-align:left;border-bottom:1px solid var(--fio)}#todasTab .lnk{background:none;border:0;padding:4px 0;font:inherit;color:var(--acento);text-decoration:underline;cursor:pointer}#todasTab td:nth-child(n+4),#todasTab .bt{white-space:nowrap}#todasTab .bt{padding:4px 10px;min-height:34px}#todasTab tr.longe td:nth-child(4){font-weight:700;color:var(--manual)}#todasTab[hidden]{display:none}#todasTab .lnk{text-align:left}#todasTab td:first-child,#todasTab .lnk{overflow-wrap:anywhere}
+@media (max-width:600px){#todasTab:not([hidden]),#todasTab tbody{display:block}#todasTab tr{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.35fr) minmax(0,1.6fr) 94px;align-items:center;border-bottom:1px solid var(--fio);font-size:13px}#todasTab th,#todasTab td{border:0;padding:4px 4px 4px 0}#todasTab td:first-child{grid-column:1/-1;padding-bottom:0}#todasTab th:first-child{display:none}#todasTab th{font-size:11.5px}#todasTab .bt{padding:4px 7px}}
 .seg-fig{position:relative;border-radius:8px;overflow:hidden;background:#0b0d0f}.seg-fig[hidden],.seg-num[hidden],.seg-indo[hidden]{display:none}.seg-fig a{display:block}.seg-fig img{display:block;width:100%;max-height:62vh;object-fit:contain}
 .seg-indo{position:absolute;inset:0;display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;background:rgba(11,13,15,.6);color:#fff;font-weight:650}
 .seg-indo i{width:34px;height:34px;border-radius:50%;border:4px solid rgba(255,255,255,.35);border-top-color:#fff;animation:gira 1s linear infinite}@keyframes gira{to{transform:rotate(360deg)}}@media (prefers-reduced-motion:reduce){.seg-indo i{animation-duration:4s}}
@@ -227,6 +235,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .corr-form .linha,.corr-form .nota{grid-column:1/-1}.corr-form input,.corr-form select{width:100%}
 .obs{display:grid;gap:8px;margin-top:12px;justify-items:start}.obs .campo{width:100%}.palco canvas.marcando{cursor:crosshair;touch-action:manipulation}.obs[hidden]{display:none}.obs .nota:empty{display:none}
 .obs-res{margin:0;font-weight:650;font-size:14.5px;overflow-wrap:anywhere}.obs-res:empty{display:none}
+.ver-cx{margin-top:8px;gap:6px}.ver-cx .bt{min-height:36px;padding:4px 11px;font-size:13.5px}.det-lugar .linha{margin-top:10px}@media (max-width:600px){.ver-cx .nota{flex-basis:100%}}
 .lk{background:none;border:0;padding:4px 2px;color:var(--acento);text-decoration:underline}#obsJa{overflow-wrap:anywhere}
 .bt.ver[aria-pressed="true"]::before{content:"✓ "}.bt.ver[aria-pressed="false"]{color:var(--tinta2)}
 .rev{border:0;border-radius:14px;padding:16px;width:min(520px,calc(100vw - 16px));max-height:calc(100dvh - 16px);background:var(--sup);color:var(--tinta);overflow:auto}.rev::backdrop{background:rgba(0,0,0,.65)}
@@ -256,21 +265,18 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
       <span class="obs-res" id="loteTxt" role="status"></span>
       <div class="linha" id="loteBts" hidden></div>
     </div>
+    <div class="todas"><button class="bt" id="btTodas" type="button" hidden>Verificar todas no SkyeBrowse</button><span class="nota" id="todasUso" hidden></span>
+      <div class="corr" id="todasCx" hidden><b id="todasTit">Segunda opinião em várias fotos</b><div class="nota" id="todasTxt" role="status"></div><div class="todas-rol"><table id="todasTab"></table></div><div class="linha" id="todasBts"></div></div></div>
     <div class="lista" id="lista"><p class="vazio">As fotos aparecem aqui assim que você importar.</p></div>
   </section>
   <section class="cartao" aria-labelledby="tDet">
     <div class="det-cab">
       <div><h2 id="tDet">Foto selecionada</h2><p class="sub" id="detSub">Escolha uma foto na lista.</p></div>
       <div class="linha">
-        <button class="bt ver" id="btCalor" type="button" hidden aria-pressed="true">Mapa de calor</button>
-        <button class="bt ver" id="btPontos" type="button" hidden aria-pressed="true">Marcações</button>
-        <button class="bt ver" id="btGrade" type="button" hidden aria-pressed="true">Planta</button>
         <button class="bt forte" id="btAuto" type="button" hidden>Corrigir automaticamente</button>
         <button class="bt" id="btSegunda" type="button" hidden>Segunda opinião (SkyeBrowse)</button>
         <button class="bt" id="btCorrigirTopo" type="button" hidden>Corrigir contagem</button>
         <button class="bt forte" id="btContarSobra" type="button" hidden>Contar esta foto assim mesmo</button>
-        <button class="bt" id="btTrocar" type="button" hidden>Trocar a foto deste setor</button>
-        <button class="bt" id="btDescartar" type="button" hidden>Descartar esta foto</button>
       </div>
     </div>
     <p class="nota forte-nota auto-txt" id="autoTxt" role="status"></p>
@@ -280,14 +286,16 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
       <div class="seg-num" id="segNum" hidden></div>
       <div class="nota" id="segTxt" role="status"></div>
       <form class="linha" id="segForm" hidden novalidate><label class="campo"><span>Quantas pessoas o site mostrou?</span><input id="segValor" type="number" inputmode="numeric" min="0" max="500000" step="1" autocomplete="off"></label><button class="bt forte" type="submit">Usar este número</button></form>
-      <div class="linha" id="segBts"></div>
+      <div class="linha" id="segBts"></div><div class="nota" id="segUso"></div>
     </div>
     <div class="palco" id="palco" hidden><canvas id="tela"></canvas></div>
-    <p class="nota legenda" id="palcoLegenda" hidden></p>
-    <div class="campos">
-      <label class="campo" id="detPiloto" hidden><span>Piloto desta foto</span><select id="selPiloto"></select></label>
-      <label class="campo" id="detSetor" hidden><span id="detSetorTxt">Local da foto</span><select id="selSetor"></select></label>
+    <div class="linha ver-cx" id="verCx" hidden><span class="nota">Mostrar na foto:</span>
+      <button class="bt ver" id="btCalor" type="button" hidden aria-pressed="true">Mapa de calor</button>
+      <button class="bt ver" id="btPontos" type="button" hidden aria-pressed="true">Marcações</button>
+      <button class="bt ver" id="btGrade" type="button" hidden aria-pressed="true">Planta</button>
     </div>
+    <p class="nota legenda" id="palcoLegenda" hidden></p>
+    <ul class="listaAvisos" id="detAvisos"></ul>
     <div class="obs" id="detObsCx" hidden>
       <label class="campo"><span>O que está errado nesta imagem?</span><input id="detObs" type="text" maxlength="300" autocomplete="off" placeholder="são 12 pessoas · faltaram 5 · as da direita não são gente"></label>
       <div class="linha"><button class="bt" id="btFalar" type="button" hidden>Falar</button><button class="bt forte" id="btObs" type="button">Salvar e corrigir</button><button class="bt" id="btRevisar" type="button" hidden>Ver uma a uma: é gente?</button><button class="bt" id="btMarcar" type="button" hidden aria-pressed="false">Marcar o erro na foto</button></div>
@@ -307,7 +315,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
       <form class="corr-form" id="corrForm" hidden novalidate>
         <label class="campo" id="corrRegiaoCx" hidden><span>Onde está o erro</span><select id="corrRegiao"></select></label>
         <label class="campo"><span id="corrRotulo">Pessoas nesta foto</span><input id="corrValor" type="number" inputmode="numeric" min="0" max="500000" step="1" autocomplete="off"></label>
-        <label class="campo"><span>De onde veio o número</span><select id="corrOrigem"><option>SkyeBrowse</option><option>Contagem visual do operador</option><option>Outro programa ou método</option></select></label>
+        <label class="campo"><span>De onde veio o número</span><select id="corrOrigem"><option>Contagem visual do operador</option><option>SkyeBrowse</option><option>Outro programa ou método</option></select></label>
         <label class="campo"><span>Observação (opcional)</span><input id="corrObs" type="text" maxlength="120" autocomplete="off"></label>
         <div class="linha"><button class="bt forte" id="btCorrSalvar" type="submit">Salvar correção</button><button class="bt" id="btCorrCancelar" type="button">Cancelar</button><button class="bt" id="btRecorte" type="button" hidden>Baixar a foto só com este setor</button></div>
         <p class="nota" id="corrErro" role="alert"></p>
@@ -316,7 +324,16 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
       <details class="corr-hist" id="corrHist" hidden><summary>Histórico de correções desta foto</summary><table class="dados" id="corrHistTab"></table></details>
       <div class="linha"><button class="bt" id="btRecontar" type="button" hidden>Contar esta foto de novo</button><span class="nota" id="recontarTxt"></span></div>
     </div>
-    <ul class="listaAvisos" id="detAvisos"></ul>
+    <div class="det-lugar" id="detLugar" hidden>
+      <div class="campos">
+        <label class="campo" id="detPiloto" hidden><span>Piloto desta foto</span><select id="selPiloto"></select></label>
+        <label class="campo" id="detSetor" hidden><span id="detSetorTxt">Local da foto</span><select id="selSetor"></select></label>
+      </div>
+      <div class="linha">
+        <button class="bt" id="btTrocar" type="button" hidden>Trocar a foto deste setor</button>
+        <button class="bt" id="btDescartar" type="button" hidden>Descartar esta foto</button>
+      </div>
+    </div>
     <table class="dados" id="detDados"></table>
   </section>
 </div>
@@ -460,6 +477,13 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 #relatorio .r-resumo{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 18px;margin-top:8px}
 #relatorio .r-resumo b{display:block;font-size:20px}#relatorio .r-assina{display:grid;grid-template-columns:repeat(3,1fr);gap:28px;margin-top:46px}
 #relatorio .r-assina div{border-top:1px solid #111;padding-top:4px;font-size:11.5px;text-align:center}
+#relatorio .r-fotos{break-before:page}#relatorio.sem-fotos .r-fotos{display:none}
+#relatorio .r-grade{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 20px;margin-top:10px}
+#relatorio figure{margin:0;break-inside:avoid;min-width:0}#relatorio figcaption{margin:7px 0 4px;overflow-wrap:anywhere}#relatorio figure p{margin:4px 0}
+#relatorio .r-grade td,#relatorio .r-grade th{padding-top:3px;padding-bottom:3px}#relatorio .r-grade td:nth-child(2){width:46%}
+#relatorio .r-img{background:#eceff3;aspect-ratio:4/3;display:flex;align-items:center;justify-content:center;text-align:center;color:#444}#relatorio .r-img span{padding:0 18px}
+#relatorio .r-img img{width:100%;height:100%;object-fit:contain;display:block}
+@media screen and (max-width:760px){#relatorio .r-fotos{max-width:calc(100vw - 72px)}#relatorio .r-grade{grid-template-columns:1fr}}
 #relatorio .mono{font-family:ui-monospace,Consolas,monospace;font-size:11px}
 </style>
 <div id="relLista" class="aba">
@@ -470,13 +494,13 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
   </section>
   <section class="cartao" aria-labelledby="tRod">
     <h2 id="tRod">Relatório de cada rodada</h2>
-    <p class="sub">Um documento por rodada, com os dois pilotos, os setores de cada um, a hora de cada medição, os subtotais e o total. Sai como completo quando os 18 setores estão medidos, e como parcial, com a lista dos pendentes, quando falta algum. Dá para imprimir ou salvar em PDF.</p>
+    <p class="sub">Um documento por rodada, com os dois pilotos, os setores de cada um, a hora de cada medição, os subtotais, o total e as fotos com o setor de cada uma. Sai como completo quando os 18 setores estão medidos, e como parcial, com a lista dos pendentes, quando falta algum. Dá para imprimir ou salvar em PDF.</p>
     <div class="rolagem" id="relRodadas"><p class="vazio">Nenhuma rodada ainda.</p></div>
   </section>
   <section class="cartao" aria-labelledby="tGeral">
     <h2 id="tGeral">Relatório geral da operação</h2>
     <p class="sub">Junta tudo num documento só: pilotos e setores, equipe, aeronaves, todas as rodadas com o subtotal de cada piloto, os cartões baixados e a lista de fotos com a contagem de cada uma. Dá para imprimir ou salvar em PDF.</p>
-    <div class="linha" style="margin-top:12px"><button class="bt forte" id="btRelGeral" type="button">Abrir o relatório geral</button></div>
+    <div class="linha" style="margin-top:12px"><button class="bt forte" id="btRelGeral" type="button">Abrir o relatório geral</button><button class="bt" id="btGeralPdf" type="button">Exportar em PDF</button></div>
   </section>
   <section class="cartao perigo" aria-labelledby="tZera">
     <h2 id="tZera">Começar do zero</h2>
@@ -489,7 +513,8 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 <div id="relVisao" hidden>
   <div class="rel-acoes">
     <button class="bt" id="btRelVoltar" type="button">‹ Voltar</button>
-    <button class="bt forte" id="btRelImprimir" type="button">Imprimir ou salvar em PDF</button>
+    <button class="bt forte" id="btRelImprimir" type="button">Exportar em PDF ou imprimir</button>
+    <span class="linha" id="relFotosCx" hidden><label class="marca-cx" style="margin:0"><input type="checkbox" id="relComFotos" checked><span>Com as fotos</span></label><span class="nota" id="relFotosTxt" role="status"></span></span>
     <span class="rel-rodada" id="relRodadaAcoes" hidden>
       <button class="bt" id="btRelReabrir" type="button">Reabrir e editar a rodada</button>
       <button class="bt" id="btRelTroca" type="button" aria-expanded="false" aria-controls="relTrocaCx">Trocar uma foto</button>
@@ -502,6 +527,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
     <button class="bt forte" id="btRelTrocaEscolher" type="button">Escolher a foto nova</button>
     <span class="nota" id="relTrocaNota">Só este setor muda. As outras fotos e contagens da rodada ficam como estão, e o relatório seguinte sai como versão revisada.</span>
   </div>
+  <p class="nota rel-msg">Para salvar o PDF: na janela que abrir, em "Destino", escolha "Salvar como PDF" e toque em Salvar.</p>
   <p class="nota rel-msg" id="relMsg" role="status"></p>
   <div class="rel-versoes" id="relVersoes" hidden></div>
   <article id="relatorio"></article>

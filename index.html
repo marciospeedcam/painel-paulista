@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" class="espera">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -56,9 +56,9 @@ button,select{font:inherit;color:inherit}button:focus-visible,select:focus-visib
 
 <style>
 .demo{display:none;border:1px solid var(--aten);background:color-mix(in srgb,var(--aten) 14%,var(--sup));border-radius:10px;padding:10px 14px;font-size:14px;gap:10px;align-items:center}
-html.espera main>*:not(.demo),html.espera .estado{display:none!important}.demo.on{display:flex}.demo b{white-space:nowrap}
+html.espera main>*:not(.demo),html.espera .estado,html.baixando main>*:not(.demo):not(.filtro),html.baixando .filtro.rels{display:none!important}.demo.on{display:flex}.demo b{white-space:nowrap}
 </style>
-<div class="demo" id="demo" role="note"><b id="demoTit">Demonstração</b><span id="demoTxt">Os números desta página são simulados para mostrar o painel. Não são medição real.</span></div>
+<div class="demo on" id="demo" role="status"><b id="demoTit">Carregando</b><span id="demoTxt">Baixando a última medição.</span></div>
 
 <style>
 .filtro{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center}
@@ -83,7 +83,7 @@ html.espera main>*:not(.demo),html.espera .estado{display:none!important}.demo.o
     <button id="geral" type="button" aria-pressed="false">Relatório geral</button>
     <a class="bt" id="verPdf" target="_blank" rel="noopener" hidden>Visualizar relatório</a>
     <a class="bt" id="baixarPdf" hidden>Baixar PDF</a>
-    <button id="imprimir" type="button">Imprimir</button>
+    <button id="imprimir" type="button">Exportar em PDF</button>
   </span>
 </div>
 
@@ -246,14 +246,14 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
 .curva text{font-size:11.5px;fill:var(--tinta2);font-variant-numeric:tabular-nums}
 .curva .gr{stroke:var(--fio);stroke-width:1}.curva .bx{stroke:var(--eixo);stroke-width:1}
 .curva .ln{fill:none;stroke:var(--acento);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
-.curva .bd{fill:var(--acento);opacity:.12}.curva .pt{fill:var(--acento);stroke:var(--sup);stroke-width:2}
+.curva .bd{fill:var(--acento);opacity:.12}.curva .pt{fill:var(--acento);stroke:var(--sup);stroke-width:2}.curva .pt.parte{fill:var(--sup);stroke:var(--acento)}
 .curva .rf{stroke:var(--tinta2);stroke-width:1.5;stroke-dasharray:6 4}.curva .lac{fill:var(--tinta2);opacity:.1}
 .curva .cx{stroke:var(--tinta2);stroke-width:1}.curva .sel{fill:var(--sup);stroke:var(--acento);stroke-width:3}
 .curva text.fim{fill:var(--tinta);font-weight:650}
 </style>
 <section class="cartao curva" aria-labelledby="cTit">
   <h2 id="cTit">Público ao longo do evento</h2>
-  <p class="sub">Linha: estimativa central de cada rodada. Faixa clara: mínimo e máximo. Toque num ponto para ver aquela rodada.</p>
+  <p class="sub">Linha: estimativa central de cada rodada, uma linha por piloto. Faixa clara: mínimo e máximo. Ponto solto: rodada que mediu só parte da avenida. Toque num ponto para ver aquela rodada.</p>
   <div id="curva"></div>
 </section>
 
@@ -331,7 +331,7 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
   .cartao{break-inside:avoid;padding:10px 12px}.cartao.hist{break-inside:auto}.cartao.fotos:has(details[open]){break-inside:auto}
   section[aria-labelledby="sTit"],.cartao.alertas{break-inside:auto}.st .obs{font-size:10px}
   tr,li{break-inside:avoid}.heroi .num{font-size:40px;margin:2px 0}.medidor{margin:8px 0 4px}.heroi dl{margin-top:6px;font-size:11px}.alertas li{padding:6px 8px}.h2,h2{font-size:13px}.sub{font-size:11px}.notas,.rev{font-size:11px}
-  .duo{display:flex!important;flex-direction:column;align-items:stretch;gap:8px}.duo>.col{order:-1;gap:8px}.so-tela{display:none!important}
+  html.geral .duo{display:none!important}.duo{display:flex!important;flex-direction:column;align-items:stretch;gap:8px}.duo>.col{order:-1;gap:8px}.so-tela{display:none!important}
   .cheio ol{grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 18px;margin-top:6px}.cf{padding:3px 0;gap:1px 8px;grid-template-columns:20px minmax(0,1fr) auto}.cf .pos{width:20px;height:20px;font-size:11px}.cf .nome{font-size:12px}.cf .pc{font-size:14px}.cf .ruas,.cf .inf{font-size:10.5px;gap:2px 8px}.cf .tr{height:6px}.cheio .nt{margin-top:6px;font-size:10.5px}.cheio .quando{display:inline;font-size:12px}.cheio .quando::after{content:": "}.cheio .semm{margin-top:4px;padding:3px 8px;font-size:10px}.cheio .semm b{display:inline}.cheio .semm b::before{content:" "}.cheio .resumo{margin-top:3px}.cheio .nt{margin-top:2px}.heroi .faixa{font-size:12px;margin-top:2px}
   .pils{margin:6px 0 4px;gap:6px}.pils li{padding:5px 8px;font-size:10.5px}
   .alertas ul{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 10px;margin-top:6px}
@@ -351,7 +351,7 @@ const N = x => nf.format(Math.round(x));
 const C100 = x => nf.format(x >= 10000 ? Math.round(x / 100) * 100 : x >= 1000 ? Math.round(x / 10) * 10 : Math.round(x));
 const C10 = x => nf.format(x >= 1000 ? Math.round(x / 10) * 10 : Math.round(x));
 const P = x => Math.round(x * 100) + "%";
-const PS = x => Math.floor(x * 100 + 1e-6) + "%";     // ocupação de setor: 99,7% não vira 100%, porque 100% fecha o acesso
+const PS = x => x > 0 && x < 0.01 ? "<1%" : Math.floor(x * 100 + 1e-6) + "%";     // ocupação de setor: 99,7% não vira 100%, porque 100% fecha o acesso; com gente, nunca "0%"
 const D1 = x => x.toFixed(1).replace(".", ",");
 const HM = iso => iso.slice(11, 13) + "h" + iso.slice(14, 16);
 const T = iso => new Date(iso).getTime();
@@ -435,7 +435,8 @@ async function carregar() {
   } catch (e) {
     if (eu < aceito) return;
     $("estado").classList.add("falha");
-    $("estadoTxt").textContent = Dd ? "Sem conexão. Mostrando a última leitura." : "Não consegui ler os dados (dados.json).";
+    $("estadoTxt").textContent = Dd ? "Sem conexão. Mostrando a última leitura." : "Sem conexão.";
+    if (!Dd) semMedicaoNaTela("Sem conexão", "Não consegui baixar a medição. Tento de novo sozinho a cada 30 segundos.");
   }
 }
 
@@ -455,14 +456,19 @@ function preparar() {
   $("titulo").textContent = op.titulo || "Análise de público em tempo real";
   $("evento").textContent = op.evento || Dd.evento;
   document.title = (op.titulo || "Análise de público em tempo real") + (op.empresa ? " · " + op.empresa : "");
-  $("demo").classList.toggle("on", !!(Dd.simulado || Dd.teste));
-  $("demoTit").textContent = Dd.simulado ? "Demonstração" : "Teste";
-  $("demoTxt").textContent = Dd.simulado ? "Os números desta página são simulados para mostrar o painel. Não são medição real." : "Rodadas de teste da operação. Não são a medição oficial do evento.";
+  avisoDeTeste();
   $("nFaixa").textContent = String(Dd.config.faixa).replace(".", ",");
   const s = $("rodada"); s.textContent = "";
   for (let i = Dd.rodadas.length - 1; i >= 0; i--) {
     const o = H("option", null, "Rodada " + Dd.rodadas[i].n + (Dd.rodadas[i].piloto ? " · " + Dd.rodadas[i].piloto : "") + " · " + HM(Dd.rodadas[i].hora), s); o.value = i;
   }
+}
+// Antes da primeira medição aparecer, um aviso no lugar dos quadros vazios: quadro vazio parece avenida vazia.
+function semMedicaoNaTela(tit, txt) { $("demo").classList.add("on"); $("demoTit").textContent = tit; $("demoTxt").textContent = txt; }
+function avisoDeTeste() {
+  $("demo").classList.toggle("on", !!(Dd.simulado || Dd.teste));
+  $("demoTit").textContent = Dd.simulado ? "Demonstração" : "Teste";
+  $("demoTxt").textContent = Dd.simulado ? "Os números desta página são simulados para mostrar o painel. Não são medição real." : "Rodadas de teste da operação. Não são a medição oficial do evento.";
 }
 
 function info(c, r) {                       // resumo de um quadrante numa rodada
@@ -533,10 +539,12 @@ function desenhar() {
   $("rodada").value = sel; $("ant").disabled = sel === 0; $("seg").disabled = ult; $("recente").hidden = ult;
   if (!r.dens) {                                        // o detalhe desta rodada ainda não foi baixado
     $("estadoTxt").textContent = "Baixando a rodada " + r.n;
+    if (!naTela) { document.documentElement.classList.add("baixando"); semMedicaoNaTela("Carregando", "Baixando a medição das " + HM(r.hora) + "."); }
     completar(r).then(() => { estadoNormal(); if (Dd.rodadas[sel] === r) desenhar(); })
-      .catch(() => { $("estado").classList.add("falha"); $("estadoTxt").textContent = "Não consegui baixar a rodada " + r.n + ". Tento de novo em instantes."; });
+      .catch(() => { $("estado").classList.add("falha"); $("estadoTxt").textContent = "Não consegui baixar a rodada " + r.n + ". Tento de novo em instantes."; if (!naTela) semMedicaoNaTela("Sem a medição", "Não consegui baixar a medição das " + HM(r.hora) + ". Tento de novo sozinho a cada 30 segundos."); });
     return;
   }
+  if (document.documentElement.classList.contains("baixando")) { document.documentElement.classList.remove("baixando"); avisoDeTeste(); }
   $("prox").textContent = ult ? textoProxima() : "Você está vendo uma rodada anterior.";
   const emp = ((Dd.operacao || {}).empresa || "relatorio").replace(/\s+/g, "-");
   const noClaude = self !== top;                       // dentro do Claude não há impressão nem download
@@ -575,8 +583,8 @@ function resumoGeral() {
   const g = $("gNum"); g.textContent = "";
   const bloco = (num, txt) => { const d = H("div", null, null, g); H("b", null, num, d); H("span", null, txt, d); };
   bloco(C100(pico.total.central), "pico de público, às " + HM(pico.hora) + " (entre " + C100(pico.total.min) + " e " + C100(pico.total.max) + ")");
-  bloco(P(pico.total.central / lotTotal), "da lotação dos 18 setores no pico");
-  bloco(C100(ult.total.central), "na última medição, às " + HM(ult.hora));
+  bloco(PS(pico.total.central / lotTotal), "da lotação dos 18 setores no pico");
+  bloco(C100(ult.total.central), "na última medição, às " + HM(ult.hora) + (soParte(ult) ? ", só na parte medida da avenida" : ""));
   bloco(String(R.length), "rodadas publicadas");
   if (R.every(r => typeof r.pendentes === "number")) { const c = R.filter(r => !r.pendentes).length; bloco(c + " de " + R.length, c === 1 ? "rodada completa, com os 18 setores" : "rodadas completas, com os 18 setores"); }
   bloco(String(crit.length), crit.length === 1 ? "rodada com alerta crítico" : "rodadas com alerta crítico");
@@ -603,7 +611,7 @@ function relogioDaMedicao() {                          // há quanto tempo é a 
   if (!r) return;
   if (ult && !geral && self === top) $("prox").textContent = textoProxima();
   const h = +r.hora.slice(11, 13), limite = h >= 22 || h < 1 ? 30 : 50, m0 = minutosDesde(r.hora), m = m0 > -6 ? Math.max(0, m0) : m0, vale = !Dd.simulado && ult && m >= 0;
-  $("cfTempo") && ($("cfTempo").textContent = vale ? (m < 1 ? ", agora há pouco" : ", há " + m + (m === 1 ? " minuto" : " minutos")) : "");
+  $("cfTempo") && ($("cfTempo").textContent = vale ? (m < 1 ? ", agora há pouco" : ", há " + (m >= 60 ? Math.floor(m / 60) + "h" + D2(m % 60) : m + (m === 1 ? " minuto" : " minutos"))) : "");
   if (ult) $("cfTit").textContent = vale && m > limite ? "Onde estava mais cheio às " + HM(r.hora) : "Onde está mais cheio agora";   // medição velha não é "agora"
   $("cfVelha").hidden = !(vale && m > limite);
   $("cfVelha").textContent = "Esta medição tem mais de " + limite + " minutos. A avenida pode ter mudado: confira no local antes de decidir.";
@@ -629,7 +637,7 @@ function cheios(r) {
   if (oAten.length) chip("aten", "Acima de 75% em medição de até 30 minutos antes: " + listaSetores(oAten));
   if (!nCrit && !nAten && lista.length) chip("neutro", "Nesta medição, " + (sem.length ? "nenhum dos " + lista.length + " setores medidos passa de 75%" : "nenhum setor acima de 75%"));
   if (semLer.length) chip("neutro", (semLer.some(u => falhou.has(u.selo)) ? "Não consegui conferir com a medição das " : "Conferindo com a medição das ") + semLer.map(u => HM(u.hora)).join(", "));
-  for (const x of sem) if (x.v[6]) chip("crit", nomeCurto(x.id) + ": " + x.v[6] + (x.v[6] === 1 ? " pedaço" : " pedaços") + " de 10 m × 10 m com 4 ou mais pessoas por m², medido só em " + P(x.cob));
+  for (const x of sem) if (x.v[6]) chip("crit", nomeCurto(x.id) + ": " + x.v[6] + (x.v[6] === 1 ? " pedaço" : " pedaços") + " de 10 m × 10 m com 4 ou mais pessoas por m², medido só em " + PS(x.cob));
   lista.forEach((x, k) => { x.pos = k + 1; });          // setor com medição anterior mais alta nunca fica escondido em "Ver os outros"
   const noAlto = x => x.pos <= TOPO || !!x.outra;
   for (const [ol, xs] of [[$("cfLista"), lista.filter(noAlto)], [$("cfResto"), lista.filter(x => !noAlto(x))]]) {
@@ -640,12 +648,14 @@ function cheios(r) {
   $("cfSem").hidden = !sem.length;
   if (sem.length) {
     const nada = sem.filter(x => x.cob < 0.05), pouco = sem.filter(x => x.cob >= 0.05);
-    $("cfSem").textContent = [nada.length ? "Sem medição nesta rodada: " + listaSetores(nada.map(x => x.id)) + "." : "", pouco.length ? "Medidos só num pedaço, sem conclusão para o setor: " + pouco.map(x => nomeCurto(x.id) + " (" + P(x.cob) + " da área)").join(", ") + "." : ""].filter(Boolean).join(" ") + (sem.length === 1 ? " Isso não quer dizer que está vazio." : " Isso não quer dizer que estão vazios.");
-    for (const x of sem) {                              // só quem estava acima de 75%: uma linha por setor
+    $("cfSem").textContent = [nada.length ? "Sem medição nesta rodada: " + listaSetores(nada.map(x => x.id)) + "." : "", pouco.length ? "Medidos só num pedaço, sem conclusão para o setor: " + pouco.map(x => nomeCurto(x.id) + " (" + PS(x.cob) + " da área)").join(", ") + "." : ""].filter(Boolean).join(" ") + (sem.length === 1 ? " Isso não quer dizer que está vazio." : " Isso não quer dizer que estão vazios.");
+    const antes = new Map();                            // só quem estava acima de 75%, uma linha por medição anterior, da mais nova para a mais velha
+    for (const x of sem) {
       const u = ultimaMedicao(x.id, r); if (!u) continue;
       const niv = u.setores[x.id - 1][8], o = outraMedicao(x.id, r, niv);
-      if (o || NIVEL[niv]) H("b", null, nomeCurto(x.id) + ": " + [u, o].filter(Boolean).map(y => frasePassada(x.id, y).replace("Às", "às")).join("; ") + ".", $("cfSem"));
+      if (o || NIVEL[niv]) for (const y of [u, o]) if (y) { const v = y.setores[x.id - 1]; antes.set(y, (antes.get(y) || []).concat(nomeCurto(x.id) + ", " + PS(v[4]) + (v[5] < 0.9 ? " na parte medida" : ""))); }
     }
+    for (const [y, xs] of [...antes].sort((a, b) => T(b[0].hora) - T(a[0].hora))) H("b", null, "Às " + HM(y.hora) + ", " + (y.piloto ? y.piloto + " mediu" : "a medição deu") + ": " + xs.join(" · ") + ".", $("cfSem"));
   }
   $("cfNota").textContent = "A porcentagem é da lotação do setor na planta do evento (4 pessoas por m²); o traço na barra marca 75%. Pela planta, quando o setor chega à lotação o acesso fecha e a via vira saída de emergência. Os números são estimativas, com a margem do método."; H("span", "so-tela", " Toque num setor para ver onde ele fica no mapa.", $("cfNota"));
   relogioDaMedicao();
@@ -720,7 +730,7 @@ function linhaCheio(ol, x, pos, r, ant, m) {
 function destacar(id) {                                // mostra no mapa de calor onde fica o setor
   destaque = destaque === id ? null : id;
   for (const e of document.querySelectorAll(".cf")) e.setAttribute("aria-pressed", +e.dataset.setor === destaque);
-  mapa(Dd.rodadas[sel]);
+  mapa(naTela);
   if (destaque) document.querySelector(".cartao.mapa").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth", block: "start" });
 }
 for (const id of ["cfLista", "cfResto"]) $(id).addEventListener("click", e => { const b = e.target.closest(".cf"); if (b) destacar(+b.dataset.setor); });
@@ -754,8 +764,8 @@ function heroi(r) {
   let a = D1(t.cobertura * 100) + "% da área";
   if (t.sem_medicao) a += ". " + t.sem_medicao + (t.sem_medicao === 1 ? " pedaço" : " pedaços") + " de 10 m × 10 m sem medição: " + r.motivos.join("; ") + ".";
   $("hArea").textContent = a;
-  const serie = n => { const a = ((Dd.operacao || {}).aeronaves || []).find(x => x.apelido === n); return a && a.serie ? ", série " + a.serie : ""; };
-  $("hAero").textContent = (r.aeronaves || []).map(x => { const pil = x.piloto || (T2 ? "" : pilotoDoLado(/MASP/.test(x.faixa) ? "MASP" : "Al. Santos", r)); return x.nome + (pil ? ", piloto " + pil : "") + " (" + (T2 ? x.faixa.split(",")[0].toLowerCase() : x.faixa) + serie(x.nome) + "), " + x.fotos + " fotos, câmera " + x.camera; }).join(" · ") || "–";
+  const serie = (n, daRodada) => { const a = ((Dd.operacao || {}).aeronaves || []).find(x => x.apelido === n), s = daRodada || (a && a.serie); return s ? ", série " + s : ""; };          // a série lida nas fotos da rodada vale mais que a do cadastro, que pode ter mudado depois
+  $("hAero").textContent = (r.aeronaves || []).map(x => { const pil = x.piloto || (T2 ? "" : pilotoDoLado(/MASP/.test(x.faixa) ? "MASP" : "Al. Santos", r)); return x.nome + (pil ? ", piloto " + pil : "") + " (" + (T2 ? x.faixa.split(",")[0].toLowerCase() : x.faixa) + serie(x.nome, x.serie) + "), " + x.fotos + " fotos, câmera " + x.camera; }).join(" · ") || "–";
 }
 
 function alertas(r) {
@@ -906,6 +916,7 @@ function tabelaQuadrantes(r) {
   }
 }
 
+const soParte = r => r.total.cobertura < 0.95;
 function curva() {
   const cx = $("curva"), R = Dd.rodadas, W = impr ? 700 : Math.max(280, cx.clientWidth), Ht = impr ? 215 : (W < 520 ? 230 : 280);
   const mg = { e: 58, d: 18, t: 22, b: 28 }, pw = W - mg.e - mg.d, ph = Ht - mg.t - mg.b;
@@ -932,8 +943,8 @@ function curva() {
   }
   S("line", { x1: mg.e, x2: W - mg.d, y1: Y(lotTotal), y2: Y(lotTotal), class: "rf" }, sv);
   S("text", { x: W - mg.d, y: Y(lotTotal) - 6, "text-anchor": "end" }, sv).textContent = "Lotação dos 18 setores: " + N(lotTotal);
-  const trechos = [];                                   // uma linha por piloto; a lacuna corta a linha
-  for (const pil of new Set(R.map(r => r.pil ?? -1))) R.filter(r => (r.pil ?? -1) === pil).forEach((r, i, X) => { if (!i || lacunaEntre(X[i - 1].hora, r.hora)) trechos.push([]); trechos[trechos.length - 1].push(r); });
+  const trechos = [];                                   // uma linha por piloto; a lacuna corta a linha, e a rodada que mediu outra área também: menos avenida medida não é queda de público
+  for (const pil of new Set(R.map(r => r.pil ?? -1))) R.filter(r => (r.pil ?? -1) === pil).forEach((r, i, X) => { if (!i || lacunaEntre(X[i - 1].hora, r.hora) || Math.abs(r.total.cobertura - X[i - 1].total.cobertura) > 0.05) trechos.push([]); trechos[trechos.length - 1].push(r); });
   for (const tr of trechos) {
     if (tr.length > 1) {
       const sup = tr.map(r => X(T(r.hora)) + "," + Y(r.total.max)), inf = tr.slice().reverse().map(r => X(T(r.hora)) + "," + Y(r.total.min));
@@ -943,12 +954,12 @@ function curva() {
   }
   const cxl = S("line", { y1: mg.t, y2: mg.t + ph, class: "cx", visibility: "hidden" }, sv);
   const rp = W < 520 ? 2.6 : 4;
-  R.forEach((r, i) => S("circle", { cx: X(T(r.hora)), cy: Y(r.total.central), r: i === sel ? rp + 2 : rp, class: i === sel ? "sel" : "pt", "stroke-width": i === sel ? 3 : (W < 520 ? 1 : 2) }, sv));
+  R.forEach((r, i) => S("circle", { cx: X(T(r.hora)), cy: Y(r.total.central), r: i === sel ? rp + 2 : rp, class: i === sel ? "sel" : soParte(r) ? "pt parte" : "pt", "stroke-width": i === sel ? 3 : (W < 520 ? 1 : 2) }, sv));
   const u = R[R.length - 1], ux = X(T(u.hora));
-  S("text", { x: ux, y: Y(u.total.max) - 8, "text-anchor": ux > W - 70 ? "end" : "middle", class: "fim" }, sv).textContent = C100(u.total.central);
+  S("text", { x: ux, y: Y(u.total.max) - 8, "text-anchor": ux > W - 90 ? "end" : "middle", class: "fim" }, sv).textContent = C100(u.total.central) + (soParte(u) ? " (parte medida)" : "");
   const perto = ev => { const b = sv.getBoundingClientRect(), x = (ev.clientX - b.left) / b.width * W; let m = 0, dm = 1e9; R.forEach((r, i) => { const d = Math.abs(X(T(r.hora)) - x); if (d < dm) { dm = d; m = i; } }); return m; };
   const passa = ev => { const i = perto(ev), r = R[i]; cxl.setAttribute("x1", X(T(r.hora))); cxl.setAttribute("x2", X(T(r.hora))); cxl.setAttribute("visibility", "visible");
-    mostrar(ev, [C100(r.total.central) + " pessoas", "entre " + C100(r.total.min) + " e " + C100(r.total.max), "Rodada " + r.n + (r.piloto ? " · " + r.piloto : "") + " · " + HM(r.hora)]); };
+    mostrar(ev, [C100(r.total.central) + " pessoas" + (soParte(r) ? " na parte medida" : ""), "entre " + C100(r.total.min) + " e " + C100(r.total.max), "Rodada " + r.n + (r.piloto ? " · " + r.piloto : "") + " · " + HM(r.hora)]); };
   sv.addEventListener("pointermove", passa);
   sv.addEventListener("pointerleave", () => { cxl.setAttribute("visibility", "hidden"); esconder(); });
   sv.addEventListener("click", ev => ir(perto(ev)));
@@ -1011,7 +1022,7 @@ function doCadastro(r) {
   const pil = x => x.piloto || ((x.trechos || [])[0] || {}).piloto || "";
   return Object.assign({}, op, {
     equipe: (op.equipe || []).filter(p => p.nome && !/piloto/i.test(p.funcao)).concat(rs.map(x => ({ funcao: geral ? "Piloto" : "Piloto desta rodada", nome: pil(x) }))),
-    aeronaves: rs.flatMap(x => (x.aeronaves || []).map(v => { const c = (op.aeronaves || []).find(a => a.apelido === v.nome) || {}, q = v.piloto || pil(x); return { apelido: v.nome, modelo: c.modelo, serie: c.serie, funcao: "avenida inteira" + (q ? ", piloto " + q : "") }; }))
+    aeronaves: rs.flatMap(x => (x.aeronaves || []).map(v => { const c = (op.aeronaves || []).find(a => a.apelido === v.nome) || {}, q = v.piloto || pil(x); return { apelido: v.nome, modelo: v.modelo || c.modelo, serie: v.serie || c.serie, funcao: "avenida inteira" + (q ? ", piloto " + q : "") }; }))
   });
 }
 const DMA = iso => iso.slice(8, 10) + "/" + iso.slice(5, 7) + "/" + iso.slice(0, 4);
@@ -1021,11 +1032,17 @@ addEventListener("beforeprint", () => {
   $("impLinha").textContent = geral
     ? "Relatório geral · rodadas 1 a " + Dd.rodadas.length + " · " + DMA(Dd.rodadas[0].hora) + " a " + DMA(Dd.rodadas[Dd.rodadas.length - 1].hora) + " · emitido em " + emis
     : "Boletim da rodada " + r.n + " · medição das " + HM(r.hora) + " de " + DMA(r.hora) + " · emitido em " + emis;
+  $("cfTit").textContent = "Onde estava mais cheio às " + HM(r.hora); $("cfTempo").textContent = "";          // no papel não existe "agora" nem "há 5 minutos"
   mapa(r); curva();
 });
-addEventListener("afterprint", () => { if (!Dd || !Dd.rodadas[sel].dens) return; impr = false; mapa(Dd.rodadas[sel]); curva(); });
+addEventListener("afterprint", () => { if (!Dd || !Dd.rodadas[sel].dens) return; impr = false; mapa(Dd.rodadas[sel]); curva(); relogioDaMedicao(); });
 const foraDoClaude = () => { if (self === top) return true; $("prox").textContent = "Para imprimir ou abrir o PDF, use o painel pelo link direto, fora do Claude."; return false; };
-$("imprimir").onclick = () => { if (foraDoClaude()) window.print(); };
+$("imprimir").onclick = () => {                         // a janela do navegador salva em PDF, já com o nome do arquivo
+  if (!foraDoClaude()) return;
+  const t = document.title, r = Dd && Dd.rodadas ? Dd.rodadas[sel] : null;
+  document.title = "Relatorio " + (geral || !r ? "geral" : "rodada " + String(r.n).padStart(2, "0") + " " + HM(r.hora));
+  try { window.print(); } finally { setTimeout(() => { document.title = t; }, 1500); }
+};
 for (const id of ["verPdf", "baixarPdf"]) $(id).addEventListener("click", e => { if (!foraDoClaude()) e.preventDefault(); });
 
 let larg = 0;

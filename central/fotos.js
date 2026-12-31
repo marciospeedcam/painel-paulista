@@ -135,6 +135,8 @@ export async function lerFoto(arquivo) {
     const base = lerTabela(dv, 0, dv.getUint32(4, le), le);
     const det = base[0x8769] ? lerTabela(dv, 0, base[0x8769], le) : {};
     const gps = base[0x8825] ? lerTabela(dv, 0, base[0x8825], le) : {};
+    // foto gravada deitada com a ordem de girar (câmera em retrato): o navegador já abre girada, e a largura e a altura têm de ser as dela
+    if (base[0x0112] >= 5 && base[0x0112] <= 8) [f.largura, f.altura] = [r.altura, r.largura];
     f.fabricante = String(base[0x010F] || '');
     f.modelo = String(base[0x0110] || '');
     f.serie_camera = String(det[0xA431] || '');
@@ -196,6 +198,7 @@ export async function lerFoto(arquivo) {
   } else {
     if (!(f.serie_aeronave || f.serie_camera)) f.avisos.push('sem número de série');
     if (f.latitude === null) f.avisos.push('sem GPS');
+    if (f.altura > f.largura && f.camera_inclinacao !== null) f.avisos.push('foto em pé: a câmera estava em retrato. Volte para a foto deitada e confira a planta sobre esta foto');
     if (!f.fuso) f.avisos.push('sem fuso horário gravado: conferir o relógio do drone');
     if (f.camera_inclinacao !== null && f.camera_inclinacao > -85) f.avisos.push(`câmera não estava apontada para baixo (${Math.round(f.camera_inclinacao)} graus)`);
     if (f.exposicao_s && f.exposicao_s > 1 / 60) f.avisos.push(`exposição lenta (1/${Math.round(1 / f.exposicao_s)} s): risco de borrão`);

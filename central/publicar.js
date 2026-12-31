@@ -24,10 +24,10 @@ async function pedir(caminho, opcoes) {
 export async function testar() {
   if (!temChave()) return { ok: false, texto: 'Falta a chave de acesso.' };
   let r;
-  try { r = await pedir(''); } catch { return { ok: false, texto: 'Sem internet, ou o GitHub não respondeu.' }; }
+  try { r = await pedir(''); } catch { return { ok: false, passageiro: true, texto: 'Sem internet, ou o GitHub não respondeu.' }; }
   if (r.status === 401) return { ok: false, texto: 'O GitHub não aceitou a chave. Confira se copiou inteira ou se ela venceu.' };
   if (r.status === 403 || r.status === 404) return { ok: false, texto: 'A chave não tem acesso a este repositório.' };
-  if (!r.ok) return { ok: false, texto: 'O GitHub respondeu com erro ' + r.status + '.' };
+  if (!r.ok) return { ok: false, passageiro: true, texto: 'O GitHub respondeu com erro ' + r.status + '.' };
   const j = await r.json();
   if (!(j.permissions && j.permissions.push)) return { ok: false, texto: 'A chave só consegue ler. Ela precisa da permissão de escrever em "Contents".' };
   return { ok: true, texto: 'Ligada: a chave foi aceita. A primeira publicação confirma que ela consegue gravar.' };
@@ -70,13 +70,23 @@ function deBase64(b64) {
 }
 
 // Lê um arquivo JSON direto do repositório (sem esperar o site atualizar). Devolve { ok, existe, json, texto }.
-export async function lerJson(arquivo) {
+// paraGravar: lê primeiro em que ponto o repositório está e lê o arquivo exatamente desse ponto (topo). Quem grava por cima devolve o
+// mesmo topo: se outra publicação entrou no meio, o GitHub recusa, em vez de a rodada dela sumir do índice.
+export async function lerJson(arquivo, paraGravar = false) {
   try {
-    const r = await pedir('/contents/' + arquivo + '?ref=' + RAMO);
-    if (r.status === 404) return { ok: true, existe: false, json: null };
+    let topo = '';
+    if (paraGravar) {
+      const ref = await pedir('/git/ref/heads/' + RAMO);
+      if (ref.status === 401) return { ok: false, texto: 'O GitHub não aceitou a chave. Ela pode ter vencido.' };
+      if (ref.status === 403 || ref.status === 404) return { ok: false, texto: 'A chave não tem acesso a este repositório.' };
+      if (!ref.ok) return { ok: false, texto: 'O GitHub respondeu com erro ' + ref.status + '.' };
+      topo = (await ref.json()).object.sha;
+    }
+    const r = await pedir('/contents/' + arquivo + '?ref=' + (topo || RAMO));
+    if (r.status === 404) return { ok: true, existe: false, json: null, topo };
     if (!r.ok) return { ok: false, texto: 'Não consegui ler o que já está publicado (erro ' + r.status + ').' };
     const j = await r.json();
-    return { ok: true, existe: true, json: JSON.parse(deBase64(j.content)) };
+    return { ok: true, existe: true, json: JSON.parse(deBase64(j.content)), topo };
   } catch {
     return { ok: false, texto: 'Sem internet, ou o GitHub não respondeu.' };
   }
@@ -84,33 +94,26 @@ export async function lerJson(arquivo) {
 
 // Grava vários arquivos de uma vez só (um envio, uma atualização do site).
 // lista: [{ caminho, texto }] para gravar ou [{ caminho, apagar: true }] para tirar. Devolve { ok, texto }.
-export async function gravarArquivos(lista, mensagem) {
+// topo: o ponto do repositório em que o índice foi lido (lerJson com paraGravar).
+export async function gravarArquivos(lista, mensagem, topo) {
   const json = async (caminho, corpo, metodo) => {
     const r = await pedir(caminho, corpo ? { method: metodo || 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) } : undefined);
     return { r, j: r.ok ? await r.json() : null };
   };
   try {
-    for (let tentativa = 0; tentativa < 1; tentativa++) {
-      const ref = await json('/git/ref/heads/' + RAMO);
-      if (ref.r.status === 401) return { ok: false, texto: 'O GitHub não aceitou a chave. Ela pode ter vencido.' };
-      if (ref.r.status === 403 || ref.r.status === 404) return { ok: false, texto: 'A chave não tem acesso a este repositório.' };
-      if (!ref.r.ok) return { ok: false, texto: 'O GitHub respondeu com erro ' + ref.r.status + '.' };
-      const topo = ref.j.object.sha;
-      const com = await json('/git/commits/' + topo);
-      if (!com.r.ok) return { ok: false, texto: 'Não consegui ler o repositório (erro ' + com.r.status + ').' };
-      const arv = await json('/git/trees', {
-        base_tree: com.j.tree.sha,
-        tree: lista.map(a => a.apagar ? { path: a.caminho, mode: '100644', type: 'blob', sha: null } : { path: a.caminho, mode: '100644', type: 'blob', content: a.texto }),
-      });
-      if (arv.r.status === 403 || arv.r.status === 404) return { ok: false, texto: 'A chave não tem permissão de escrever. Ao criar a chave, marque "Contents" com leitura e escrita para este repositório.' };
-      if (!arv.r.ok) return { ok: false, texto: 'O GitHub recusou a gravação (erro ' + arv.r.status + ').' };
-      const novo = await json('/git/commits', { message: mensagem, tree: arv.j.sha, parents: [topo] });
-      if (!novo.r.ok) return { ok: false, texto: 'O GitHub recusou a gravação (erro ' + novo.r.status + ').' };
-      const muda = await json('/git/refs/heads/' + RAMO, { sha: novo.j.sha }, 'PATCH');
-      if (muda.r.ok) return { ok: true, texto: 'Publicado. O link de resultados mostra a novidade em cerca de um minuto.' };
-      if (muda.r.status !== 422 && muda.r.status !== 409) return { ok: false, texto: 'O GitHub recusou a gravação (erro ' + muda.r.status + ').' };
-      // outra publicação chegou no meio do caminho: quem chamou lê de novo e refaz
-    }
+    const com = await json('/git/commits/' + topo);
+    if (!com.r.ok) return { ok: false, texto: 'Não consegui ler o repositório (erro ' + com.r.status + ').' };
+    const arv = await json('/git/trees', {
+      base_tree: com.j.tree.sha,
+      tree: lista.map(a => a.apagar ? { path: a.caminho, mode: '100644', type: 'blob', sha: null } : { path: a.caminho, mode: '100644', type: 'blob', content: a.texto }),
+    });
+    if (arv.r.status === 403 || arv.r.status === 404) return { ok: false, texto: 'A chave não tem permissão de escrever. Ao criar a chave, marque "Contents" com leitura e escrita para este repositório.' };
+    if (!arv.r.ok) return { ok: false, texto: 'O GitHub recusou a gravação (erro ' + arv.r.status + ').' };
+    const novo = await json('/git/commits', { message: mensagem, tree: arv.j.sha, parents: [topo] });
+    if (!novo.r.ok) return { ok: false, texto: 'O GitHub recusou a gravação (erro ' + novo.r.status + ').' };
+    const muda = await json('/git/refs/heads/' + RAMO, { sha: novo.j.sha }, 'PATCH');
+    if (muda.r.ok) return { ok: true, texto: 'Publicado. O link de resultados mostra a novidade em cerca de um minuto.' };
+    if (muda.r.status !== 422 && muda.r.status !== 409) return { ok: false, texto: 'O GitHub recusou a gravação (erro ' + muda.r.status + ').' };
     return { ok: false, texto: 'Outra publicação chegou ao mesmo tempo. Tente de novo.' };
   } catch {
     return { ok: false, texto: 'Sem resposta do GitHub. Tente publicar de novo: se a rodada já tiver entrado, o aplicativo avisa e não duplica.' };
