@@ -9,7 +9,7 @@ import { interpretar, fraseDaAcao } from './observacao.js';
 import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.13.0';
+const VERSAO = '0.13.1';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -98,7 +98,7 @@ const PADRAO = {
     { funcao: 'Analista de processamento', nome: '', obs: '' }, { funcao: 'Analista de processamento', nome: '', obs: '' },
   ],
   aeronaves: [
-    { apelido: 'Drone 01', modelo: 'DJI Mavic 4 Pro', serie: '75MQN637AF00KF', funcao: 'principal' },          // Miqueias; decisão do Márcio em 31/12
+    { apelido: 'Drone 01', modelo: 'DJI Mavic 4 Pro', serie: '98JFN6P5S022X1', funcao: 'principal' },          // Miqueias; confirmado pelo operador em 31/12, 12h
     { apelido: 'Drone 02', modelo: 'DJI Mini 5 Pro', serie: '', funcao: 'principal' },                          // Igor; a série entra sozinha com a primeira foto dele
     { apelido: 'Reserva', modelo: 'DJI Mavic 3 Pro', serie: '', funcao: 'reserva técnica, pronta no local' },
   ],
@@ -124,12 +124,12 @@ function arrumarCfg(c) {
   n.equipe.forEach((p, i) => { const v = (c.equipe || [])[i] || {}; p.nome = String(v.nome || p.nome || ''); p.obs = String(v.obs || ''); });   // piloto sem nome gravado fica com o da escala
   n.aeronaves.forEach((a, i) => { const v = (c.aeronaves || [])[i] || {}; if (typeof v.modelo === 'string' && !(!(c.v >= 6) && i < 2 && v.modelo === MODELO_ANTIGO)) a.modelo = v.modelo; a.serie = String(v.serie || ''); });
   if (!(c.v >= 8)) [0, 1].forEach(i => { n.aeronaves[i].modelo = PADRAO.aeronaves[i].modelo; n.aeronaves[i].serie = PADRAO.aeronaves[i].serie; });      // séries definidas pelo Márcio em 30/12: 98JFN6P5S022X1 com o Miqueias, 75MQN637AF00KF (Mavic 4 Pro) com o Igor
-  if (!(c.v >= 11) && (igual(n.aeronaves[0].serie, '98JFN6P5S022X1') || igual(n.aeronaves[1].serie, '75MQN637AF00KF'))) [0, 1].forEach(i => { n.aeronaves[i].modelo = PADRAO.aeronaves[i].modelo; n.aeronaves[i].serie = PADRAO.aeronaves[i].serie; });      // a combinação de 30/12 deixou de valer em 31/12
+  if (!(c.v >= 12) && (['98JFN6P5S022X1', '75MQN637AF00KF'].some(x => igual(n.aeronaves[0].serie, x)) || igual(n.aeronaves[1].serie, '75MQN637AF00KF'))) [0, 1].forEach(i => { n.aeronaves[i].modelo = PADRAO.aeronaves[i].modelo; n.aeronaves[i].serie = i && ehModelo('mini5', c.aeronaves && c.aeronaves[1] && c.aeronaves[1].modelo) && !igual(n.aeronaves[1].serie, '75MQN637AF00KF') ? n.aeronaves[1].serie : PADRAO.aeronaves[i].serie; });      // as combinações de antes não valem mais; a série do Mini já lida das fotos fica
   n.tempo_rodada = numero(c.tempo_rodada, [1, 60], 5);
   n.rapida = c.rapida === true;
   n.filtro = c.filtro !== false;
   if (igual(n.aeronaves[2].serie, n.aeronaves[0].serie) || igual(n.aeronaves[2].serie, n.aeronaves[1].serie)) n.aeronaves[2].serie = '';
-  n.v = 11;
+  n.v = 12;
   return n;
 }
 const cfg = arrumarCfg(ler('central-cfg'));
@@ -595,10 +595,10 @@ function nomeDrone(chave) {
   return temSerie(chave) ? 'Série ' + chave : 'Sem série (' + chave.slice(7) + ')';
 }
 // Drone sem o número de série no cadastro: os dois são de modelos diferentes, e o modelo da câmera diz qual é (Mavic 4 Pro ou Mini 5 Pro).
-// Só vale quando um único drone do cadastro tem esse modelo e ainda está sem série.
+// Só vale para série fora do cadastro, quando um único drone do cadastro tem esse modelo. Série cadastrada manda.
 function ladoPeloModelo(f) {
   const k = cameraDe(f.d), com = k ? cfg.aeronaves.map((a, i) => [a, i]).filter(([a]) => ehModelo(k, a.modelo)) : [];
-  return com.length === 1 && com[0][1] < 2 && (!com[0][0].serie.trim() || !temSerie(chaveDrone(f))) ? grupos()[com[0][1]].id : null;
+  return com.length === 1 && com[0][1] < 2 && !cadastrada(chaveDrone(f)) ? grupos()[com[0][1]].id : null;
 }
 function ladoPeloCadastro(chave) {             // Drone 01 é o do primeiro piloto (Trecho 1, ou lado MASP); Drone 02, o do segundo
   if (deTeste(chave)) return grupos()[parseInt(chave.replace(/\D/g, ''), 10) === 2 ? 1 : 0].id;
