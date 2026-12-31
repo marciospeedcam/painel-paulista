@@ -59,12 +59,13 @@ function tensor(px, largura, altura) {
 }
 
 // Devolve a contagem do ladrilho (com o filtro de presença, se o motor tiver e ele estiver ligado) e a contagem sem o filtro.
-async function rodar(s, t, semFiltro) {
+async function rodar(s, t, semFiltro, noite) {
   const filtrada = manifesto.saida && manifesto.saida !== 'mu' && !semFiltro ? manifesto.saida : null;
-  const saida = await s.run({ x: t }, filtrada ? [filtrada, 'mu'] : ['mu']);
+  const pede = filtrada ? [filtrada, 'mu'] : ['mu']; if (noite) pede.push(manifesto.lotacao.saida);
+  const saida = await s.run({ x: t }, pede), l = noite ? saida[manifesto.lotacao.saida] : null;
   const mu = saida.mu, bruto = mu.data || await mu.getData();
   const f = filtrada ? saida[filtrada] : null, dados = f ? (f.data || await f.getData()) : bruto;
-  return { dados, bruto, largura: mu.dims[3], altura: mu.dims[2] };
+  return { dados, bruto, largura: mu.dims[3], altura: mu.dims[2], lot: l ? (l.data || await l.getData()) : null, largL: l ? l.dims[3] : 0, altL: l ? l.dims[2] : 0 };
 }
 
 // Confere o motor em recortes conhecidos antes de usar: o resultado tem que bater com o do programa. Com o filtro de presença
@@ -173,7 +174,7 @@ function aplicarPiso(dens, w, h, k, minimo) {
 }
 // Multidão apertada. Onde há mais de umas 2 pessoas por metro quadrado, uma cabeça encosta na outra e a rede conta a menos. Medido em 31/12 em nove
 // pedaços de fotos reais do evento, contados a olho: até 2,2 por m² ela acerta; com 2,7 faltam uns 10%; com 3,3, 25%; com 3,6, 33%.
-// A conta usa a lotação em volta de cada ponto (4,5 m) e acrescenta o que falta, no máximo 45%. Medido de dia: à noite falta conferir.
+// A conta usa a lotação em volta de cada ponto (4,5 m) e acrescenta o que falta, no máximo 45%. Medido de dia: à noite entra também acertarNoite.
 const APERTO = { desde: 2.2, inclina: 0.22, teto: 1.45, volta: 4.5 };
 function acertarAperto(dens, w, h, metros) {        // metros: lado de uma célula no chão
   if (!(metros > 0.02 && metros < 1)) return 0;
@@ -186,6 +187,25 @@ function acertarAperto(dens, w, h, metros) {        // metros: lado de uma célu
       const lot = S[i] / (alt * (Math.min(w - 1, x + r) - Math.max(0, x - r) + 1) * a), c = Math.min(APERTO.teto, 1 + APERTO.inclina * (lot - APERTO.desde));
       if (c > 1) { mais += dens[i] * (c - 1); dens[i] *= c; }
     }
+  }
+  return mais;
+}
+// Multidão à noite (método de Jacobs: lotação x área). Com a foto escura ou tremida a rede não separa uma cabeça da outra e conta muito a menos. Uma
+// terceira saída lê a lotação (pessoas por m²) pela aparência da multidão inteira, em volta de cada ponto (4,6 m), e a contagem ali sobe até ela.
+// Só sobe onde a contagem já viu gente (pelo menos 0,35 por m²): árvore, prédio e rua vazia não ganham ninguém. Aprendida nas fotos de dia deste evento,
+// escurecidas e tremidas de propósito, e conferida em 31/12 na foto das 19h31: em quatro pedaços contados a olho, 364 pessoas; antes 290, agora 346.
+function acertarNoite(dens, w, h, metros, lot, wl, hl) {
+  if (!(metros > 0.02 && metros < 1)) return 0;
+  const m = manifesto.lotacao, k = Math.max(3, Math.round(4.5 / metros) | 1), r = (k - 1) >> 1, S = somaJanela(dens, w, h, k), kl = Math.max(3, Math.round(4.6 / metros / 2 - 0.5) | 1), rl = (kl - 1) >> 1, L = somaJanela(lot, wl, hl, kl), a = metros * metros;
+  const vao = (i, n, q) => Math.min(n - 1, i + q) - Math.max(0, i - q) + 1;
+  let mais = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x; if (dens[i] <= 0) continue;
+    const e = S[i] / (vao(y, h, r) * vao(x, w, r) * a); if (e < m.minimo) continue;
+    const xl = Math.min(wl - 1, x >> 1), yl = Math.min(hl - 1, y >> 1), j = Math.min(m.teto_lotacao, L[yl * wl + xl] / (vao(yl, hl, rl) * vao(xl, wl, rl)));
+    if (!(j > 1 && j > e)) continue;
+    const c = Math.min(m.teto, (e + Math.min(1, j - 1) * (j - e)) / e);
+    mais += dens[i] * (c - 1); dens[i] *= c;
   }
   return mais;
 }
@@ -249,6 +269,7 @@ async function contar(id, imagem, op) {
   const dens = new Float32Array(wd * hd);
   const temFiltro = Boolean(manifesto.saida && manifesto.saida !== 'mu') && !(op && op.semFiltro);
   const vezes = op && op.conferir ? Math.max(2, Math.min(8, Number(op.conferir) || 2)) : 1, conf = vezes > 1, mapas = conf ? Array.from({ length: vezes }, () => new Float32Array(wd * hd)) : null;
+  const noite = Boolean(manifesto.lotacao && op && op.noite), wl = Math.ceil(Wc / 16), hl = Math.ceil(Hc / 16), lot = noite ? new Float32Array(wl * hl) : null;
   const densB = temFiltro ? new Float32Array(wd * hd) : null;            // a contagem sem o filtro, só para dizer quanto ele tirou
   const nx = Math.ceil(Wc / NUCLEO), ny = Math.ceil(Hc / NUCLEO);
   if (usar && usar.length !== nx * ny) throw new Error('a lista de ladrilhos não bate com o tamanho da foto');
@@ -273,19 +294,24 @@ async function contar(id, imagem, op) {
       ctx.drawImage(imagem, ax * fx, ay * fy, (bx - ax) * fx, (by - ay) * fy, ax - (x0 - MARGEM), ay - (y0 - MARGEM), bx - ax, by - ay);
       const px = ctx.getImageData(0, 0, tw, th).data;
       espelhar(px, tw, th, ax - (x0 - MARGEM), ay - (y0 - MARGEM), bx - (x0 - MARGEM), by - (y0 - MARGEM));
-      const r = await rodar(sessao, tensor(px, tw, th), !temFiltro);
+      const r = await rodar(sessao, tensor(px, tw, th), !temFiltro, noite);
       const m = MARGEM / CEL, cwd = Math.ceil(cw / CEL), chd = Math.ceil(ch / CEL);
       for (let yy = 0; yy < chd; yy++) {
         const o = (y0 / CEL + yy) * wd + x0 / CEL, d = (m + yy) * r.largura + m;
         for (let xx = 0; xx < cwd; xx++) { const v = r.dados[d + xx]; dens[o + xx] = v; soma += v; }
         if (densB) for (let xx = 0; xx < cwd; xx++) densB[o + xx] = r.bruto[d + xx];
       }
+      const mL = MARGEM / 16, cl = Math.ceil(cw / 16), hL = Math.ceil(ch / 16);
+      if (lot) for (let yy = 0; yy < hL; yy++) for (let xx = 0; xx < cl; xx++) lot[(y0 / 16 + yy) * wl + x0 / 16 + xx] = r.lot[(mL + yy) * r.largL + mL + xx];
       for (let n = 1; n < vezes; n++) {
         const k = (op.ordem || ORDEM)[n];
         feito++;
         diga({ tipo: 'andamento', id, feito, total, soma, ms: performance.now() - t0 });
         if (parar) { imagem.close && imagem.close(); diga({ tipo: 'parado', id }); return; }
-        const q = virar(px, tw, th, k), v = await rodar(sessao, tensor(q.px, q.w, q.h), !temFiltro);
+        const q = virar(px, tw, th, k), v = await rodar(sessao, tensor(q.px, q.w, q.h), !temFiltro, noite);
+        if (lot) for (let yy = 0; yy < hL; yy++) for (let xx = 0; xx < cl; xx++) {
+          const o = (y0 / 16 + yy) * wl + x0 / 16 + xx; lot[o] += (v.lot[daVirada({ largura: v.largL }, mL + xx, mL + yy, r.largL, r.altL, k)] - lot[o]) / (n + 1);
+        }
         for (let yy = 0; yy < chd; yy++) {
           const o = (y0 / CEL + yy) * wd + x0 / CEL;
           for (let xx = 0; xx < cwd; xx++) {
@@ -305,9 +331,10 @@ async function contar(id, imagem, op) {
   soma = aplicarPiso(dens, wd, hd, k, manifesto.piso);
   const semFiltro = densB ? aplicarPiso(densB, wd, hd, k, manifesto.piso) : soma;      // o que a contagem daria sem o filtro de presença
   const aperto = acertarAperto(dens, wd, hd, op && op.gsd > 0 ? op.gsd * CEL * fx : 0); soma += aperto;
+  const escuro = lot ? acertarNoite(dens, wd, hd, op.gsd > 0 ? op.gsd * CEL * fx : 0, lot, wl, hl) : 0; soma += escuro;
   const pts = marcar(dens, wd, hd, CEL * fx);
   const duv = conf ? duvidosas(pts, mapas, wd, hd, CEL * fx) : null;
-  diga({ tipo: 'contada', id, conferida: conf ? vezes : 0, duv, soma, bruta, aperto, semFiltro: semFiltro + aperto, filtro: temFiltro, wd, hd, cel: CEL * fx, fator: fx, nx, ny, ladrilhos: total / vezes, dens, pts, modo, v: manifesto.v, ms: performance.now() - t0 }, [dens.buffer, pts.buffer]);
+  diga({ tipo: 'contada', id, conferida: conf ? vezes : 0, duv, soma, bruta, aperto, escuro, semFiltro: semFiltro + aperto + escuro, filtro: temFiltro, wd, hd, cel: CEL * fx, fator: fx, nx, ny, ladrilhos: total / vezes, dens, pts, modo, v: manifesto.v, ms: performance.now() - t0 }, [dens.buffer, pts.buffer]);
 }
 
 self.onmessage = async e => {

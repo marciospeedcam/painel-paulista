@@ -9,7 +9,7 @@ import { interpretar, entender, fraseDaAcao, perguntaFalta } from './observacao.
 import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.16.1';
+const VERSAO = '0.17.0';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -174,7 +174,7 @@ function gravarHist(curto) {
       proj: curto && comMapa.has(f.id) ? null : f.proj || null, assin: f.assin || '',
       manual: f.manual || null, correcoes: f.correcoes || [], motorV: f.motorV || 0, escala: f.escala || null, marcas: f.marcas || 0, ladr: f.ladr || null,     // a correção manual e o histórico dela ficam com a foto
       ap: f.ap ?? undefined, pilotoManual: f.pilotoManual ?? undefined, localManual: f.localManual || undefined, obs: f.obs || undefined, toques: f.toques && f.toques.length ? f.toques : undefined, zonas: f.zonas && f.zonas.length ? f.zonas : undefined, desf: f.desf && f.desf.length ? f.desf : undefined, obsPend: f.obsPend || undefined, conferir: f.conferir || undefined, recont: f.recont || undefined, pedidoRec: (f.recontando && f.pedidoRec) || undefined,       // piloto e lugar trocados à mão, observação e recontagem conferida
-      anulada: f.anulada || null, troca: f.troca || null, substitui: f.substitui || null, refaz: f.refaz || undefined, semFiltro: typeof f.semFiltro === 'number' ? f.semFiltro : undefined, aperto: f.aperto || undefined, filtro: f.filtro === undefined ? undefined : Boolean(f.filtro),       // rodada reiniciada, foto trocada e a contagem antes do filtro de presença
+      anulada: f.anulada || null, troca: f.troca || null, substitui: f.substitui || null, refaz: f.refaz || undefined, semFiltro: typeof f.semFiltro === 'number' ? f.semFiltro : undefined, aperto: f.aperto || undefined, escuro: f.escuro || undefined, filtro: f.filtro === undefined ? undefined : Boolean(f.filtro),       // rodada reiniciada, foto trocada e a contagem antes do filtro de presença
     })),
   });
 }
@@ -459,8 +459,11 @@ function carga(e) {
 // ---------- encaixe da foto na planta
 const assinatura = () => { const e = cfg.encaixe; return ['p3', planta ? planta.geo.versao : '', e.decolagem, e.ao_longo, e.atraves, e.giro, e.folga].join('|'); };   // p3: projeção no plano das cabeças, com a conta de geometria (int)
 // Na ponta do palco o centro da foto cai fora da planta, com a multidão toda num dos lados: vale se a foto mede pelo menos 120 m² da área de público (a 60 m a última foto pega só a grade, e é onde está mais cheio).
-// Foto de noite: ISO alto ou céu escuro. Conferido em 31/12, 19h31: num pedaço escuro e tremido o motor viu 31 de umas 90 pessoas.
-const fotoNoturna = f => (f.d.iso || 0) >= 800;
+// Foto de noite: ISO alto ou pouca luz (luz da cena pela abertura, tempo e ISO). Nelas o motor 6 mede também a lotação pela aparência da multidão (Jacobs).
+// Conferido em 31/12, 19h31: num pedaço escuro e tremido o motor 5 viu 51 de umas 90 pessoas; o 6, 89.
+const fotoNoturna = f => { const d = f.d || {}; return (d.iso || 0) >= 800 || Boolean(d.iso && d.exposicao_s && Math.log2((d.abertura || 2) ** 2 / d.exposicao_s) - Math.log2(d.iso / 100) <= 5); };
+// O motor 6 só muda foto de noite: foto de dia contada pelo 5 dá o mesmo número e não precisa ser refeita.
+const motorEmDia = f => f.motorV === MOTOR_V || MOTOR_V === 6 && f.motorV === 5 && !fotoNoturna(f);
 function vePublico(p) { const v = partesVistas(planta, p); let area = 0; for (let k = 0; k < v.idx.length; k++) area += planta.partes[v.idx[k]].area * Math.min(1, v.vis[k]); return area >= 120; }
 function situar(f) {                           // posição da foto na planta, pelos dados gravados nela
   f.pose = null; f.semLugar = '';
@@ -674,7 +677,7 @@ function ladoPeloCadastro(chave) {             // Drone 01 é o do primeiro pilo
 const lente = d => d.focal_35mm ? `${Math.round(d.focal_35mm)} mm` : (d.lente || 'não informada');
 const rodadaDe = f => (f && rodadas.find(r => r.fotos.includes(f))) || null;
 // A foto foi contada com outro motor, ou com o filtro de presença diferente do que está no Cadastro?
-const desatualizada = f => Boolean(MOTOR_V) && (f.motorV !== MOTOR_V || (Boolean(motor.estado.filtro) && f.filtro !== undefined && Boolean(f.filtro) !== (cfg.filtro !== false)));
+const desatualizada = f => Boolean(MOTOR_V) && (!motorEmDia(f) || (Boolean(motor.estado.filtro) && f.filtro !== undefined && Boolean(f.filtro) !== (cfg.filtro !== false)));
 
 // De qual piloto é a foto, no modo de um piloto por vez: o que foi escolhido antes de importar. Foto guardada de antes dessa escolha:
 // o dono do drone, pelo número de série ou pelo modelo; sem isso, o trecho em que foi tirada.
@@ -1350,7 +1353,7 @@ async function processarFila() {
         // foto na avenida: conta só os ladrilhos que tocam a área de público (com a folga do encaixe e mais 4 m); o resto é telhado e rua vizinha
         const L = antes && !SEM_ATALHO ? ladrilhosDaArea(planta, antes, f.d.largura, f.d.altura, escala.fator, NUCLEO_MOTOR, cfg.encaixe.folga + SOBRA_LADRILHO) : null;
         const parte = L && L.total > 0 && L.total < L.nx * L.ny;
-        const contar = () => motor.contar(f.id, b, { fator: escala.fator, ladrilhos: parte ? L.usar : null, semFiltro: cfg.filtro === false, conferir: f.conferir ? Math.min(LEITURAS, Math.max(2, f.conferir)) : 0, gsd: escala.gsd }, a => {
+        const contar = () => motor.contar(f.id, b, { fator: escala.fator, ladrilhos: parte ? L.usar : null, semFiltro: cfg.filtro === false, conferir: f.conferir ? Math.min(LEITURAS, Math.max(2, f.conferir)) : 0, gsd: escala.gsd, noite: fotoNoturna(f) }, a => {
           f.andamento = a.feito / a.total; f.parcial = a.soma;
           f.falta = a.feito ? (a.ms / a.feito) * (a.total - a.feito) : 0;
           atualizarAndamento(f); mostrarCorrida(f);
@@ -1371,7 +1374,7 @@ async function processarFila() {
         const daFoto = r.soma, somaFinal = aplicarToques(f, red, daFoto, escala.gsd);          // o que o operador marcou na foto continua valendo na contagem nova
         const noBanco = await guardaRed(f.id, red);
         // a correção manual da foto, se houver, continua valendo: contar de novo só troca o número automático
-        Object.assign(f, { pessoas: somaFinal, semFiltro: typeof r.semFiltro === 'number' ? r.semFiltro : r.soma, filtro: Boolean(r.filtro), aperto: Math.round(r.aperto || 0), red: noBanco && selecionada !== f ? null : red, ms: performance.now() - t0, modo: r.modo, situacao: 'contada', andamento: 1,
+        Object.assign(f, { pessoas: somaFinal, semFiltro: typeof r.semFiltro === 'number' ? r.semFiltro : r.soma, filtro: Boolean(r.filtro), aperto: Math.round(r.aperto || 0), escuro: Math.round(r.escuro || 0), red: noBanco && selecionada !== f ? null : red, ms: performance.now() - t0, modo: r.modo, situacao: 'contada', andamento: 1,
           ladr: parte ? { nx: L.nx, ny: L.ny, fator: escala.fator, usar: Array.from(L.usar).join('') } : null,
           motorV: r.v || MOTOR_V, escala: { fator: Math.round(r.fator * 1e6) / 1e6, alvo: Math.round(escala.alvo * 1000) / 1000, h: Math.round(escala.h), cm: Math.round(escala.gsd * 1000) / 10, origem: escala.origem, ...(escala.rapida ? { rapida: true } : {}) }, marcas: r.pts ? r.pts.length / 3 : 0 });
         f.conferida = Boolean(r.conferida);
@@ -1638,7 +1641,7 @@ function desenhar() {
   const antigas = MOTOR_V ? fotos.filter(f => f.situacao === 'contada' && !f.descartada && desatualizada(f)) : [], abertas = antigas.filter(f => f.arq);
   $('avisoMotorAntigo').hidden = !antigas.length;
   const refazendoAgora = fotos.filter(f => f.recontando && f.pedidoRec && f.pedidoRec.refeita).length;
-  $('motorAntigoTxt').textContent = refazendoAgora ? `Refazendo todas as rodadas com a contagem corrigida, do mesmo jeito: faltam ${plural(refazendoAgora, 'foto', 'fotos')}. Pode importar voo novo: ele passa na frente.` : `${plural(antigas.length, 'foto foi contada', 'fotos foram contadas')} ${antigas.every(f => f.motorV === MOTOR_V) ? 'com o filtro de presença ' + (cfg.filtro ? 'desligado' : 'ligado') + ', diferente do que está no Cadastro' : 'com o motor antigo'}.` + (abertas.length < antigas.length ? ` ${abertas.length ? 'Só ' + abertas.length + ' estão' : 'Nenhuma está'} com o arquivo aberto: importe as fotos de novo para poder contar.` : '');
+  $('motorAntigoTxt').textContent = refazendoAgora ? `Refazendo as fotos com a contagem corrigida: faltam ${plural(refazendoAgora, 'foto', 'fotos')}. Pode importar voo novo: ele passa na frente.` : `${plural(antigas.length, 'foto foi contada', 'fotos foram contadas')} ${antigas.every(motorEmDia) ? 'com o filtro de presença ' + (cfg.filtro ? 'desligado' : 'ligado') + ', diferente do que está no Cadastro' : 'com o motor antigo'}.` + (abertas.length < antigas.length ? ` ${abertas.length ? 'Só ' + abertas.length + ' estão' : 'Nenhuma está'} com o arquivo aberto: importe as fotos de novo para poder contar.` : '');
   $('btRecontarAntigas').hidden = !abertas.length || refazendoAgora > 0; $('btRecontarAntigas').disabled = ocupado;
   desenharCartoes();
 }
@@ -1694,12 +1697,12 @@ async function desenharDetalhe() {
   if (!f.arq) avisos.unshift('O arquivo desta foto não está aberto agora. Os dados e a contagem ficaram guardados; para ver a imagem, importe a foto de novo.');
   if (f.situacao === 'contada' && f.pose && f.semMapa) avisos.unshift('A contagem desta foto precisa ser refeita para entrar na planta (o encaixe mudou, ou o mapa dela não está mais guardado): toque em "Contar esta foto de novo"' + (f.arq ? '.' : ', depois de importar a foto de novo.'));
   if (f.situacao === 'contada' && !f.pose && f.setor) avisos.unshift('Sem GPS na avenida: a contagem da foto inteira vale pelo setor ' + nomeSetor(f.setor) + '.');
-  if (f.situacao === 'contada' && MOTOR_V && f.motorV === MOTOR_V && desatualizada(f)) avisos.unshift(`Contada com o filtro de presença ${f.filtro ? 'ligado' : 'desligado'}, e no Cadastro ele está ${cfg.filtro ? 'ligado' : 'desligado'}. Toque em "Contar esta foto de novo"` + (f.arq ? '.' : ' (antes, importe a foto de novo).'));
-  if (f.situacao === 'contada' && MOTOR_V && f.motorV !== MOTOR_V) avisos.unshift('Contada com o motor antigo. Para usar o motor atual, toque em "Contar esta foto de novo"' + (f.arq ? '.' : ' (antes, importe a foto de novo).'));
+  if (f.situacao === 'contada' && MOTOR_V && motorEmDia(f) && desatualizada(f)) avisos.unshift(`Contada com o filtro de presença ${f.filtro ? 'ligado' : 'desligado'}, e no Cadastro ele está ${cfg.filtro ? 'ligado' : 'desligado'}. Toque em "Contar esta foto de novo"` + (f.arq ? '.' : ' (antes, importe a foto de novo).'));
+  if (f.situacao === 'contada' && MOTOR_V && !motorEmDia(f)) avisos.unshift('Contada com o motor antigo. Para usar o motor atual, toque em "Contar esta foto de novo"' + (f.arq ? '.' : ' (antes, importe a foto de novo).'));
   if (f.situacao === 'contada' && f.filtro && (f.semFiltro || 0) >= 30 && (f.semFiltro - f.pessoas) >= 0.25 * f.semFiltro) avisos.push(`O filtro de presença tirou ${int(f.semFiltro - f.pessoas)} de ${int(f.semFiltro)} nesta foto: é o que o motor contava em sombra, árvore, telhado ou chão. Se nesta foto havia mesmo esse tanto de gente, corrija o número à mão (ou desligue o filtro no Cadastro e conte de novo).`);
   if (f.situacao === 'contada' && f.escala && f.escala.origem === 'cadastro') avisos.push(`A foto não traz a altura de voo: a contagem usou a altura do Cadastro (${int(f.escala.h)} m). Se ela foi tirada de outra altura, acerte a altura no Cadastro e conte de novo.`);
   if (f.situacao === 'contada' && f.escala && f.escala.rapida) avisos.push('Contada no modo de contagem rápida: com menos detalhe, o motor deixa passar mais gente isolada. No teste com multidão o total saiu 13% menor. Se der tempo, use a contagem completa.');
-  if (f.situacao === 'contada' && fotoNoturna(f)) avisos.push(`Foto de noite${f.d.exposicao_s > 1 / 90 ? `, com exposição lenta (1/${Math.round(1 / f.d.exposicao_s)} s)` : ''}: onde está escuro, apertado ou tremido a contagem pode ficar muito a menos. Olhe a frente do palco: se estiver cheio e o mapa quase não marcar gente, toque em "Riscar uma área" e escolha a lotação.`);
+  if (f.situacao === 'contada' && fotoNoturna(f)) avisos.push(`Foto de noite${f.d.exposicao_s > 1 / 90 ? `, com exposição lenta (1/${Math.round(1 / f.d.exposicao_s)} s)` : ''}: a Central mede a lotação da multidão (Jacobs) onde está escuro ou tremido, e ainda pode ficar um pouco a menos. Olhe a frente do palco: se estiver cheio e o mapa quase não marcar gente, toque em "Riscar uma área" e escolha a lotação.`);
   if (f.situacao === 'contada' && f.escala && f.escala.cm >= 2.3) avisos.push(`Pouco detalhe para contar gente espalhada: cada ponto desta foto cobre ${dec(f.escala.cm)} cm de chão (o motor trabalha bem até 2 cm), e uma pessoa ocupa poucos pontos. Nessa escala o motor deixa passar gente isolada e pode tomar luz ou enfeite por gente. ${poucosPontos(f) ? 'Esta foto saiu em 12 MP: ponha a câmera do Mini 5 Pro em 50 MP.' : `Voe a ${int(cfg.altura_rota)} m e importe o arquivo original do cartão, não uma cópia reduzida.`} Confira as marcações.`);
   $('detAvisos').innerHTML = avisos.map(a => `<li>${esc(a)}</li>`).join('');
   const expo = d.exposicao_s ? (d.exposicao_s >= 1 ? d.exposicao_s + ' s' : '1/' + Math.round(1 / d.exposicao_s) + ' s') : '';
@@ -1734,6 +1737,7 @@ async function desenharDetalhe() {
         naPlanta && reg.tipo === 'setor' ? linha('Em toda a área de público da foto', `${pessoasTxt(somaProj(f))}, em ${plural(f.proj.idx.length, 'pedaço de quadrante', 'pedaços de quadrante')}`) : '',
         naPlanta ? linha(f.ladr ? 'Nos trechos contados da foto' : 'Na foto inteira', `${pessoasTxt(f.pessoas)} (inclui o que está fora da área de público; não entra na conta)` + (f.ladr ? ` · contados ${f.ladr.usar.split('1').length - 1} de ${f.ladr.nx * f.ladr.ny} ladrilhos, os que tocam a área de público` : '')) : '',
         f.motorV >= 3 && f.filtro !== undefined ? linha('Filtro de presença', !f.filtro ? 'desligado no Cadastro: vale a contagem sem filtro' : (f.semFiltro || 0) - f.pessoas >= 0.5 ? `tirou ${pessoasTxt((f.semFiltro || 0) - f.pessoas)} ${f.ladr ? 'dos trechos contados' : 'da foto inteira'}: sem o filtro seriam ${int(f.semFiltro)}. É o que o motor tomava por gente em sombra, telhado, árvore ou chão` : 'ligado; não tirou nada nesta foto') : '',
+        f.escuro >= 1 ? linha('Lotação à noite (Jacobs)', `acrescentou ${pessoasTxt(f.escuro)} nesta foto: pessoas por m² medidas pela aparência da multidão, onde está escuro ou tremido`) : '',
         f.aperto >= 1 ? linha('Multidão apertada', `acrescentou ${pessoasTxt(f.aperto)} nesta foto: onde uma cabeça encosta na outra o motor vê menos gente do que há`) : '',
         linha('Motor de contagem', f.motorV >= 2 ? `versão ${f.motorV}` + (f.escala ? (f.escala.rapida ? ' · contagem rápida' : '') + ` · foto ${f.escala.fator > 1.04 ? 'reduzida ' + dec(f.escala.fator, 2) + ' vezes, para a escala ' + (f.escala.rapida ? 'da contagem rápida' : 'padrão') : 'contada no tamanho original'} (altura ${f.escala.origem === 'foto' ? 'gravada na foto' : 'do Cadastro'}: ${int(f.escala.h)} m; ${dec(f.escala.cm || 0)} cm de chão por ponto)` : '') : 'versão antiga'),
       ];
@@ -2422,7 +2426,7 @@ function falar() {
 // continua valendo. Começa sozinho ao abrir a versão nova; voo importado enquanto isso passa na frente. Nada vai para o link sem o operador.
 function refazerTudo(pedido = false) {
   if (!MOTOR_V || CELULAR && !pedido) return 0;
-  const fs = fotos.filter(f => f.arq && f.situacao === 'contada' && !f.descartada && !f.recontando && (f.motorV < MOTOR_V || pedido && desatualizada(f)));
+  const fs = fotos.filter(f => f.arq && f.situacao === 'contada' && !f.descartada && !f.recontando && (f.motorV < MOTOR_V && !motorEmDia(f) || pedido && desatualizada(f)));
   for (const f of fs) { f.falhaRec = ''; f.pedidoRec = { conferirAntes: f.conferir || 0, antes: Math.round(oficial(f) || 0), refeita: true }; f.conferir = 0; f.conferida = false; }
   if (fs.length) recontar(fs);
   return fs.length;

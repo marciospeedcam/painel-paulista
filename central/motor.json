@@ -1,11 +1,12 @@
 {
-  "v": 5,
-  "nome": "DM-Count (pesos NWPU) na escala padrão, com filtro de presença e piso de confiança, com acerto da multidão apertada",
+  "v": 6,
+  "nome": "DM-Count (pesos NWPU) na escala padrão, com filtro de presença e piso de confiança, com acerto da multidão apertada e leitura de lotação à noite",
   "partes": [
     "dmcount_nwpu.1.bin",
     "dmcount_nwpu.2.bin",
     "dmcount_nwpu.3.bin",
-    "porta-4a.bin"
+    "porta-4a.bin",
+    "lotacao-6.bin"
   ],
   "confere": "confere-4a.json",
   "saida": "mu_p",
@@ -19,5 +20,11 @@
   },
   "cel": 8,
   "janela": 5,
-  "piso": 0.3
+  "piso": 0.3,
+  "lotacao": {
+    "saida": "lot16",
+    "minimo": 0.35,
+    "teto": 3,
+    "teto_lotacao": 5.5
+  }
 }
