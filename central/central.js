@@ -9,7 +9,7 @@ import { interpretar, entender, fraseDaAcao } from './observacao.js';
 import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.14.5';
+const VERSAO = '0.14.6';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -882,12 +882,32 @@ function levarRegistro(e, ap) {
   if (registro.rodadas.some(x => x !== e && x.pil === ap && x.t0 <= e.t1 && x.t1 >= e.t0)) return;
   e.pil = ap; salvarReg();
 }
+// Um voo novo não apaga o anterior. Se a pessoa reiniciou uma rodada e depois importou fotos de outro horário, a rodada antiga volta, com as correções dela,
+// e o voo novo fica como rodada à parte. Vale também para o que já tinha sido trocado assim antes da versão 0.14.6. Devolve os horários que voltaram.
+function devolverVoos() {
+  const voltaram = [];
+  for (const e of registro.rodadas) {
+    const velhas = fotos.filter(f => f.anulada && f.anulada.reg === e.id && tempo(f) !== null);
+    if (!velhas.length) continue;
+    const t0 = Math.min(...velhas.map(tempo)), t1 = Math.max(...velhas.map(tempo)), vivas = fotos.filter(f => !f.anulada && !f.descartada && tempo(f) !== null && (!solo() || mesmoPil(e, { pil: pilDe(f) })));
+    if (vivas.some(f => tempo(f) >= t0 && tempo(f) <= t1)) continue;          // refeita com as fotos do mesmo voo
+    if (e.refazer ? !vivas.some(f => f.refaz === e.id) : !vivas.length) continue;          // ainda à espera das fotos
+    for (const f of velhas) { f.descartada = Boolean(f.anulada.descartada); f.manual = f.anulada.manual || null; f.anulada = null; }
+    for (const f of fotos) if (f.refaz === e.id) f.refaz = undefined;
+    if (e.refazer) { e.refazer = null; if (registro.refazendo && registro.refazendo.id === e.id) registro.refazendo = null; }
+    e.eventos.push({ quando: Date.now(), tipo: 'desfeito', texto: `As fotos das ${hora(t0)} voltaram para a conta, na rodada delas: o voo seguinte era de outro horário` });
+    voltaram.push(hora(t0));
+  }
+  if (voltaram.length) { salvarReg(); salvarHist(); }
+  return voltaram;
+}
+function avisarVolta(h) { if (!h.length) return; $('pubAviso').hidden = false; $('pubAviso').className = 'aviso bom'; $('pubAviso').textContent = `${h.length === 1 ? 'A rodada das ' + h[0] + ' voltou' : 'As rodadas das ' + h.join(' e das ') + ' voltaram'} para o histórico: o voo seguinte era de outro horário, e cada voo é uma rodada. Para um voo novo, é só importar as fotos.`; }
 function ligarRegistro() {
   const usados = new Set(); let mudou = false;
   for (const r of rodadas) {
     r.reg = null;
     if (r.ini === null) continue;
-    const e = registro.rodadas.find(e => !usados.has(e) && mesmoPil(e, r) && e.t0 <= r.fim && e.t1 >= r.ini) || registro.rodadas.find(e => !usados.has(e) && mesmoPil(e, r) && e.refazer && r.fotos.some(f => f.refaz === e.id)) || null;
+    const e = registro.rodadas.find(e => !usados.has(e) && mesmoPil(e, r) && e.t0 <= r.fim && e.t1 >= r.ini) || null;          // só as fotos do mesmo voo refazem a rodada: voo de outro horário é outra medição
     if (!e) continue;
     r.reg = e; usados.add(e);
     if (solo() && (e.pil === undefined || e.pil === null)) { e.pil = r.pil; mudou = true; }
@@ -896,8 +916,7 @@ function ligarRegistro() {
       e.refazer = null; if (registro.refazendo && registro.refazendo.id === e.id) registro.refazendo = null; mudou = true;
     }
     if (e.t0 !== r.ini || e.t1 !== r.fim) { e.t0 = r.ini; e.t1 = r.fim; mudou = true; }
-    if (r.pub) { if (e.pubN !== r.pub.n) { e.pubN = r.pub.n; mudou = true; } }
-    else if (e.pubN) r.pub = publicado.rodadas.find(p => p.n === e.pubN) || null;       // rodada refeita em outro horário: continua sendo a mesma rodada publicada
+    if (r.pub && e.pubN !== r.pub.n) { e.pubN = r.pub.n; mudou = true; }
   }
   const donos = new Map(rodadas.filter(r => r.reg && r.reg.pubN).map(r => [r.reg.pubN, r]));          // uma publicação é de uma rodada só
   for (const r of rodadas) if (r.pub && !pubAntiga(r.pub) && donos.has(r.pub.n) && donos.get(r.pub.n) !== r) r.pub = null;
@@ -988,7 +1007,7 @@ function reiniciarRodada(r) {
   registro.refazendo = { id: e.id, quando: agora };
   if (selecionada && selecionada.anulada) selecionada = null;
   salvarReg(); salvarHist(); organizar(); desenhar(); desenharDetalhe();
-  return `${r.titulo}: reiniciada às ${hora(agora)}. ${plural(vivas.length, 'foto saiu', 'fotos saíram')} da conta e ${vivas.length === 1 ? 'ficou' : 'ficaram'} no histórico. As fotos que você importar agora refazem esta rodada, e o relatório sai como versão revisada.`;
+  return `${r.titulo}: reiniciada às ${hora(agora)}. ${plural(vivas.length, 'foto saiu', 'fotos saíram')} da conta e ${vivas.length === 1 ? 'ficou' : 'ficaram'} no histórico. Importe de novo as fotos deste mesmo voo para refazer a rodada. Voo novo não precisa disso: ele entra como outra rodada, e esta volta sozinha.`;
 }
 function desfazerReinicio(id) {
   const e = registro.rodadas.find(x => x.id === id);
@@ -1191,7 +1210,8 @@ async function lerCartao(lista, origem, destino, pilotoDaHora) {
   cartaoPreso = !cartaoLivre && semCopia > 0;
   if (antiga) lote.resumo = mesma ? 'a foto escolhida é a mesma que já está na rodada: nada mudou' : trocada ? `${destino.setor ? 'foto do setor ' + nomeSetor(destino.setor) + ' trocada' : 'foto trocada (' + destino.onde + ')'}: saiu ${antiga.d.arquivo}, entrou ${trocada.d.arquivo}` : lote.resumo;
   $('fotosSub').textContent = lote.resumo + '. Toque numa foto para ver os dados dela.';
-  seriePelaFoto(); salvarHist(); organizar(); desenhar(); desenharDetalhe(); desenharCadastroAchadas(); fazerMiniaturas();
+  const voltaram = refaz ? devolverVoos() : [];
+  seriePelaFoto(); salvarHist(); organizar(); desenhar(); desenharDetalhe(); desenharCadastroAchadas(); fazerMiniaturas(); avisarVolta(voltaram);
   const paraContar = naFila().length > 0;
   if (!paraContar) {
     lote.fim = lote.fim || Date.now(); salvarHist(); desenharCartoes(); publicarSozinho();
@@ -1510,7 +1530,7 @@ function desenhar() {
     const ep = estadoPublicacao(r), cf = conferencia(r), pedeDois = Boolean(cf && cf.grave);
     const er = estadoRelatorio(r), revisar = Boolean(er && er.n && er.mudou && r.calc && !r.aContar);
     const armado = reinicioArmado && reinicioArmado.ini === r.chave && Date.now() - reinicioArmado.quando < 8000;
-    const acoes = seloDaRodada(r, cf) + `<div class="pub${ep.feito ? ' feito' : ''}">${ep.feito ? '' : `<button type="button" class="bt${pedeDois ? '' : ' forte'}" data-publicar="${ri}"${ep.pode ? '' : ' disabled'}>${pedeDois && armadoPara(r) ? 'Confirmar: publicar mesmo com o aviso' : 'Publicar esta rodada no link de resultados'}</button>`}${ep.revisar ? `<button type="button" class="bt forte" data-revisar="${ri}"${ep.podeRevisar ? '' : ' disabled'}>Publicar a revisão no link de resultados</button>` : ''}<button type="button" class="bt${revisar ? ' forte' : ''}" data-relatorio="${ri}">${revisar ? `Gerar o relatório revisado (versão ${er.n + 1})` : `Relatório ${r.completa ? 'completo' : 'parcial'} desta rodada`}</button>${r.calc && !r.aContar ? `<button type="button" class="bt" data-pdf="${ri}">Exportar em PDF</button>` : ''}<button type="button" class="bt" data-reiniciar="${ri}">${armado ? 'Confirmar: reiniciar a rodada' : 'Reiniciar a rodada'}</button>${er && er.n ? `<span class="rel-estado${er.mudou ? ' mudou' : ''}">${er.mudou ? `Mudou depois do relatório versão ${er.n}` : `Relatório versão ${er.n}, das ${hora(er.quando)}`}</span>` : ''}${cf && ep.texto === 'Rodada completa: os 18 setores estão medidos.' ? '' : `<span class="nota">${esc(ep.texto)}</span>`}</div>` +
+    const acoes = seloDaRodada(r, cf) + `<div class="pub${ep.feito ? ' feito' : ''}">${ep.feito ? '' : `<button type="button" class="bt${pedeDois ? '' : ' forte'}" data-publicar="${ri}"${ep.pode ? '' : ' disabled'}>${pedeDois && armadoPara(r) ? 'Confirmar: publicar mesmo com o aviso' : 'Publicar esta rodada no link de resultados'}</button>`}${ep.revisar ? `<button type="button" class="bt forte" data-revisar="${ri}"${ep.podeRevisar ? '' : ' disabled'}>Publicar a revisão no link de resultados</button>` : ''}<button type="button" class="bt${revisar ? ' forte' : ''}" data-relatorio="${ri}">${revisar ? `Gerar o relatório revisado (versão ${er.n + 1})` : `Relatório ${r.completa ? 'completo' : 'parcial'} desta rodada`}</button>${r.calc && !r.aContar ? `<button type="button" class="bt" data-pdf="${ri}">Exportar em PDF</button>` : ''}<button type="button" class="bt" data-reiniciar="${ri}">${armado ? 'Confirmar: apagar esta contagem' : 'Refazer esta rodada'}</button>${er && er.n ? `<span class="rel-estado${er.mudou ? ' mudou' : ''}">${er.mudou ? `Mudou depois do relatório versão ${er.n}` : `Relatório versão ${er.n}, das ${hora(er.quando)}`}</span>` : ''}${cf && ep.texto === 'Rodada completa: os 18 setores estão medidos.' ? '' : `<span class="nota">${esc(ep.texto)}</span>`}</div>` +
       (armado ? '<div class="nota forte-nota" role="status">Toque de novo para confirmar: as fotos desta rodada saem da conta e ficam no histórico.</div>' : '') +
       (reaberta === r.ini ? '<div class="aviso bom" role="status">Rodada reaberta para edição. Toque num setor para trocar a foto ou corrigir a contagem dele; as outras fotos ficam como estão. Depois, gere o relatório de novo: ele sai como versão revisada.</div>' : '');
     const blocos = r.lados.map(L => {
@@ -1539,7 +1559,7 @@ function desenhar() {
   }).map((html, ri) => [rodadas[ri].ini, html]).sort((a, b) => (a[0] === null) - (b[0] === null) || b[0] - a[0]).map(x => x[1]).join('');     // a mais nova em cima
   // rodadas reiniciadas à espera das fotos novas
   const esperando = registro.rodadas.filter(e => e.refazer && !rodadas.some(r => r.reg === e) && (cfg.piloto_atual === null || mesmoPil(e, { pil: cfg.piloto_atual })));
-  if (esperando.length) caixa.innerHTML = esperando.map(e => `<div class="refazer" role="status"><span><b>${esc(e.refazer.titulo || 'Rodada')} reiniciada às ${hora(e.refazer.quando)}.</b> ${plural(e.refazer.fotos, 'foto ficou', 'fotos ficaram')} no histórico, fora da conta. ${refazendo() === e.id ? 'As fotos que você importar agora refazem esta rodada, e o relatório sai como versão revisada.' : 'Importe as fotos novas para refazer a rodada.'}</span><button type="button" class="bt" data-desfazer="${e.id}">Desfazer o reinício</button></div>`).join('') + caixa.innerHTML;
+  if (esperando.length) caixa.innerHTML = esperando.map(e => `<div class="refazer" role="status"><span><b>${esc(e.refazer.titulo || 'Rodada')} reiniciada às ${hora(e.refazer.quando)}.</b> ${plural(e.refazer.fotos, 'foto ficou', 'fotos ficaram')} no histórico, fora da conta. ${refazendo() === e.id ? 'Importe de novo as fotos deste mesmo voo para refazê-la. Voo novo entra como outra rodada, e esta volta sozinha.' : 'Importe as fotos novas para refazer a rodada.'}</span><button type="button" class="bt" data-desfazer="${e.id}">Desfazer o reinício</button></div>`).join('') + caixa.innerHTML;
 
   const lista = $('lista');
   for (const id of marcadas) if (!fotos.some(f => f.id === id && doAtual(f))) marcadas.delete(id);
@@ -2779,7 +2799,7 @@ async function publicarRevisao(r) {
   try {
     const atual = await lerJson('publicado.json', true);
     if (!atual.ok) return (res = { ok: false, texto: atual.texto });
-    const indice = atual.existe && Array.isArray(atual.json.rodadas) ? atual.json : null, p = indice && indice.rodadas.find(x => x.n === r.pub.n);
+    const indice = atual.existe && Array.isArray(atual.json.rodadas) ? atual.json : null, mesmoVoo = x => [x, ...(x.revisoes || [])].some(y => y.t0 <= r.fim && y.t1 >= r.ini), p = indice && (indice.rodadas.find(x => mesmoPil(x, r) && mesmoVoo(x)) || indice.rodadas.find(x => x.n === r.pub.n && mesmoVoo(x)));
     if (!p) return (res = { ok: false, texto: `A rodada ${r.pub.n} não está mais no link de resultados. Publique a rodada de novo.` });
     // a resposta do envio anterior se perdeu, mas a revisão tinha entrado (ou outra janela já a publicou): não repete
     if (p.marca && vigente(p).marca === fnv(marcaDe(soDoLink(retrato(r)))) && (!solo() || p.pil === r.pil)) { publicado = { ...indice, gravou: publicado.gravou }; gravar('central-pub', publicado); return (res = { ok: true, texto: `O link de resultados já está com estes números da rodada ${p.n}.` }); }
@@ -3405,7 +3425,7 @@ $('btRelTrocaEscolher').onclick = () => {
   if (!r || !v) return;
   if (f) pedirTroca(f); else { faltaAlvo = { quando: r.ini, setor: id, pil: r.pil }; $('entFalta').click(); }
 };
-doisToques($('btRelReiniciar'), 'Confirmar: reiniciar a rodada', $('relMsg'), async () => {
+doisToques($('btRelReiniciar'), 'Confirmar: apagar esta contagem', $('relMsg'), async () => {
   const r = rodadaAberta();
   if (!r) return '';
   const txt = reiniciarRodada(r);
@@ -3466,7 +3486,8 @@ addEventListener('hashchange', () => irPara(location.hash.slice(1)));
 if (CELULAR) { $('avisoLento').hidden = false; $('avisoLento').textContent = 'No celular a leitura dos dados da foto é na hora, mas a contagem é pesada e pode não terminar. Para contar, abra no computador.'; }
 window.central = { fotos, lotes, cfg, get rodadas() { return rodadas; }, get planta() { return planta; }, get publicado() { return publicado; }, get registro() { return registro; }, motor, oficial, autoDaFoto, manualVale, escalaDaFoto, somaProj, estadoRelatorio, vigente, get motorV() { return MOTOR_V; } };
 salvarCfg();
-organizar(); desenhar(); desenharCadastro(); irPara(location.hash.slice(1)); conferirLigacao();
+const voltasDeAntes = devolverVoos();
+organizar(); desenhar(); desenharCadastro(); avisarVolta(voltasDeAntes); irPara(location.hash.slice(1)); conferirLigacao();
 if (fotos.length) $('fotosSub').textContent = `${plural(fotos.length, 'foto guardada', 'fotos guardadas')} do histórico deste aparelho. Toque numa foto para ver os dados dela.`;
 reabrirFotos();
 carregarPlanta(import.meta.url).then(p => {

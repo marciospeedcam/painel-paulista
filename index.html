@@ -983,7 +983,8 @@ function historico() {
   }
   const ul = $("revs"); ul.textContent = "";
   const RR = Dd.revisoes_rodada || [];
-  if (!(Dd.revisoes || []).length && !RR.length) H("li", null, "Nenhuma revisão registrada.", ul);
+  for (const t of Dd.notas || []) H("li", null, String(t), ul);
+  if (!(Dd.revisoes || []).length && !RR.length && !(Dd.notas || []).length) H("li", null, "Nenhuma revisão registrada.", ul);
   for (const v of RR) H("li", null, "Rodada " + v.rodada + ": revisão " + v.k + " publicada às " + new Date(v.quando).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" }).replace(":", "h") + ". Total de " + C100(v.de) + " para " + C100(v.para) + " pessoas." + (v.motivo.length ? " O que mudou: " + v.motivo.join("; ") + "." : "") + " A publicação anterior continua guardada (selo " + String(v.selo_anterior).slice(0, 12) + ").", ul);
   for (const v of Dd.revisoes || []) H("li", null, "Rodada " + v.rodada + ", quadrante " + v.quadrante + ": de " + D1(v.de) + " para " + D1(v.para) + " pessoas por m². " + v.por + ", às " + HM(v.hora) + ". Motivo: " + v.motivo + ". O valor original continua guardado." + (Dd.simulado ? " (exemplo)" : ""), ul);
 }
