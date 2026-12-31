@@ -112,6 +112,14 @@ export function montarPlanta(mapa, geo) {
         }
       }
     }
+    // A mesma folga nas duas pontas da avenida, no sentido do comprimento: com 3 m de erro do GPS, a grade do palco caía fora do setor.
+    for (let j = 0; j < nt && k; j++) {
+      const o = j * ns; let a = 0, b = ns - 1;
+      while (a < ns && !rotulo[o + a]) a++;
+      while (b >= 0 && !rotulo[o + b]) b--;
+      if (a < 2 * k + 10 && a < ns) for (let i = Math.max(0, a - k); i < a; i++) if (!g[o + i]) g[o + i] = rotulo[o + a];
+      if (b > ns - 2 * k - 10 && b >= 0) for (let i = b + 1; i <= Math.min(ns - 1, b + k); i++) if (!g[o + i]) g[o + i] = rotulo[o + b];
+    }
     comFolga.set(k, g);
     return g;
   }
@@ -260,7 +268,7 @@ export function projetar(planta, pose, red, tolerancia) {
     const [s, t] = pose.cabecaParaPlanta((i * K + 0.5) * lado, (j * K + 0.5) * lado);
     S[j * nx + i] = s; T[j * nx + i] = t;
   }
-  const { ns, nt, passo, tMax, rotulo } = planta, folga = planta.gradeComFolga(tolerancia ?? TOLERANCIA_PADRAO);
+  const { ns, nt, passo, tMax, rotulo } = planta, tol = tolerancia ?? TOLERANCIA_PADRAO, folga = planta.gradeComFolga(tol);
   const cab = new Float64Array(planta.partes.length), cob = new Float64Array(planta.partes.length);
   const tocadas = [];
   for (let y = 0; y < red.h; y++) {
@@ -269,14 +277,16 @@ export function projetar(planta, pose, red, tolerancia) {
       const i = Math.floor(x / K), a = (x - i * K) / K, o = j * nx + i;
       const s = (S[o] * (1 - a) + S[o + 1] * a) * (1 - b) + (S[o + nx] * (1 - a) + S[o + nx + 1] * a) * b;
       const t = (T[o] * (1 - a) + T[o + 1] * a) * (1 - b) + (T[o + nx] * (1 - a) + T[o + nx + 1] * a) * b;
-      const gi = Math.floor(s / passo), gj = Math.floor((t + tMax) / passo);
+      let gi = Math.floor(s / passo); const gj = Math.floor((t + tMax) / passo);
+      if (gi < 0 && s >= -tol) gi = 0; else if (gi >= ns && s <= ns * passo + tol) gi = ns - 1;          // folga nas pontas, além da grade
+      const naPonta = s < 0 || s >= ns * passo;
       if (gi < 0 || gi >= ns || gj < 0 || gj >= nt) continue;
       const g = gj * ns + gi, r = folga[g];
       if (!r) continue;
       if (cab[r - 1] === 0 && cob[r - 1] === 0) tocadas.push(r - 1);
       cab[r - 1] += red.dados[y * red.w + x];
       // área do bloco na planta: a do quadrilátero da malha, repartida entre os blocos dele
-      if (rotulo[g] === r) {
+      if (rotulo[g] === r && !naPonta) {
         const ax = S[o + 1] - S[o], ay = T[o + 1] - T[o], bx = S[o + nx] - S[o], by = T[o + nx] - T[o];
         cob[r - 1] += Math.abs(ax * by - ay * bx) / (K * K);
       } else if (cob[r - 1] === 0) cob[r - 1] = 1e-9;     // só marca que a parte foi tocada pela folga
@@ -318,9 +328,13 @@ export function ladrilhosDaArea(planta, pose, W, H, fator, nucleo, tolerancia) {
   const Wc = Math.max(16, Math.round(W / fator)), Hc = Math.max(16, Math.round(H / fator));
   const nx = Math.ceil(Wc / nucleo), ny = Math.ceil(Hc / nucleo), ladoX = nucleo * W / Wc, ladoY = nucleo * H / Hc, usar = new Uint8Array(nx * ny);
   const grade = planta.gradeComFolga(tolerancia), { ns, nt, passo, tMax } = planta;
-  const ss = pose.cantos.map(c => c[0]), i0 = Math.max(0, Math.floor((Math.min(...ss) - 5) / passo)), i1 = Math.min(ns - 1, Math.ceil((Math.max(...ss) + 5) / passo));
+  const ss = pose.cantos.map(c => c[0]), de = Math.floor((Math.min(...ss) - 5) / passo), i0 = Math.max(0, de), i1 = Math.min(ns - 1, Math.ceil((Math.max(...ss) + 5) / passo));
   for (let gj = 0; gj < nt; gj++) for (let gi = i0; gi <= i1; gi++) {
     if (!grade[gj * ns + gi]) continue;
+    if (gi === 0 || gi === ns - 1) for (let m = 1; m <= tolerancia; m++) {          // a folga além das pontas da grade
+      const [u, v] = pose.cabecaParaPixel(gi ? ns * passo + m : -m, (gj + 0.5) * passo - tMax);
+      if (u >= 0 && v >= 0 && u < W && v < H) usar[Math.min(ny - 1, Math.floor(v / ladoY)) * nx + Math.min(nx - 1, Math.floor(u / ladoX))] = 1;
+    }
     // os quatro cantos da célula, com um palmo de sobra: o bloco da contagem que cai nela pode estar no ladrilho vizinho
     for (const ds of [-0.2, 1.2]) for (const dt of [-0.2, 1.2]) {
       const [u, v] = pose.cabecaParaPixel((gi + ds) * passo, (gj + dt) * passo - tMax);

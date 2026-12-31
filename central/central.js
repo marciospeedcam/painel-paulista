@@ -5,11 +5,11 @@ import { lerFoto, acertarDirecao, distanciaKm, numeroDaFoto, porNumero } from '.
 import { Motor } from './motor.js';
 import { temChave, guardarChave, testar, gravarJson, lerJson, gravarArquivos } from './publicar.js';
 import { carregarPlanta, poseDaFoto, reduzir, projetar, partesVistas, tracosNaFoto, rotaPorSetor, rotaPorTrecho, setorDoLado, ondeFica, ladrilhosDaArea, aberturaDaLente, CAMERAS } from './planta.js';
-import { interpretar, entender, fraseDaAcao } from './observacao.js';
+import { interpretar, entender, fraseDaAcao, perguntaFalta } from './observacao.js';
 import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.15.0';
+const VERSAO = '0.16.0';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -174,7 +174,7 @@ function gravarHist(curto) {
       proj: curto && comMapa.has(f.id) ? null : f.proj || null, assin: f.assin || '',
       manual: f.manual || null, correcoes: f.correcoes || [], motorV: f.motorV || 0, escala: f.escala || null, marcas: f.marcas || 0, ladr: f.ladr || null,     // a correção manual e o histórico dela ficam com a foto
       ap: f.ap ?? undefined, pilotoManual: f.pilotoManual ?? undefined, localManual: f.localManual || undefined, obs: f.obs || undefined, toques: f.toques && f.toques.length ? f.toques : undefined, zonas: f.zonas && f.zonas.length ? f.zonas : undefined, desf: f.desf && f.desf.length ? f.desf : undefined, obsPend: f.obsPend || undefined, conferir: f.conferir || undefined, recont: f.recont || undefined, pedidoRec: (f.recontando && f.pedidoRec) || undefined,       // piloto e lugar trocados à mão, observação e recontagem conferida
-      anulada: f.anulada || null, troca: f.troca || null, substitui: f.substitui || null, refaz: f.refaz || undefined, semFiltro: typeof f.semFiltro === 'number' ? f.semFiltro : undefined, filtro: f.filtro === undefined ? undefined : Boolean(f.filtro),       // rodada reiniciada, foto trocada e a contagem antes do filtro de presença
+      anulada: f.anulada || null, troca: f.troca || null, substitui: f.substitui || null, refaz: f.refaz || undefined, semFiltro: typeof f.semFiltro === 'number' ? f.semFiltro : undefined, aperto: f.aperto || undefined, filtro: f.filtro === undefined ? undefined : Boolean(f.filtro),       // rodada reiniciada, foto trocada e a contagem antes do filtro de presença
     })),
   });
 }
@@ -265,7 +265,7 @@ async function pegaFoto(id) {
 async function podaFotos(tudo = false, quantas = FOTOS_GUARDADAS) {
   try {
     const b = await bancoFoto(), t = b.transaction('foto', 'readwrite'), g = t.objectStore('foto');
-    if (tudo) { g.clear(); copiaDe.clear(); } else { const ficam = new Set([...fotos].sort((a, b) => b.id - a.id).slice(0, quantas).concat(quantas < FOTOS_GUARDADAS ? [] : fotos.filter(faltaContar)).map(f => f.id)), q = g.getAllKeys(); q.onsuccess = () => { for (const k of q.result) if (!ficam.has(k)) { g.delete(k); copiaDe.delete(k); } }; }
+    if (tudo) { g.clear(); copiaDe.clear(); } else { const ficam = new Set([...fotos].sort((a, b) => b.id - a.id).slice(0, quantas).concat(quantas < FOTOS_GUARDADAS ? [] : fotos.filter(f => faltaContar(f) || f.recontando)).map(f => f.id)), q = g.getAllKeys(); q.onsuccess = () => { for (const k of q.result) if (!ficam.has(k)) { g.delete(k); copiaDe.delete(k); } }; }
     await new Promise(ok => { t.oncomplete = ok; t.onerror = ok; t.onabort = ok; });
   } catch { /* sem banco: nada a limpar */ }
 }
@@ -282,7 +282,7 @@ async function reabrirFotos() {
   let semCopia = 0;                                // pedida antes de recarregar, mas o arquivo não está mais aqui: vale o número que ela tem
   for (const f of fotos) if (f.recontando && !f.arq) { f.recontando = false; if (f.pedidoRec) f.conferir = f.pedidoRec.conferirAntes; f.pedidoRec = null; semCopia++; }
   if (!voltou && !semCopia) return;
-  organizar(); desenhar(); desenharDetalhe(); fazerMiniaturas();
+  organizar(); desenhar(); desenharDetalhe(); fazerMiniaturas(); refazerTudo();
   if (naFila().length) processarFila();
 }
 // As versões emitidas de cada relatório de rodada ficam guardadas inteiras (o texto do relatório), num banco à parte.
@@ -338,7 +338,7 @@ const motor = new Motor(e => {
     }
   }
   if (e.fase === 'pronto') {
-    if (e.v && e.v !== MOTOR_V) { MOTOR_V = e.v; setTimeout(() => { desenhar(); desenharDetalhe(); }, 0); }
+    if (e.v && e.v !== MOTOR_V) { MOTOR_V = e.v; setTimeout(() => { desenhar(); desenharDetalhe(); refazerTudo(); }, 0); }
     nota = textoVelocidade(e);
     // sem placa de vídeo, a frase diz o motivo: é o que explica um computador bom contando devagar
     if (e.modo === 'wasm' && Array.isArray(e.avisos) && e.avisos.length && !CELULAR) nota += ' ' + e.avisos.join('. ') + '.';
@@ -570,12 +570,13 @@ function textoLugar(f) {
 
 // ---------- escala da foto e contagem de cada foto
 // O motor conta com a pessoa num tamanho padrão. A escala vem da altura e da lente gravadas na foto; sem elas, da altura do Cadastro.
-// Por quanto a foto é reduzida antes de contar: até a pessoa ficar no tamanho padrão (alvo), nunca ampliada.
+// Por quanto a foto é reduzida (ou ampliada, até 1,8 vez) antes de contar: até a pessoa ficar no tamanho padrão (alvo).
 // Se reduzir até 5% a mais tira uma fileira ou coluna inteira de ladrilhos, reduz: a foto do Mavic 4 Pro a 70 m passa de 70 ladrilhos
 // para 54 com 1,5% a menos de detalhe. Só em foto grande, de drone.
 function fatorDaFoto(W, H, alvo) {
-  let fator = Math.max(1, Math.min(3.3, alvo));
+  let fator = Math.max(0.55, Math.min(3.3, alvo));
   if (Math.abs(fator - 1) < 0.04) fator = 1;
+  if (fator < 1) return fator;                    // foto de 12 MP: ampliada até a mesma escala das outras. Sem isso faltavam mais uns 12% na multidão apertada (medido em 31/12)
   if (W * H < 12e6) return fator;
   const lados = f => [Math.ceil(Math.round(W / f) / NUCLEO_MOTOR), Math.ceil(Math.round(H / f) / NUCLEO_MOTOR)], [nx, ny] = lados(fator);
   let melhor = fator, menos = nx * ny;
@@ -594,7 +595,7 @@ function escalaDaFoto(f) {
   const h = daFoto ? d.altura_rel_m + cfg.encaixe.decolagem : cfg.altura_rota;
   const gsd = h * aberturaDaLente(d) / lado;
   // fator: por quanto a foto é reduzida antes de contar. Foto com mais detalhe que o padrão (voo baixo, lente fechada) é reduzida.
-  // Foto com menos detalhe (voo alto, cópia reduzida) é contada como está: ampliar triplicaria o tempo de contagem. Ela sai com aviso.
+  // Foto com menos detalhe (12 MP) é ampliada: assim todas as rodadas são contadas do mesmo jeito.
   const alvo = gsdPadrao() / gsd, fator = fatorDaFoto(d.largura || 0, d.altura || 0, alvo);
   return { fator, alvo, gsd, h, origem: daFoto ? 'foto' : 'cadastro', rapida: Boolean(cfg.rapida) };
 }
@@ -1142,8 +1143,9 @@ function desenharPiloto() {
   }).join('');
   // o que falta publicar, dos dois pilotos, da mais nova para a mais velha: tocar leva até a rodada, onde ficam os avisos e o botão de publicar
   const devendo = rodadas.filter(r => r.ini !== null && r.calc && SOLO[r.pil] && (!r.pub || mudouDepoisDePublicar(r))).sort((a, b) => b.ini - a.ini), vista = devendo.slice(0, 6);
+  const prontas = revisoesProntas();
   $('faltaPub').hidden = !devendo.length;
-  $('faltaPub').innerHTML = devendo.length ? '<b>Falta publicar:</b>' + vista.map(r => `<button type="button" class="bt" data-ver-rodada="${rodadas.indexOf(r)}">${hora(r.ini)} · ${esc(piloto(SOLO[r.pil].id))}${r.pub ? ' (revisão)' : r.aContar ? ' (contando)' : ''}</button>`).join('') + (devendo.length > vista.length ? `<span>e mais ${devendo.length - vista.length}</span>` : '') : '';
+  $('faltaPub').innerHTML = devendo.length ? '<b>Falta publicar:</b>' + vista.map(r => `<button type="button" class="bt" data-ver-rodada="${rodadas.indexOf(r)}">${hora(r.ini)} · ${esc(piloto(SOLO[r.pil].id))}${r.pub ? ' (revisão)' : r.aContar ? ' (contando)' : ''}</button>`).join('') + (devendo.length > vista.length ? `<span>e mais ${devendo.length - vista.length}</span>` : '') + (prontas.length > 1 ? `<button type="button" class="bt forte" data-pub-revisoes>Publicar as ${prontas.length} rodadas refeitas</button>` : '') : '';
   $('btImportar').lastChild.textContent = cfg.piloto_atual === null ? 'Importar cartão' : 'Importar cartão de ' + piloto(SOLO[cfg.piloto_atual].id);
 }
 // Um cartão por vez: o segundo espera o primeiro acabar de ser lido (dois ao mesmo tempo repetiam fotos). O piloto é o da hora em que foi escolhido.
@@ -1254,6 +1256,7 @@ async function lerCartao(lista, origem, destino, pilotoDaHora) {
   $('fotosSub').textContent = lote.resumo + '. Toque numa foto para ver os dados dela.';
   const voltaram = refaz ? devolverVoos() : [];
   seriePelaFoto(); salvarHist(); organizar(); desenhar(); desenharDetalhe(); desenharCadastroAchadas(); fazerMiniaturas(); avisarVolta(voltaram);
+  refazerTudo();
   const paraContar = naFila().length > 0;
   if (!paraContar) {
     lote.fim = lote.fim || Date.now(); salvarHist(); desenharCartoes(); publicarSozinho();
@@ -1345,7 +1348,7 @@ async function processarFila() {
         // foto na avenida: conta só os ladrilhos que tocam a área de público (com a folga do encaixe e mais 4 m); o resto é telhado e rua vizinha
         const L = antes && !SEM_ATALHO ? ladrilhosDaArea(planta, antes, f.d.largura, f.d.altura, escala.fator, NUCLEO_MOTOR, cfg.encaixe.folga + SOBRA_LADRILHO) : null;
         const parte = L && L.total > 0 && L.total < L.nx * L.ny;
-        const contar = () => motor.contar(f.id, b, { fator: escala.fator, ladrilhos: parte ? L.usar : null, semFiltro: cfg.filtro === false, conferir: f.conferir ? 2 : 0 }, a => {
+        const contar = () => motor.contar(f.id, b, { fator: escala.fator, ladrilhos: parte ? L.usar : null, semFiltro: cfg.filtro === false, conferir: f.conferir ? Math.min(LEITURAS, Math.max(2, f.conferir)) : 0, gsd: escala.gsd }, a => {
           f.andamento = a.feito / a.total; f.parcial = a.soma;
           f.falta = a.feito ? (a.ms / a.feito) * (a.total - a.feito) : 0;
           atualizarAndamento(f); mostrarCorrida(f);
@@ -1366,16 +1369,22 @@ async function processarFila() {
         const daFoto = r.soma, somaFinal = aplicarToques(f, red, daFoto, escala.gsd);          // o que o operador marcou na foto continua valendo na contagem nova
         const noBanco = await guardaRed(f.id, red);
         // a correção manual da foto, se houver, continua valendo: contar de novo só troca o número automático
-        Object.assign(f, { pessoas: somaFinal, semFiltro: typeof r.semFiltro === 'number' ? r.semFiltro : r.soma, filtro: Boolean(r.filtro), red: noBanco && selecionada !== f ? null : red, ms: performance.now() - t0, modo: r.modo, situacao: 'contada', andamento: 1,
+        Object.assign(f, { pessoas: somaFinal, semFiltro: typeof r.semFiltro === 'number' ? r.semFiltro : r.soma, filtro: Boolean(r.filtro), aperto: Math.round(r.aperto || 0), red: noBanco && selecionada !== f ? null : red, ms: performance.now() - t0, modo: r.modo, situacao: 'contada', andamento: 1,
           ladr: parte ? { nx: L.nx, ny: L.ny, fator: escala.fator, usar: Array.from(L.usar).join('') } : null,
           motorV: r.v || MOTOR_V, escala: { fator: Math.round(r.fator * 1e6) / 1e6, alvo: Math.round(escala.alvo * 1000) / 1000, h: Math.round(escala.h), cm: Math.round(escala.gsd * 1000) / 10, origem: escala.origem, ...(escala.rapida ? { rapida: true } : {}) }, marcas: r.pts ? r.pts.length / 3 : 0 });
         f.conferida = Boolean(r.conferida);
         await encaixar(f, red);
-        if (f.pedidoRec) {                          // recontagem pedida no botão: guarda o antes e o depois
+        if (f.pedidoRec && f.pedidoRec.refeita) {   // refeita com o motor novo, igual em todas as rodadas
+          soltarManual(f, 'rodada refeita com a contagem corrigida');
+          const depois = Math.round(autoDaFoto(f) || 0);
+          f.recont = null; f.correcoes = [...(f.correcoes || []), { acao: 'recontada', quando: Date.now(), anterior: f.pedidoRec.antes, valor: depois, auto: depois, setor: null, regiao: regiaoDaFoto(f).tipo, origem: 'rodada refeita com a contagem corrigida', obs: '' }];
+          f.pedidoRec = null;
+        } else if (f.pedidoRec) {                   // recontagem pedida no botão: guarda o antes e o depois
           const depois = Math.round(autoDaFoto(f) || 0), quando = Date.now();
-          if (f.conferida) f.recont = { antes: f.recont && f.pedidoRec.primeiro !== undefined ? f.pedidoRec.primeiro : f.pedidoRec.antes, depois, quando, vezes: r.conferida }; else f.recont = null;
+          if (f.conferida) f.recont = { antes: f.recont && f.pedidoRec.primeiro !== undefined ? f.pedidoRec.primeiro : f.pedidoRec.antes, depois, quando, vezes: r.conferida, serie: [...((f.conferida && f.recont && f.recont.serie) || [f.pedidoRec.antes]), depois].slice(-8) }; else f.recont = null;
           f.correcoes = [...(f.correcoes || []), { acao: 'recontada', quando, anterior: f.pedidoRec.antes, valor: depois, auto: depois, setor: null, regiao: regiaoDaFoto(f).tipo, origem: f.conferida ? `recontagem automática (média de ${r.conferida} contagens)` : 'contagem normal', obs: '' }];
           f.pedidoRec = null;
+          if (f.fala && f.fala.falta) { const q = perguntaFalta(depois).pergunta, de = f.fala.falta; f.fala = { txt: `Contei de novo: de ${int(de)} para ${int(depois)}. Se ainda faltar gente, toque no número certo:`, opcoes: q.opcoes, ctx: f.fala.ctx }; }
         }
         // o lugar da foto mudou enquanto ela era contada, e o pedaço que interessa agora não foi contado: volta para a fila (uma vez por lugar)
         if (f.semMapa && f.pose && !f.descartada && antes && (f.pose.s !== antes.s || f.pose.t !== antes.t || f.pose.gsd !== antes.gsd)) denovo = true;
@@ -1626,8 +1635,9 @@ function desenhar() {
   // fotos contadas com o motor antigo: dá para contar de novo as que estão com o arquivo aberto
   const antigas = MOTOR_V ? fotos.filter(f => f.situacao === 'contada' && !f.descartada && desatualizada(f)) : [], abertas = antigas.filter(f => f.arq);
   $('avisoMotorAntigo').hidden = !antigas.length;
-  $('motorAntigoTxt').textContent = `${plural(antigas.length, 'foto foi contada', 'fotos foram contadas')} ${antigas.every(f => f.motorV === MOTOR_V) ? 'com o filtro de presença ' + (cfg.filtro ? 'desligado' : 'ligado') + ', diferente do que está no Cadastro' : 'com o motor antigo'}.` + (abertas.length < antigas.length ? ` ${abertas.length ? 'Só ' + abertas.length + ' estão' : 'Nenhuma está'} com o arquivo aberto: importe as fotos de novo para poder contar.` : '');
-  $('btRecontarAntigas').hidden = !abertas.length; $('btRecontarAntigas').disabled = ocupado;
+  const refazendoAgora = fotos.filter(f => f.recontando && f.pedidoRec && f.pedidoRec.refeita).length;
+  $('motorAntigoTxt').textContent = refazendoAgora ? `Refazendo todas as rodadas com a contagem corrigida, do mesmo jeito: faltam ${plural(refazendoAgora, 'foto', 'fotos')}. Pode importar voo novo: ele passa na frente.` : `${plural(antigas.length, 'foto foi contada', 'fotos foram contadas')} ${antigas.every(f => f.motorV === MOTOR_V) ? 'com o filtro de presença ' + (cfg.filtro ? 'desligado' : 'ligado') + ', diferente do que está no Cadastro' : 'com o motor antigo'}.` + (abertas.length < antigas.length ? ` ${abertas.length ? 'Só ' + abertas.length + ' estão' : 'Nenhuma está'} com o arquivo aberto: importe as fotos de novo para poder contar.` : '');
+  $('btRecontarAntigas').hidden = !abertas.length || refazendoAgora > 0; $('btRecontarAntigas').disabled = ocupado;
   desenharCartoes();
 }
 
@@ -1721,6 +1731,7 @@ async function desenharDetalhe() {
         naPlanta && reg.tipo === 'setor' ? linha('Em toda a área de público da foto', `${pessoasTxt(somaProj(f))}, em ${plural(f.proj.idx.length, 'pedaço de quadrante', 'pedaços de quadrante')}`) : '',
         naPlanta ? linha(f.ladr ? 'Nos trechos contados da foto' : 'Na foto inteira', `${pessoasTxt(f.pessoas)} (inclui o que está fora da área de público; não entra na conta)` + (f.ladr ? ` · contados ${f.ladr.usar.split('1').length - 1} de ${f.ladr.nx * f.ladr.ny} ladrilhos, os que tocam a área de público` : '')) : '',
         f.motorV >= 3 && f.filtro !== undefined ? linha('Filtro de presença', !f.filtro ? 'desligado no Cadastro: vale a contagem sem filtro' : (f.semFiltro || 0) - f.pessoas >= 0.5 ? `tirou ${pessoasTxt((f.semFiltro || 0) - f.pessoas)} ${f.ladr ? 'dos trechos contados' : 'da foto inteira'}: sem o filtro seriam ${int(f.semFiltro)}. É o que o motor tomava por gente em sombra, telhado, árvore ou chão` : 'ligado; não tirou nada nesta foto') : '',
+        f.aperto >= 1 ? linha('Multidão apertada', `acrescentou ${pessoasTxt(f.aperto)} nesta foto: onde uma cabeça encosta na outra o motor vê menos gente do que há`) : '',
         linha('Motor de contagem', f.motorV >= 2 ? `versão ${f.motorV}` + (f.escala ? (f.escala.rapida ? ' · contagem rápida' : '') + ` · foto ${f.escala.fator > 1.04 ? 'reduzida ' + dec(f.escala.fator, 2) + ' vezes, para a escala ' + (f.escala.rapida ? 'da contagem rápida' : 'padrão') : 'contada no tamanho original'} (altura ${f.escala.origem === 'foto' ? 'gravada na foto' : 'do Cadastro'}: ${int(f.escala.h)} m; ${dec(f.escala.cm || 0)} cm de chão por ponto)` : '') : 'versão antiga'),
       ];
     })()),
@@ -1822,7 +1833,7 @@ async function desenharDetalhe() {
 const alvoDoForm = f => (pelaPlanta(f) ? parseInt($('corrRegiao').value, 10) || null : null);          // por trecho: null = toda a área de público
 const setoresNaFoto = f => (pelaPlanta(f) ? TODOS_SETORES.filter(id => autoNoSetor(planta, f.proj, id).partes > 0) : []);
 const ondeCorrecao = c => (c.setor ? 'no setor ' + nomeSetor(c.setor) : c.regiao === 'publico' ? 'na área de público da foto' : 'na foto inteira');
-const textoRec = f => (f.recont && f.conferida ? ` Corrigida automaticamente às ${horaSeg(f.recont.quando)}: de ${int(f.recont.antes)} para ${int(f.recont.depois)}.` + ` É a média de ${f.recont.vezes || 2} contagens da mesma foto.` + ' Repetir confere de novo e dá este mesmo número. Para acertar o que sobrou, marque o erro na foto.' : '');
+const textoRec = f => (f.recont && f.conferida ? ` Corrigida automaticamente às ${horaSeg(f.recont.quando)}: de ${int(f.recont.antes)} para ${int(f.recont.depois)}.` + ` É a média de ${f.recont.vezes || 2} leituras da mesma foto.` + ((f.recont.vezes || 2) < LEITURAS ? ' Tocar de novo faz mais uma leitura.' : ' Já são as 8 leituras possíveis.') : '');
 // Uma linha do histórico da foto, em palavras (já com os textos digitados protegidos).
 function feitoNaFoto(c) {
   if (c.acao === 'restaurada') return `restaurada a contagem automática (a correção era ${int(c.anterior)})`;
@@ -1839,7 +1850,7 @@ function desenharAuto() {
   const f = selecionada, r = f && f.recont && f.conferida ? f.recont : null;
   $('autoTxt').textContent = !f || f.situacao !== 'contada' ? '' : f.recontando ? (f.agora ? `Analisando de novo: ${Math.round(100 * f.andamento)}%. O número só muda quando terminar.` : 'Na fila para analisar de novo.')
     : f.falhaRec ? f.falhaRec : !f.arq ? 'O arquivo desta foto não está mais guardado: importe a foto de novo para corrigir.'
-      : r ? `Correção automática pronta: de ${int(r.antes)} para ${int(r.depois)}.` + (Math.round(autoDaFoto(f) || 0) !== r.depois ? ` Agora, com o que mudou depois na foto: ${int(autoDaFoto(f) || 0)}.` : '') + (manualVale(f) ? ' Está valendo o número digitado à mão: toque em "Restaurar a contagem automática" para usar este.' : '') : '';
+      : r ? `Correção automática pronta, com ${r.vezes || 2} leituras: ${(r.serie && r.serie.length > 2 ? r.serie : [r.antes, r.depois]).map(v => int(v)).join(' → ')}.` + ((r.vezes || 2) < LEITURAS ? ' Pode tocar de novo: cada toque faz mais uma leitura.' : ' Já são as 8 leituras possíveis. Se ainda estiver errado, diga o número ou risque a área.') + (Math.round(autoDaFoto(f) || 0) !== r.depois ? ` Agora, com o que mudou depois na foto: ${int(autoDaFoto(f) || 0)}.` : '') + (manualVale(f) ? ' Está valendo o número digitado à mão: toque em "Restaurar a contagem automática" para usar este.' : '') : '';
   $('btAuto').disabled = !f || !f.arq || Boolean(f.recontando); $('btObs').disabled = false;          // durante a análise a observação é salva; só não pede outra análise
 }
 function desenharCorrecao() {
@@ -1912,11 +1923,18 @@ function restaurarAutomatica() {
 }
 // Conta de novo fotos já contadas (motor novo, ou altura acertada no Cadastro). A correção manual de cada foto é mantida.
 // Corrigir automaticamente: conta a foto duas vezes, a segunda espelhada, e fica com a média; o que só uma das vezes viu sai em laranja.
-// Pode ser pedida quantas vezes a pessoa quiser. São sempre duas contagens: com quatro ou mais, medido em 30/12, uma foto de teste melhorou
-// (8,9 para 14,3, com 19 pessoas) e outra piorou (25 para 21, com umas 34). Sem conferir: volta à contagem normal.
+// Cada toque faz uma leitura a mais (2, 3, 4... até 8), sempre de um jeito diferente, e vale a média de todas: o número se firma a cada toque.
+// Sem conferir: volta à contagem normal. O número digitado à mão deixa de valer (fica no histórico): quem toca aqui quer a contagem do programa.
+const LEITURAS = 8;
+function soltarManual(f, motivo) {
+  if (!temManual(f)) return;
+  f.correcoes = [...(f.correcoes || []), { acao: 'restaurada', quando: Date.now(), anterior: f.manual.valor, valor: Math.round(autoDaFoto(f) || 0), setor: f.manual.setor || null, regiao: f.manual.regiao, origem: motivo, obs: '' }];
+  f.manual = null;
+}
 function pedirRecontagem(f, conferir) {
   f.falhaRec = ''; f.pedidoRec = { conferirAntes: f.conferir || 0, antes: Math.round(autoDaFoto(f) || 0), ...(f.conferida && f.recont ? { primeiro: f.recont.antes } : {}) };
-  f.conferir = conferir ? 1 : 0;
+  if (conferir) soltarManual(f, 'corrigir automaticamente');
+  f.conferir = conferir ? Math.min(LEITURAS, Math.max(2, (f.conferida && f.recont ? f.recont.vezes || 2 : 1) + 1)) : 0;
 }
 function recontarFoto(f, conferir) {
   if (!f || !f.arq || f.situacao !== 'contada' || f.descartada || f.recontando) return;
@@ -2136,6 +2154,14 @@ async function executarObs(f, r, ctx) {
   if (r.local) { f.obsPend = ''; f.fala = { txt: `Isso é do lugar da foto, não da contagem: ${r.motivo.replace(/^para /, 'para ')}.` }; salvarHist(); await redesenhar(); return; }
   if (r.area && r.revisao && (f.marcas || 0) <= 40 && !/do palco|do telhado|da parte construída|da árvore|da barraca/.test(r.area)) r = { ...r, area: '' };          // poucas marcações e coisa pequena (moto, luz): ver uma a uma é mais rápido que riscar
   if (r.area) { f.fala = { txt: r.area, ctx, opcoes: [{ rotulo: 'Ver uma a uma', r: { acoes: [], entendeu: true, revisao: r.revisao || { motivo: 'Diga quais não são gente.', onde: null } } }] }; salvarHist(); await redesenhar(); riscar(f, ctx); return; }
+  if (r.uteis) {
+    f.obsPend = ''; f.fala = { txt: 'Entendi: só vale quem está na rua, na calçada e nas esquinas do evento. Prédio, casa e telhado ficam fora da conta. ' + (f.arq ? 'Contando esta foto de novo.' : '') };
+    salvarHist(); if (f.arq) recontarFoto(f, true); else await redesenhar(); return;
+  }
+  if (r.pergunta && r.recontar) {                  // falta gente, sem dizer quanta: conta de novo já, e deixa os números à mão
+    f.obsPend = ''; f.fala = { txt: (f.arq && !f.recontando ? 'Entendi: falta gente. Contando de novo com mais leituras. Se ainda faltar, toque no número certo:' : r.pergunta.texto), opcoes: r.pergunta.opcoes, ctx, falta: f.arq && !f.recontando ? Math.round(oficial(f) || 1) : 0 };
+    salvarHist(); if (f.arq && !f.recontando) recontarFoto(f, true); else await redesenhar(); return;
+  }
   if (r.pergunta) f.fala = { txt: r.pergunta.texto, opcoes: r.pergunta.opcoes, ctx };
   else {
     let s = null, rev = r.revisao || null;
@@ -2385,6 +2411,16 @@ function falar() {
   $('btFalar').textContent = 'Parar'; $('obsBts').innerHTML = ''; $('detObsTxt').textContent = 'Pode falar. Por exemplo: "as da direita não são gente" ou "são doze pessoas".';
   try { ditado.start(); } catch { ditado = null; $('btFalar').textContent = 'Falar'; }
 }
+// Refazer todas as rodadas do mesmo jeito: cada foto contada por uma versão antiga do motor é contada de novo, uma leitura cada, na mesma escala.
+// O número digitado à mão sai só quando a contagem nova fica pronta, e continua no histórico; o que foi marcado na foto (não é gente, área riscada)
+// continua valendo. Começa sozinho ao abrir a versão nova; voo importado enquanto isso passa na frente. Nada vai para o link sem o operador.
+function refazerTudo(pedido = false) {
+  if (!MOTOR_V || CELULAR && !pedido) return 0;
+  const fs = fotos.filter(f => f.arq && f.situacao === 'contada' && !f.descartada && !f.recontando && (f.motorV < MOTOR_V || pedido && desatualizada(f)));
+  for (const f of fs) { f.falhaRec = ''; f.pedidoRec = { conferirAntes: f.conferir || 0, antes: Math.round(oficial(f) || 0), refeita: true }; f.conferir = 0; f.conferida = false; }
+  if (fs.length) recontar(fs);
+  return fs.length;
+}
 function recontar(lista) {
   let n = 0;
   for (const f of lista) if (f.arq && f.situacao === 'contada' && !f.descartada) { if (f.recontando) continue; f.recontando = true; f.andamento = 0; n++; }
@@ -2402,16 +2438,18 @@ async function fotoSoComPublico(f, alvo, apara = false) {
     if (!qs.length) { b.close && b.close(); throw new Error('o setor não aparece nesta foto'); }
     const kx = c.width / f.pose.W, ky = c.height / f.pose.H;
     if (apara) {
-      const X = qs.flatMap(q => q.pontos.map(p => p[0] * kx)), Y = qs.flatMap(q => q.pontos.map(p => p[1] * ky)), lim = (v, m) => Math.max(0, Math.min(m, v));
+      const F = alvo ? 0 : cfg.encaixe.folga / f.pose.gsd, X = qs.flatMap(q => q.pontos.flatMap(p => [(p[0] - F) * kx, (p[0] + F) * kx])), Y = qs.flatMap(q => q.pontos.flatMap(p => [(p[1] - F) * ky, (p[1] + F) * ky])), lim = (v, m) => Math.max(0, Math.min(m, v));
       dx = Math.floor(lim(Math.min(...X), b.width)); dy = Math.floor(lim(Math.min(...Y), b.height));
       const w = Math.ceil(lim(Math.max(...X), b.width)) - dx, h = Math.ceil(lim(Math.max(...Y), b.height)) - dy;
       if (w < 8 || h < 8) { b.close && b.close(); throw new Error('o setor não aparece nesta foto'); }
       c.width = w; c.height = h;
     }
-    ctx.drawImage(b, -dx, -dy);
-    ctx.beginPath(); ctx.rect(0, 0, c.width, c.height);
-    for (const q of qs) { q.pontos.forEach(([u, v], i) => (i ? ctx.lineTo(u * kx - dx, v * ky - dy) : ctx.moveTo(u * kx - dx, v * ky - dy))); ctx.closePath(); }
-    ctx.fillStyle = '#000'; ctx.fill('evenodd');
+    // Fica tudo o que a Central conta: os setores, a faixa do meio da avenida e a folga em volta. Só prédio, casa e telhado saem.
+    const m = document.createElement('canvas'); m.width = c.width; m.height = c.height;
+    const mx = m.getContext('2d'); mx.lineJoin = 'round'; mx.lineWidth = alvo ? 1 : 2 * cfg.encaixe.folga / f.pose.gsd * kx;
+    for (const q of qs) { mx.beginPath(); q.pontos.forEach(([u, v], i) => (i ? mx.lineTo(u * kx - dx, v * ky - dy) : mx.moveTo(u * kx - dx, v * ky - dy))); mx.closePath(); mx.fill(); mx.stroke(); }
+    ctx.drawImage(m, 0, 0); ctx.globalCompositeOperation = 'source-in'; ctx.drawImage(b, -dx, -dy);
+    ctx.globalCompositeOperation = 'destination-over'; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, c.width, c.height); m.width = 0;
   } else ctx.drawImage(b, 0, 0);
   b.close && b.close();
   const blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.92));
@@ -3356,7 +3394,20 @@ $('lista').addEventListener('change', e => { const m = e.target.closest('[data-m
 $('loteTudo').onchange = e => { marcadas.clear(); if (e.target.checked) for (const f of fotos) if (doAtual(f) && !f.anulada && !f.descartada) marcadas.add(f.id); $('loteTxt').textContent = ''; for (const m of document.querySelectorAll('[data-marca]')) m.checked = marcadas.has(+m.dataset.marca); desenharLote(); };
 $('loteAuto').onclick = corrigirLote; $('loteSalvar').onclick = () => emFila(() => anotarLote());
 $('loteObs').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('loteSalvar').onclick(); } };
+const revisoesProntas = () => rodadas.filter(r => r.ini !== null && r.calc && r.pub && !r.aContar && !r.fotos.some(f => f.recontando) && mudouDepoisDePublicar(r)).sort((a, b) => a.ini - b.ini);
+async function publicarRevisoes(bt) {
+  bt.disabled = true; let n = 0, res = null;
+  for (let v = 0; v < 40; v++) {
+    const r = revisoesProntas()[0]; if (!r) break;
+    res = await publicarRevisao(r); if (!res || !res.ok) break;
+    n++; organizar();
+  }
+  organizar(); desenhar();
+  $('pubAviso').hidden = false; $('pubAviso').className = 'aviso ' + (res && !res.ok ? 'confere grave' : 'bom');
+  $('pubAviso').textContent = `${plural(n, 'rodada refeita publicada', 'rodadas refeitas publicadas')} no link de resultados.` + (res && !res.ok ? ' Parou aqui: ' + res.texto : ' As publicações anteriores continuam guardadas.');
+}
 $('faltaPub').onclick = e => {
+  const tudo = e.target.closest('[data-pub-revisoes]'); if (tudo) { publicarRevisoes(tudo); return; }
   const b = e.target.closest('[data-ver-rodada]'), r = b && rodadas[+b.dataset.verRodada];
   if (!r) return;
   if (r.pil !== cfg.piloto_atual) escolherPiloto(r.pil);
@@ -3396,7 +3447,7 @@ $('tela').onclick = e => {
 };
 $('detObs').oninput = () => { if (selecionada) rascunhos.set(selecionada.id, $('detObs').value); };
 $('detObs').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('btObs').onclick(); } };
-$('btRecontarAntigas').onclick = () => recontar(fotos.filter(f => MOTOR_V && !f.descartada && desatualizada(f)));
+$('btRecontarAntigas').onclick = () => refazerTudo(true);
 $('btGrade').onclick = () => { grade = !grade; $('btGrade').setAttribute('aria-pressed', grade); $('btGrade').setAttribute('aria-pressed', grade); desenharDetalhe(); };
 $('btDescartar').onclick = () => {
   if (!selecionada) return;

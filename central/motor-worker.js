@@ -171,6 +171,24 @@ function aplicarPiso(dens, w, h, k, minimo) {
   for (let i = 0; i < dens.length; i++) { if (S[i] < minimo) dens[i] = 0; else soma += dens[i]; }
   return soma;
 }
+// Multidão apertada. Onde há mais de umas 2 pessoas por metro quadrado, uma cabeça encosta na outra e a rede conta a menos. Medido em 31/12 em nove
+// pedaços de fotos reais do evento, contados a olho: até 2,2 por m² ela acerta; com 2,7 faltam uns 10%; com 3,3, 25%; com 3,6, 33%.
+// A conta usa a lotação em volta de cada ponto (4,5 m) e acrescenta o que falta, no máximo 45%. Medido de dia: à noite falta conferir.
+const APERTO = { desde: 2.2, inclina: 0.22, teto: 1.45, volta: 4.5 };
+function acertarAperto(dens, w, h, metros) {        // metros: lado de uma célula no chão
+  if (!(metros > 0.02 && metros < 1)) return 0;
+  const k = Math.max(3, Math.round(APERTO.volta / metros) | 1), S = somaJanela(dens, w, h, k), r = (k - 1) >> 1, a = metros * metros;
+  let mais = 0;
+  for (let y = 0; y < h; y++) {
+    const alt = Math.min(h - 1, y + r) - Math.max(0, y - r) + 1;
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x; if (dens[i] <= 0) continue;
+      const lot = S[i] / (alt * (Math.min(w - 1, x + r) - Math.max(0, x - r) + 1) * a), c = Math.min(APERTO.teto, 1 + APERTO.inclina * (lot - APERTO.desde));
+      if (c > 1) { mais += dens[i] * (c - 1); dens[i] *= c; }
+    }
+  }
+  return mais;
+}
 // Marcações: cada mancha separada do mapa (depois do piso) vira uma marcação no centro dela, com as pessoas que a mancha soma.
 // Gente espalhada dá manchas de cerca de uma pessoa; multidão fechada dá uma mancha grande, que a tela mostra só no mapa de calor.
 // Devolve [x, y, pessoas, ...] em pontos da foto original.
@@ -286,9 +304,10 @@ async function contar(id, imagem, op) {
   const bruta = soma, k = manifesto.janela;
   soma = aplicarPiso(dens, wd, hd, k, manifesto.piso);
   const semFiltro = densB ? aplicarPiso(densB, wd, hd, k, manifesto.piso) : soma;      // o que a contagem daria sem o filtro de presença
+  const aperto = acertarAperto(dens, wd, hd, op && op.gsd > 0 ? op.gsd * CEL * fx : 0); soma += aperto;
   const pts = marcar(dens, wd, hd, CEL * fx);
   const duv = conf ? duvidosas(pts, mapas, wd, hd, CEL * fx) : null;
-  diga({ tipo: 'contada', id, conferida: conf ? vezes : 0, duv, soma, bruta, semFiltro, filtro: temFiltro, wd, hd, cel: CEL * fx, fator: fx, nx, ny, ladrilhos: total / vezes, dens, pts, modo, v: manifesto.v, ms: performance.now() - t0 }, [dens.buffer, pts.buffer]);
+  diga({ tipo: 'contada', id, conferida: conf ? vezes : 0, duv, soma, bruta, aperto, semFiltro: semFiltro + aperto, filtro: temFiltro, wd, hd, cel: CEL * fx, fator: fx, nx, ny, ladrilhos: total / vezes, dens, pts, modo, v: manifesto.v, ms: performance.now() - t0 }, [dens.buffer, pts.buffer]);
 }
 
 self.onmessage = async e => {

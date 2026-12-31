@@ -1,6 +1,6 @@
 {
-  "v": 4,
-  "nome": "DM-Count (pesos NWPU) na escala padrão, com filtro de presença e piso de confiança",
+  "v": 5,
+  "nome": "DM-Count (pesos NWPU) na escala padrão, com filtro de presença e piso de confiança, com acerto da multidão apertada",
   "partes": [
     "dmcount_nwpu.1.bin",
     "dmcount_nwpu.2.bin",

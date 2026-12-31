@@ -301,6 +301,14 @@ export function entender(texto, ctx = {}) {
   if (tem1(/\b(?:setor|local|lugar|posicao|localizacao|piloto|drone)\b.*\b(?:errad|trocad|incorret|outr)[oa]s?\b|\bfora do (?:lugar|local)\b/) && !tem1(/\b(?:ponto|marcac|bolinha|circulo)/) && !num
     || tem1(/^(?:ess[ea]|est[ea]|a) (?:foto|imagem) (?:eh|foi|fica) (?:tirada )?d[oae]\b/) && !tem1(re('\\bGENTE\\b'))) return { ...nada(), entendeu: false, local: true, motivo: 'para mudar o lugar ou o piloto, escolha em "Local da foto" ou "Piloto desta foto"' };
   if (!comConta) return interpretar(texto, ctx);
+  const cru = texto.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''), temNum = /\d/.test(cru.replace(/\b(?:masp|santos|setor|foto|quadra)\s*\d+/g, '')) || num && !/\b(?:masp|santos|setor|foto|quadra)\s*\d+/.test(cru);
+  // "falta gente", dito de qualquer jeito e com qualquer lugar junto: nunca vira pergunta de tirar gente
+  const faltaGente = /\bmais (?:gente|pessoas?|publico|povo)\b|\b(?:muito |super |bem )?(?:lotad[oa]|apertad[oa])\b|\bmuito chei[oa]\b|\b(?:cont\w+|numero|esta|ta|veio|deu) (?:\w+ ){0,2}(?:a menos|menos gente|pouc[oa]s?|baix[oa])\b|\b(?:falt\w+|esquec\w+|deix\w+ de|nao) (?:\w+ ){0,3}(?:contar|contou|contad[oa]s?|conta)\b|\bcort(?:ou|a|ando|ada|ado|ar|e)\b/.test(cru);
+  const lugarInutil = /\b(?:predios?|casas?|telhados?|edificios?|construc\w+|paredes?|lajes?|varandas?|sacadas?|janelas?|inut\w+|fora do evento)\b/.test(cru);
+  const marcado = /\b(?:marc\w+|bolinhas?|pontos?|circulos?)\b/.test(cru), tirar = /\b(?:tir\w+|remov\w+|apag\w+)\b/.test(cru);
+  if (!temNum && !marcado && !tirar && (lugarInutil && !/\b(?:gente|pessoas?) (?:n[oa]s?|em cima d\w+) /.test(cru) || /\blugar(?:es)? ut\w+|\b(?:calcada|rua|pista|avenida)s? (?:tambem )?cont/.test(cru)) && !faltaGente) return { ...RECONTA.r, uteis: true };
+  if (!temNum && !marcado && !tirar && faltaGente && !(lugarInutil && !/\bmais (?:gente|pessoas?)\b/.test(cru))) return { ...perguntaFalta(a), recontar: true };
+  if (!temNum && /\b(?:cont[ae]r?|analis\w+|corrig\w+|corrija|olh[ae]|ve(?:ja|rifica\w*)|refa\w+) (?:\w+ ){0,6}(?:de novo|novamente|outra vez|direito|melhor|bem|cert[oa]|com atencao)\b|^\s*(?:corrija|corrige|corrigir|reconta\w*|refaz|refaca)\s*[.!]*$/.test(cru)) return RECONTA.r;
   // conta em cima do número de agora: dobro, metade, porcentagem
   const pc = t.match(/\b(\d+) porcento\b/);
   if (pc && !num) {
