@@ -345,7 +345,7 @@ export function tracosNaFoto(planta, pose) {
       const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 10));
       for (let q = 0; q < n; q++) pts.push(pose.paraPixel(a[0] + (b[0] - a[0]) * q / n, a[1] + (b[1] - a[1]) * q / n));
     }
-    quadras.push({ id: st.id, lado: st.lado, pontos: pts, rotulo: pose.paraPixel(Math.max(st.s_ini, Math.min(st.s_fim, pose.s)), st.lado === 'MASP' ? 14 : -14) });
+    quadras.push({ id: st.id, lado: st.lado, pontos: pts, rotulo: pose.paraPixel((Math.max(st.s_ini, s0 + 10) + Math.min(st.s_fim, s1 - 10)) / 2, st.lado === 'MASP' ? 14 : -14) });
   }
   const malha = [];
   for (let s = Math.max(0, Math.floor(s0 / 10) * 10); s <= Math.min(planta.comprimento, s1); s += 10) malha.push([pose.paraPixel(s, -planta.tMax), pose.paraPixel(s, planta.tMax)]);

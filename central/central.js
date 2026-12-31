@@ -1,13 +1,14 @@
 // Central de operação (link do operador).
 // Carrega o cartão do drone, lê os dados de dentro das fotos, conta as pessoas, encaixa cada foto na planta pelo GPS,
 // calcula o público pelo método de Jacobs, organiza os 18 setores pelos dois pilotos e publica a rodada no link de resultados.
-import { lerFoto, distanciaKm } from './fotos.js';
+import { lerFoto, distanciaKm, numeroDaFoto, porNumero } from './fotos.js';
 import { Motor } from './motor.js';
 import { temChave, guardarChave, testar, gravarJson, lerJson, gravarArquivos } from './publicar.js';
 import { carregarPlanta, poseDaFoto, reduzir, projetar, partesVistas, tracosNaFoto, rotaPorSetor, rotaPorTrecho, setorDoLado, ondeFica, ladrilhosDaArea, aberturaDaLente, CAMERAS } from './planta.js';
+import { interpretar, fraseDaAcao } from './observacao.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.10.0';
+const VERSAO = '0.11.0';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -26,7 +27,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const int = n => Math.round(n).toLocaleString('pt-BR');
 const cem = n => n >= 10000 ? (Math.round(n / 100) * 100).toLocaleString('pt-BR') : n >= 1000 ? (Math.round(n / 10) * 10).toLocaleString('pt-BR') : int(n);   // mesmo arredondamento do link de resultados
-const pct = x => (x >= 0.9995 ? '100' : (100 * x).toFixed(x < 0.995 ? 1 : 0).replace('.', ',')) + '%';
+const pct = x => (x >= 1.0005 ? String(Math.floor(100 * x + 1e-9)) : x >= 0.9995 ? '100' : (100 * x).toFixed(x < 0.995 ? 1 : 0).replace('.', ',')) + '%';
 const dec = (x, casas = 1) => x.toFixed(casas).replace('.', ',');
 const doisDig = n => String(n).padStart(2, '0');
 const fuso = { timeZone: 'America/Sao_Paulo' };
@@ -146,7 +147,7 @@ const fotos = (Array.isArray(guardado.fotos) ? guardado.fotos : []).map(r => ({
   anulada: r.anulada || null, troca: r.troca || null, substitui: r.substitui || null,
   manual: r.manual && typeof r.manual.valor === 'number' ? r.manual : null, correcoes: Array.isArray(r.correcoes) ? r.correcoes : [],
   motorV: r.motorV || (typeof r.pessoas === 'number' ? 1 : 0), escala: r.escala || null,
-  ap: r.ap === 0 || r.ap === 1 ? r.ap : null, pilotoManual: r.pilotoManual === 0 || r.pilotoManual === 1 ? r.pilotoManual : null, localManual: localValido(r.localManual) ? r.localManual : null, obs: typeof r.obs === 'string' ? r.obs : '', toques: Array.isArray(r.toques) ? r.toques : [], conferir: typeof r.conferir === 'number' ? r.conferir : r.conferir ? 1 : 0, recont: r.recont || null, conferida: Boolean(r.recont),
+  ap: r.ap === 0 || r.ap === 1 ? r.ap : null, pilotoManual: r.pilotoManual === 0 || r.pilotoManual === 1 ? r.pilotoManual : null, localManual: localValido(r.localManual) ? r.localManual : null, obs: typeof r.obs === 'string' ? r.obs : '', toques: Array.isArray(r.toques) ? r.toques : [], zonas: Array.isArray(r.zonas) ? r.zonas : [], desf: Array.isArray(r.desf) ? r.desf : [], obsPend: typeof r.obsPend === 'string' ? r.obsPend : '', conferir: typeof r.conferir === 'number' ? r.conferir : r.conferir ? 1 : 0, recont: r.recont || null, conferida: Boolean(r.recont),
   situacao: typeof r.pessoas === 'number' ? 'contada' : 'sem-arquivo',
 }));
 let seq = guardado.seq || 0, nLote = guardado.nLote || 0;
@@ -158,7 +159,7 @@ function salvarHist() {
       lote: f.lote || 0, setorManual: f.setorManual || null, quandoManual: f.quandoManual, descartada: Boolean(f.descartada),
       proj: f.proj || null, assin: f.assin || '',
       manual: f.manual || null, correcoes: f.correcoes || [], motorV: f.motorV || 0, escala: f.escala || null, marcas: f.marcas || 0, ladr: f.ladr || null,     // a correção manual e o histórico dela ficam com a foto
-      ap: f.ap ?? undefined, pilotoManual: f.pilotoManual ?? undefined, localManual: f.localManual || undefined, obs: f.obs || undefined, toques: f.toques && f.toques.length ? f.toques : undefined, conferir: f.conferir || undefined, recont: f.recont || undefined,       // piloto e lugar trocados à mão, observação e recontagem conferida
+      ap: f.ap ?? undefined, pilotoManual: f.pilotoManual ?? undefined, localManual: f.localManual || undefined, obs: f.obs || undefined, toques: f.toques && f.toques.length ? f.toques : undefined, zonas: f.zonas && f.zonas.length ? f.zonas : undefined, desf: f.desf && f.desf.length ? f.desf : undefined, obsPend: f.obsPend || undefined, conferir: f.conferir || undefined, recont: f.recont || undefined,       // piloto e lugar trocados à mão, observação e recontagem conferida
       anulada: f.anulada || null, troca: f.troca || null, substitui: f.substitui || null, refaz: f.refaz || undefined, semFiltro: typeof f.semFiltro === 'number' ? f.semFiltro : undefined, filtro: f.filtro === undefined ? undefined : Boolean(f.filtro),       // rodada reiniciada, foto trocada e a contagem antes do filtro de presença
     })),
   });
@@ -174,6 +175,7 @@ const salvarReg = () => gravar('central-rev', registro);
 let publicado = ler('central-pub');
 if (!Array.isArray(publicado.rodadas)) publicado = { rodadas: [] };
 
+let cartaoPreso = false;                          // alguma foto não coube no computador: a contagem ainda lê do cartão
 let cartaoLivre = false;                          // as fotos da última importação já estão copiadas neste computador
 const rascunhos = new Map();                      // observação digitada ou falada e ainda não salva, por foto
 const marcadas = new Set();                       // fotos marcadas na lista, para corrigir ou anotar várias de uma vez
@@ -223,6 +225,12 @@ function bancoFoto() {
   return bancoFotoP;
 }
 async function guardaFoto(id, arq) {               // devolve a foto já guardada, ou null se não deu
+  const f = await porFoto(id, arq);
+  if (f) return f;
+  await podaFotos(false, 30);                      // sem espaço: solta as cópias mais antigas e tenta mais uma vez
+  return porFoto(id, arq);
+}
+async function porFoto(id, arq) {
   try {
     const b = await bancoFoto();
     await new Promise((ok, falha) => { const t = b.transaction('foto', 'readwrite'); t.objectStore('foto').put(arq, id); t.oncomplete = ok; t.onerror = () => falha(t.error); t.onabort = () => falha(t.error); });
@@ -235,10 +243,11 @@ async function pegaFoto(id) {
     return await new Promise((ok, falha) => { const q = b.transaction('foto').objectStore('foto').get(id); q.onsuccess = () => ok(q.result || null); q.onerror = () => falha(q.error); });
   } catch { return null; }
 }
-async function podaFotos(tudo = false) {
+// Só ficam cópias de fotos que estão no histórico: as mais novas. Cópia de foto que não está mais nele (histórico zerado ou perdido) sai.
+async function podaFotos(tudo = false, quantas = FOTOS_GUARDADAS) {
   try {
     const b = await bancoFoto(), t = b.transaction('foto', 'readwrite'), g = t.objectStore('foto');
-    if (tudo) g.clear(); else { const q = g.getAllKeys(); q.onsuccess = () => { for (const k of q.result.sort((a, b) => b - a).slice(FOTOS_GUARDADAS)) g.delete(k); }; }
+    if (tudo) g.clear(); else { const ficam = new Set([...fotos].sort((a, b) => b.id - a.id).slice(0, quantas).map(f => f.id)), q = g.getAllKeys(); q.onsuccess = () => { for (const k of q.result) if (!ficam.has(k)) g.delete(k); }; }
     await new Promise(ok => { t.oncomplete = ok; t.onerror = ok; t.onabort = ok; });
   } catch { /* sem banco: nada a limpar */ }
 }
@@ -248,7 +257,7 @@ async function reabrirFotos() {
   for (const f of [...fotos].sort((a, b) => b.id - a.id).slice(0, FOTOS_GUARDADAS)) {
     if (f.arq) continue;
     const arq = await pegaFoto(f.id);
-    if (!arq || f.arq) continue;
+    if (!arq || f.arq || (f.d.bytes && arq.size !== f.d.bytes)) continue;          // cópia que não é desta foto: não usa
     f.arq = arq; voltou++;
     if (f.situacao === 'sem-arquivo') f.situacao = CELULAR ? 'espera' : 'fila';
   }
@@ -304,6 +313,7 @@ const motor = new Motor(e => {
   $('motorBarra').hidden = e.fase !== 'baixando';
   if (e.fase === 'baixando') $('motorBarra').firstElementChild.style.width = (100 * e.baixado / e.total).toFixed(1) + '%';
   $('estado').className = 'estado' + (e.fase === 'pronto' ? ' ok' : e.fase === 'erro' ? ' falha' : '');
+  if (e.fase !== 'baixando') setTimeout(desenharAntes, 0);
   $('estadoTxt').textContent = e.fase === 'pronto' ? 'Motor pronto' : e.fase === 'erro' ? 'Motor com problema' : 'Ligando o motor';
 });
 
@@ -425,19 +435,21 @@ function poseNoPonto(f, l) {
 // O que o operador tocou na foto: "tira" apaga a marcação que não é gente; "poe" acrescenta uma pessoa que o motor não viu.
 // Muda o mapa da contagem no próprio lugar, e por isso o setor certo é que muda. O mapa do motor fica guardado (dados0): dá para desfazer.
 const raioToque = f => 100 / Math.max(0.5, (f.escala && f.escala.cm) || (f.pose ? f.pose.gsd * 100 : 0) || 1.8);          // 1 metro, em pontos da foto
-function marcaPerto(red, x, y, raio) {
+function marcaPerto(red, x, y, raio, usadas = null) {          // usadas: marcações que outro toque já tomou
   let melhor = -1, d2 = raio * raio;
-  for (let i = 0; red.pts && i < red.pts.length / 3; i++) { const d = (red.pts[3 * i] - x) ** 2 + (red.pts[3 * i + 1] - y) ** 2; if (d <= d2) { d2 = d; melhor = i; } }
+  for (let i = 0; red.pts && i < red.pts.length / 3; i++) { if (usadas && usadas.has(i)) continue; const d = (red.pts[3 * i] - x) ** 2 + (red.pts[3 * i + 1] - y) ** 2; if (d <= d2) { d2 = d; melhor = i; } }
   return melhor;
 }
 function aplicarToques(f, red, soma, gsd) {
   red.dados0 = red.dados0 || red.dados.slice(); red.soma0 = red.soma0 ?? soma;
   const dados = red.dados = red.dados0.slice(), lado = red.lado || 8 * red.p, raio = gsd ? 1 / gsd : raioToque(f);
   let total = red.soma0;
+  const jaSairam = new Set(), vistas = new Map();          // cada marcação sai uma vez só, e só responde por tantas pessoas acrescentadas quantas ela vale
   for (const t of f.toques || []) {
     const bx = Math.max(0, Math.min(red.w - 1, Math.floor(t.x / lado))), by = Math.max(0, Math.min(red.h - 1, Math.floor(t.y / lado)));
-    const i = marcaPerto(red, t.x, t.y, raio);
-    if (t.t === 'poe') { t.v = i >= 0 ? 0 : 1; dados[by * red.w + bx] += t.v; total += t.v; continue; }          // se a contagem nova já viu essa pessoa, não soma outra
+    const i = marcaPerto(red, t.x, t.y, raio, t.t === 'tira' ? jaSairam : new Set([...vistas].filter(([j, n]) => n >= Math.max(1, Math.round(red.pts[3 * j + 2]))).map(([j]) => j)));
+    if (t.t === 'poe') { t.v = i >= 0 ? 0 : 1; if (i >= 0) vistas.set(i, (vistas.get(i) || 0) + 1); dados[by * red.w + bx] += t.v; total += t.v; continue; }          // se a contagem nova já viu essa pessoa, não soma outra
+    if (i >= 0) jaSairam.add(i);
     let falta = i >= 0 ? red.pts[3 * i + 2] : 0; const quer = falta;
     for (let r = 0; r <= 24 && falta > 0.01; r++) for (let y = by - r; y <= by + r; y++) for (let x = bx - r; x <= bx + r; x++) {
       if (Math.max(Math.abs(x - bx), Math.abs(y - by)) !== r || x < 0 || y < 0 || x >= red.w || y >= red.h) continue;
@@ -447,20 +459,27 @@ function aplicarToques(f, red, soma, gsd) {
   }
   return Math.max(0, total);
 }
+// Quem muda a contagem de uma foto (toque, observação, revisão, fim de uma recontagem) entra numa fila só, um de cada vez.
+let filaMapas = Promise.resolve();
+function naVez(fazer) { const vez = filaMapas.then(fazer); filaMapas = vez.catch(() => {}); return vez; }
 async function tocarNaFoto(f, x, y, folga) {
   const red = f.red || (f.red = await pegaRed(f.id));
-  if (!red || f.situacao !== 'contada' || f.descartada) return;
+  if (f.situacao !== 'contada' || f.descartada) return;
+  if (!red) { if (selecionada === f) $('marcarTxt').textContent = 'O mapa desta foto não está mais guardado: toque em "' + $('btAuto').textContent + '" e marque depois.'; return; }
   const raio = Math.max(raioToque(f), folga), antes = Math.round(autoDaFoto(f) || 0);
-  const ja = (f.toques || []).findIndex(t => Math.hypot(t.x - x, t.y - y) <= raio);
-  if (ja >= 0) f.toques = f.toques.filter((_, i) => i !== ja);                    // tocar de novo desfaz
-  else { const i = marcaPerto(red, x, y, raio); f.toques = [...(f.toques || []), i >= 0 ? { t: 'tira', x: red.pts[3 * i], y: red.pts[3 * i + 1] } : { t: 'poe', x, y }]; }
-  f.pessoas = aplicarToques(f, red, f.pessoas, 0);
-  await guardaRed(f.id, red); f.proj = null; await encaixar(f, red);
+  let ja = -1, dJa = raio;
+  (f.toques || []).forEach((t, i) => { const d = Math.hypot(t.x - x, t.y - y); if (d <= dJa) { dJa = d; ja = i; } });
+  const i = marcaPerto(red, x, y, ja >= 0 ? dJa * 0.999 : raio, tiradas(f, red));          // a marcação ao lado de uma já tirada, se foi nela que tocou
+  if (ja >= 0 && i < 0) f.toques = f.toques.filter((_, k) => k !== ja);                    // tocar de novo desfaz
+  else f.toques = [...(f.toques || []), i >= 0 ? { t: 'tira', x: red.pts[3 * i], y: red.pts[3 * i + 1] } : { t: 'poe', x, y }];
+  if ((f.zonas || []).length) { f.zonas = []; f.toques = f.toques.map(({ z, ...t }) => t); }          // o operador mexeu à mão: a região deixa de se refazer sozinha
+  f.desf = []; f.fala = null;
+  const cor = autoDaCorrecao(f); await refazerSoma(f, red); acompanharManual(f, cor);
   organizar();
   const depois = Math.round(autoDaFoto(f) || 0), hist = f.correcoes || [], ult = hist.at(-1), txt = textoToques(f);
   // uma sequência de toques é uma linha só no histórico
   f.correcoes = ult && ult.acao === 'marcada' && Date.now() - ult.quando < 600000 ? [...hist.slice(0, -1), { ...ult, quando: Date.now(), valor: depois, para: txt }] : [...hist, { acao: 'marcada', quando: Date.now(), anterior: antes, valor: depois, para: txt, origem: 'operador, na foto' }];
-  salvarHist(); desenhar(); await desenharDetalhe();
+  salvarHist();
 }
 function textoToques(f) {
   const a = (f.toques || []).filter(t => t.t === 'tira').length, b = (f.toques || []).filter(t => t.t === 'poe').length;
@@ -473,7 +492,7 @@ async function encaixar(f, red) {              // leva a contagem da foto para o
   red = red || f.red || await pegaRed(f.id);
   if (!red) { f.proj = null; f.semMapa = true; return; }
   if (f.ladr && f.escala) {                    // só parte da foto foi contada: o encaixe de agora ainda cai dentro do que foi contado?
-    const L = ladrilhosDaArea(planta, p, f.d.largura, f.d.altura, f.escala.fator, NUCLEO_MOTOR, cfg.encaixe.folga);
+    const L = ladrilhosDaArea(planta, p, f.d.largura, f.d.altura, f.ladr.fator || f.escala.fator, NUCLEO_MOTOR, cfg.encaixe.folga);
     const cabe = L.nx === f.ladr.nx && L.ny === f.ladr.ny && L.usar.every((v, i) => !v || f.ladr.usar[i] === '1');
     if (!cabe) { f.proj = null; f.semMapa = true; return; }
   }
@@ -487,6 +506,7 @@ async function refazerEncaixe() {              // a planta chegou, ou um ajuste 
     else if (f.situacao === 'contada' && (!f.proj || f.assin !== assinatura())) await encaixar(f);
   }
   salvarHist(); organizar(); desenhar(); desenharDetalhe(); desenharRota();
+  if (!lendo && naFila().length) processarFila();
 }
 function textoLugar(f) {
   if (!f.pose) return '';
@@ -507,6 +527,7 @@ function fatorDaFoto(W, H, alvo) {
   let melhor = fator, menos = nx * ny;
   for (const f of [W / (NUCLEO_MOTOR * (nx - 1)), H / (NUCLEO_MOTOR * (ny - 1))].sort((a, b) => a - b)) {
     if (!Number.isFinite(f) || f <= fator || f > 1.05 * Math.max(1, alvo)) continue;
+    if (Math.abs(f - 1) < 0.04) continue;        // o motor trata fator tão perto de 1 como 1: a lista de ladrilhos não bateria, e a foto dava erro (Mavic 2 Pro acima de uns 74 m)
     const [a, b] = lados(f);
     if (a * b < menos) { menos = a * b; melhor = f; }
   }
@@ -597,10 +618,35 @@ const doAtual = f => !solo() || cfg.piloto_atual === null || pilDe(f) === cfg.pi
 // O drone que tirou a foto é o do outro piloto, pelo número de série do Cadastro.
 const droneTrocado = f => { if (!solo() || f.descartada) return false; const d = ladoPeloCadastro(chaveDrone(f)); return Boolean(d) && d !== SOLO[pilDe(f)].id; };
 const mesmoPil = (x, r) => !solo() || x.pil === undefined || x.pil === null || x.pil === r.pil;
+const antesPeloNumero = (a, b) => porNumero(a.d.arquivo, b.d.arquivo) || a.id - b.id;
+// As fotos de uma rodada, da menor para a maior. Se o contador da câmera virou no meio (9999 e depois 0001), vale a hora gravada.
+function ordemNaRodada(fs) {
+  const ns = fs.map(f => numeroDaFoto(f.d.arquivo)).filter(n => n !== null), virou = ns.length > 1 && Math.max(...ns) - Math.min(...ns) > 5000 && fs.every(f => tempo(f) !== null);
+  return [...fs].sort((a, b) => (virou ? tempo(a) - tempo(b) : 0) || antesPeloNumero(a, b));
+}
+// Um piloto que emenda uma volta na outra (menos de 6 minutos entre elas, ou a volta de retorno): são duas medições. Juntas, as fotos da
+// segunda volta viravam "de sobra" e o público mais novo não era contado. Só separa quando os dois pedaços percorrem quase toda a avenida:
+// refazer umas fotos no fim da volta continua na mesma rodada. O corte fica na maior pausa; sem pausa, onde a primeira volta terminou.
+function separarVoltas(r) {
+  const fs = r.fotos.filter(f => f.pose && !f.descartada), n = fs.length, quase = 0.8 * planta.mapa.comprimento_m, MIN = 8;
+  if (n < 2 * MIN) return [r];
+  const alcance = lista => { let a = Infinity, b = -Infinity; return lista.map(f => { a = Math.min(a, f.pose.s - f.pose.largura_m / 2); b = Math.max(b, f.pose.s + f.pose.largura_m / 2); return b - a; }); };
+  const ida = alcance(fs), volta = alcance([...fs].reverse()).reverse();
+  let corte = 0, nota = -1;
+  for (let i = MIN; i <= n - MIN; i++) {
+    if (ida[i - 1] < quase || volta[i] < quase) continue;
+    const pausa = tempo(fs[i]) - tempo(fs[i - 1]), v = pausa + (ida[i - 1] + volta[i]) / 1000;          // no empate da pausa, os dois pedaços mais compridos
+    if (v > nota + 1e-6) { nota = v; corte = i; }
+  }
+  if (!corte) return [r];
+  const t = tempo(fs[corte]), parte = lista => ({ ...r, ini: tempo(lista[0]), fim: tempo(lista.at(-1)), fotos: lista, drones: new Set(lista.map(chaveDrone)), ult: new Map() });
+  const antes = r.fotos.filter(f => tempo(f) < t), depois = r.fotos.filter(f => tempo(f) >= t);
+  return antes.length && depois.length ? [parte(antes), ...separarVoltas(parte(depois))] : [r];
+}
 function organizar() {
   rodadas = [];
   for (const f of fotos) if (f.anulada) { f.setor = null; f.lado = null; f.extra = false; }     // rodada reiniciada: fora das rodadas, só no histórico
-  const comHora = fotos.filter(f => !f.anulada && tempo(f) !== null).sort((a, b) => tempo(a) - tempo(b) || a.id - b.id);
+  const comHora = fotos.filter(f => !f.anulada && tempo(f) !== null).sort((a, b) => tempo(a) - tempo(b) || antesPeloNumero(a, b));
   for (const pil of solo() ? [0, 1] : [null]) {              // um piloto por vez: as rodadas de cada um são separadas
   let atual = null;
   for (const f of pil === null ? comHora : comHora.filter(f => pilDe(f) === pil)) {
@@ -613,6 +659,7 @@ function organizar() {
     atual.fotos.push(f); atual.fim = t; atual.drones.add(k); atual.ult.set(k, t);
   }
   }
+  if (solo() && planta) rodadas = rodadas.flatMap(separarVoltas);
   rodadas.sort((a, b) => a.ini - b.ini);
   const semHora = fotos.filter(f => !f.anulada && tempo(f) === null);
   if (semHora.length) rodadas.push({ ini: null, fim: null, fotos: semHora, drones: new Set(), pil: solo() ? pilDe(semHora[0]) : null });
@@ -657,7 +704,7 @@ function encaixarSoltas(r, soltas, ladoDaFoto, pelaOrdem) {
     if (r.vaga.has(f.setorManual)) { r.semSetor.push(f); continue; }
     r.vaga.set(f.setorManual, f); f.setor = f.setorManual; f.lado = grupoAMao(f) || grupoDoSetor(f.setorManual, r).id;
   }
-  for (const f of soltas.filter(f => !f.setorManual).sort((a, b) => (tempo(a) ?? 0) - (tempo(b) ?? 0) || a.id - b.id)) {
+  for (const f of soltas.filter(f => !f.setorManual).sort((a, b) => (tempo(a) ?? 0) - (tempo(b) ?? 0) || antesPeloNumero(a, b))) {
     const l = ladoDaFoto(f);
     const livres = pelaOrdem && cfg.tipo === 'teste' && r.ini !== null ? (l ? ladoDe(l).setores : grupos().flatMap(g => g.setores)).filter(id => !r.vaga.has(id)) : [];
     if (livres.length) { r.vaga.set(livres[0], f); f.setor = livres[0]; f.lado = grupoAMao(f) || grupoDoSetor(livres[0], r).id; } else r.semSetor.push(f);
@@ -905,6 +952,7 @@ function desfazerReinicio(id) {
   e.refazer = null; if (registro.refazendo && registro.refazendo.id === id) registro.refazendo = null;
   e.eventos.push({ quando: Date.now(), tipo: 'desfeito', texto: `Reinício desfeito às ${horaSeg(Date.now())}: as fotos voltaram para a conta` });
   salvarReg(); salvarHist(); organizar(); desenhar(); desenharDetalhe();
+  if (naFila().length) processarFila();
 }
 
 // ---------- importação (cada importação vira um "cartão baixado")
@@ -929,25 +977,88 @@ function faltaPiloto() {
 }
 function escolherPiloto(i) {
   cfg.piloto_atual = i; salvarCfg(); $('pilAviso').hidden = true; $('pilCx').classList.remove('falta');
+  $('pubAviso').hidden = true;                    // "Rodada 1 publicada" era do outro piloto
   marcadas.clear(); marcando = false; corrAberta = false;
   if (selecionada && !doAtual(selecionada)) selecionada = null;
   desenhar(); desenharDetalhe();
 }
+// Quando é a próxima medição: a mesma regra que vai para o link do cliente (40 minutos depois da última foto, e 20 entre 22h e 1h).
+function desenharRelogio() {
+  const agora = Date.now(), ult = Math.max(0, ...rodadas.filter(r => r.ini !== null && r.fim <= agora + 3 * 60000).map(r => r.fim)), el = $('relogioTxt');
+  if (!ult || agora - ult > 3 * 3600000) { el.hidden = true; return; }
+  const h = new Date(ult - 3 * 3600000).getUTCHours(), ate = ult + (h >= 22 || h < 1 ? 20 : 40) * 60000, min = Math.round((ate - agora) / 60000);
+  el.hidden = false; el.classList.toggle('tarde', min < 0);
+  el.textContent = `Próxima medição até as ${hora(ate)} · ` + (min > 0 ? `faltam ${min} min` : min === 0 ? 'é agora' : `passou ${-min} min`);
+}
+// ---------- conferência antes do evento: some quando está tudo certo e já há fotos
+let espacoLivre = null, tomada = null;
+async function medirComputador() {
+  try { const e = await navigator.storage.estimate(); espacoLivre = e.quota - e.usage; } catch { espacoLivre = null; }
+  try { const b = await navigator.getBattery(); tomada = { ligada: b.charging || b.level > 0.98, carga: b.level }; } catch { tomada = null; }
+  desenharAntes();
+}
+function itensAntes() {
+  const L = [], por = (ok, curto, txt, ir) => L.push({ ok, curto, txt, ir }), e = motor.estado;
+  por(cfg.tipo === 'oficial', 'tipo de operação', cfg.tipo === 'oficial' ? 'Operação oficial.' : 'A operação está como TESTE. Antes da primeira medição de verdade, mude para "Oficial".', 'cadTipo');
+  por(ligada, 'chave de acesso', ligada ? 'Chave de acesso ligada: dá para publicar.' : 'A chave de acesso não está ligada: não dá para publicar.', 'ligaChave');
+  const velhas = rodadas.filter(rodadaVelha).length, noLink = publicado.teste ? publicado.rodadas.length : 0;
+  if (velhas || noLink) por(false, 'sobras de teste', [velhas ? `${plural(velhas, 'rodada antiga', 'rodadas antigas')} neste aparelho` : '', noLink ? `${plural(noLink, 'rodada de teste', 'rodadas de teste')} no link do cliente` : ''].filter(Boolean).join(' e ') + '. Tire em Relatórios, "Começar do zero".', 'btZerar');
+  if (e.fase === 'pronto') por(e.modo === 'webgpu', 'placa de vídeo', e.modo === 'webgpu' ? 'Contagem na placa de vídeo.' : 'A contagem não está na placa de vídeo e vai demorar: use o Chrome atualizado neste computador.');
+  else por(false, 'motor de contagem', e.fase === 'erro' ? 'O motor de contagem não ligou: recarregue a página.' : 'O motor de contagem ainda está ligando.');
+  for (const i of [0, 1]) {
+    const a = cfg.aeronaves[i], nome = `${piloto(SOLO[i].id)} (${a.apelido})`;
+    if (!a.serie.trim()) { por(false, 'série do ' + a.apelido, `${nome}: falta o número de série no Cadastro.`, 'cadAeronaves'); continue; }
+    const f = fotos.filter(f => igual(chaveDrone(f), a.serie) && f.d.quando !== null && Date.now() - f.d.quando < 24 * 3600000).sort((x, y) => x.d.quando - y.d.quando).at(-1);
+    const torto = f && (f.d.quando > Date.now() + 3 * 60000 || f.d.avisos.some(t => /relógio do drone/.test(t)));
+    por(f ? !torto : null, 'relógio do ' + a.apelido, !f ? `${nome}: com a primeira foto importada aparece aqui a hora do relógio do drone.` : torto ? `${nome}: a foto saiu marcada ${hora(f.d.quando)} de ${dia(f.d.quando)}, e o relógio ou o fuso do drone precisa ser conferido.` : `${nome}: a última foto está marcada ${hora(f.d.quando)}. Confira se foi nessa hora.`);
+  }
+  if (espacoLivre !== null) por(espacoLivre > 3e9, 'espaço no computador', espacoLivre > 3e9 ? 'Há espaço para guardar as fotos.' : `O Chrome informa só ${dec(espacoLivre / 1e9)} GB livres para guardar as fotos.`);
+  if (tomada) por(tomada.ligada, 'tomada', tomada.ligada ? 'Computador na tomada.' : `Computador fora da tomada, com ${pct(tomada.carga)} de bateria.`);
+  return L;
+}
+function desenharAntes() {
+  const L = solo() && !CELULAR ? itensAntes() : [], falta = L.filter(x => x.ok === false), cx = $('antesCx');
+  cx.hidden = !L.length || (!falta.length && fotos.length > 0);
+  cx.classList.toggle('bom', !falta.length);
+  $('antesTit').innerHTML = falta.length ? `<b>Antes do evento: ${falta.length === 1 ? 'falta 1 coisa' : 'faltam ' + falta.length + ' coisas'}.</b> ${esc(falta.map(x => x.curto).join(', '))}` : '<b>Tudo pronto para o evento.</b>';
+  const html = L.map(x => `<li class="${x.ok ? 'ok' : x.ok === null ? 'espera' : ''}">${esc(x.txt)}${!x.ok && x.ir ? ` <button type="button" class="bt" data-antes="${x.ir}">Ir para lá</button>` : ''}</li>`).join('');
+  if ($('antesLista').dataset.h !== html) { $('antesLista').innerHTML = html; $('antesLista').dataset.h = html; }
+}
+$('antesLista').onclick = e => {
+  const b = e.target.closest('[data-antes]'); if (!b) return;
+  irPara(b.dataset.antes === 'btZerar' ? 'relatorios' : 'cadastro');
+  const alvo = $(b.dataset.antes); alvo.scrollIntoView({ block: 'center' }); if (alvo.focus) alvo.focus();
+};
 function desenharPiloto() {
   $('pilCx').hidden = !solo();
+  desenharRelogio(); desenharAntes();
   if (!solo()) return;
   $('pilBts').innerHTML = SOLO.map((g, i) => {
-    const n = rodadas.filter(r => r.ini !== null && r.pil === i).length, a = cfg.aeronaves[i];
-    return `<button type="button" class="pil" data-pil="${i}" aria-pressed="${cfg.piloto_atual === i}"><b>${esc(piloto(g.id))}</b><span>${g.drone}${a.serie ? ' · ' + esc(a.serie) : ''}${n ? ' · ' + plural(n, 'rodada', 'rodadas') : ''}</span></button>`;
+    const dele = rodadas.filter(r => r.ini !== null && r.pil === i), n = dele.length, a = cfg.aeronaves[i], ult = dele.at(-1), falta = dele.filter(r => r.calc && !r.pub).length;
+    return `<button type="button" class="pil" data-pil="${i}" aria-pressed="${cfg.piloto_atual === i}"><b>${esc(piloto(g.id))}</b><span>${g.drone}${a.serie ? ' · ' + esc(a.serie) : ''}${n ? ' · ' + plural(n, 'rodada', 'rodadas') : ''}</span>${ult ? `<span>Última às ${hora(ult.ini)}${falta ? ` · <strong class="falta-pub">${falta} sem publicar</strong>` : ' · tudo publicado'}</span>` : ''}</button>`;
   }).join('');
   $('btImportar').lastChild.textContent = cfg.piloto_atual === null ? 'Importar cartão' : 'Importar cartão de ' + piloto(SOLO[cfg.piloto_atual].id);
 }
-async function importar(lista, origem, destino) {
-  const ap = !solo() ? null : destino && (destino.pil === 0 || destino.pil === 1) ? destino.pil : cfg.piloto_atual;          // guardado agora: trocar o piloto no meio da leitura não mistura as fotos
+// Um cartão por vez: o segundo espera o primeiro acabar de ser lido (dois ao mesmo tempo repetiam fotos). O piloto é o da hora em que foi escolhido.
+let lendo = 0, filaCartoes = Promise.resolve();
+function importar(lista, origem, destino) {
+  const todos = [...lista], pil = cfg.piloto_atual, geracao = zeradas;
+  lendo++;
+  const vez = filaCartoes.then(() => (geracao === zeradas ? lerCartao(todos, origem, destino, pil) : null)).finally(() => {
+    if (--lendo) return;
+    const f = fotos.find(f => f.agora);
+    if (ocupado && corrida && f) mostrarCorrida(f); else if (!ocupado) publicarSozinho();
+  });
+  filaCartoes = vez.catch(e => { carga({ titulo: 'Não consegui ler este cartão', feito: 0, total: 1, detalhe: 'Importe de novo. ' + String(e && e.message || e) }); });
+  return filaCartoes;
+}
+async function lerCartao(lista, origem, destino, pilotoDaHora) {
+  const ap = !solo() ? null : destino && (destino.pil === 0 || destino.pil === 1) ? destino.pil : pilotoDaHora;          // guardado agora: trocar o piloto no meio da leitura não mistura as fotos
   if (solo() && ap === null) { faltaPiloto(); return; }
-  const todos = [...lista], arqs = todos.filter(ehFoto);
+  const todos = [...lista], arqs = todos.filter(ehFoto).sort((a, b) => porNumero(a.name, b.name));          // a ordem é a do número da foto, não a da escolha: 17 antes de 18
   if (!arqs.length) { carga({ titulo: 'Nenhuma foto encontrada', feito: 0, total: 1, detalhe: 'O que foi escolhido não tem fotos JPEG ou PNG.' }); return; }
-  let copiadas = 0;
+  let copiadas = 0, semCopia = 0; const geracao = zeradas;
+  cartaoLivre = false; cartaoPreso = false;                             // o aviso de que já pode tirar o cartão era do anterior
   const caminho = arqs[0].webkitRelativePath || '';
   const lote = {
     id: ++nLote, quando: Date.now(), origem, pasta: caminho ? caminho.split('/').slice(0, -1).join('/') : '',
@@ -962,6 +1073,7 @@ async function importar(lista, origem, destino) {
     carga({ titulo: 'Lendo o cartão', feito: i, total: arqs.length, detalhe: `Foto ${i + 1} de ${arqs.length}: ${a.name}. Não tire o cartão ainda.` });
     let d = null;
     try { d = await lerFoto(a); } catch { /* arquivo ilegível: conta como ignorado */ }
+    if (geracao !== zeradas) return;               // zeraram o aparelho no meio da leitura
     if (!d) { lote.ignoradas++; continue; }
     const ja = d.sha256 && fotos.find(f => f.d.sha256 === d.sha256);
     if (ja) {
@@ -970,15 +1082,22 @@ async function importar(lista, origem, destino) {
       if (ap !== null) ja.ap = ap;
       if (d.quando !== null && ja.d.data_hora === d.data_hora && ja.d.quando !== d.quando) { ja.d.quando = d.quando; ja.d.fuso = d.fuso; }      // importada antes da versão 0.7.1, sem o fuso do drone
       const fechada = !ja.arq || ja.situacao === 'erro';          // a que deu erro (cartão tirado antes da hora) volta para a fila com o arquivo novo
-      const copiaJa = await guardaFoto(ja.id, a); if (copiaJa) copiadas++;
+      const copiaJa = await guardaFoto(ja.id, a); if (copiaJa) copiadas++; else semCopia++;
       if (!fechada && copiaJa) ja.arq = copiaJa;
       if (fechada) { ja.arq = copiaJa || a; ja.semMini = false; if (ja.situacao === 'sem-arquivo' || ja.situacao === 'erro') ja.situacao = CELULAR ? 'espera' : 'fila'; }
       if (antiga) {                                // troca de foto por uma que já estava no histórico: ela passa a valer por este setor
         if (ja === antiga) { mesma = true; lote.repetidas++; continue; }
         ja.anulada = null; ja.descartada = false; ja.troca = null; ja.setorManual = setorParaPor(ja); ja.quandoManual = destino.quando; trocada = ja; lote.reabertas++;
       } else if (ja.anulada) {                     // era de uma rodada reiniciada: volta para a conta, sem a correção manual antiga
-        ja.anulada = null; ja.descartada = false; ja.troca = null; ja.substitui = null; ja.setorManual = null; ja.pilotoManual = null; ja.localManual = null; ja.obs = ''; ja.toques = [];          // volta como foto nova: sem o setor nem a rodada em que tinha sido posta à mão
+        const mexida = Boolean(ja.localManual) || (ja.toques || []).length > 0;
+        ja.anulada = null; ja.descartada = false; ja.troca = null; ja.substitui = null; ja.setorManual = null; ja.pilotoManual = null; ja.localManual = null; ja.obs = ''; ja.toques = []; ja.zonas = []; ja.desf = []; ja.obsPend = ''; ja.fala = null; rascunhos.delete(ja.id);          // volta como foto nova: sem o setor nem a rodada em que tinha sido posta à mão
         if (ja.d.quando !== null) ja.quandoManual = undefined;
+        if (mexida) {                              // sem as marcas e sem o lugar posto à mão, o número e o encaixe voltam a ser os do motor e do GPS
+          const red = ja.situacao === 'contada' ? ja.red || await pegaRed(ja.id) : null;
+          ja.vista = null; situar(ja); ja.proj = null; ja.semMapa = false;
+          if (red) await naVez(() => refazerSoma(ja, red)); else if (ja.situacao === 'contada') ja.semMapa = true;
+          if (ja.situacao === 'contada' && ja.semMapa && ja.pose) ja.recontando = true;
+        }
         if (refaz) ja.refaz = refaz; lote.reativadas = (lote.reativadas || 0) + 1;
       } else if (fechada) lote.reabertas++; else lote.repetidas++;
       continue;
@@ -998,7 +1117,8 @@ async function importar(lista, origem, destino) {
     if (!d.tem_dados) lote.semDados++;
     lote.bytes += a.size; lote.novas++;
     const copia = await guardaFoto(f.id, a);
-    if (copia) { f.arq = copia; copiadas++; }
+    if (geracao !== zeradas) { podaFotos(); return; }
+    if (copia) { f.arq = copia; copiadas++; } else semCopia++;
     situar(f);
     fotos.push(f);
     if (!selecionada || !doAtual(selecionada)) selecionada = f;
@@ -1022,13 +1142,14 @@ async function importar(lista, origem, destino) {
   if (lote.reabertas) resumo.push(plural(lote.reabertas, 'já estava no histórico', 'já estavam no histórico'));
   if (lote.semDados) resumo.push(plural(lote.semDados, 'sem dados do drone', 'sem dados do drone'));
   lote.resumo = resumo.join(', ');
+  cartaoPreso = !cartaoLivre && semCopia > 0;
   if (antiga) lote.resumo = mesma ? 'a foto escolhida é a mesma que já está na rodada: nada mudou' : trocada ? `${destino.setor ? 'foto do setor ' + nomeSetor(destino.setor) + ' trocada' : 'foto trocada (' + destino.onde + ')'}: saiu ${antiga.d.arquivo}, entrou ${trocada.d.arquivo}` : lote.resumo;
   $('fotosSub').textContent = lote.resumo + '. Toque numa foto para ver os dados dela.';
   salvarHist(); organizar(); desenhar(); desenharDetalhe(); desenharCadastroAchadas(); fazerMiniaturas();
   const paraContar = naFila().length > 0;
   if (!paraContar) {
     lote.fim = lote.fim || Date.now(); salvarHist(); desenharCartoes(); publicarSozinho();
-    carga({ titulo: CELULAR ? 'Cartão lido' : 'Cartão carregado', feito: 1, total: 1, fim: true, detalhe: `Cartão ${lote.id}: ${lote.resumo}.` + (cartaoLivre ? ' Já pode tirar o cartão.' : '') + (CELULAR ? ' Toque numa foto para contar.' : '') });
+    carga({ titulo: CELULAR ? 'Cartão lido' : 'Cartão carregado', feito: 1, total: 1, fim: true, detalhe: `Cartão ${lote.id}: ${lote.resumo}.` + (cartaoLivre ? ' Já pode tirar o cartão.' : cartaoPreso ? ' O computador está sem espaço para guardar a cópia das fotos: para corrigir depois, deixe o cartão no lugar.' : '') + (CELULAR ? ' Toque numa foto para contar.' : '') });
   } else processarFila();
 }
 
@@ -1049,10 +1170,13 @@ async function fazerMiniaturas() {
 }
 
 // Foto nova espera como "fila". Foto já contada que vai ser contada de novo continua valendo, com o número que tem, até o novo ficar pronto.
-const naFila = () => fotos.filter(f => f.arq && !f.descartada && (f.recontando ? f.situacao === 'contada' : f.situacao === 'fila' && !f.sobra));
+// Ordem: a foto que o operador acabou de pedir, as fotos novas, e por último as recontagens de várias de uma vez.
+const vezNaFila = f => (f.urgente ? 0 : f.recontando ? 2 : 1);
+const naFila = () => fotos.filter(f => f.arq && !f.descartada && (f.recontando ? f.situacao === 'contada' : f.situacao === 'fila' && !f.sobra)).sort((a, b) => vezNaFila(a) - vezNaFila(b));
 const megas = f => (f.d.largura * f.d.altura) / 1e6 || 12;
 
 function mostrarCorrida(f) {
+  if (lendo) return;                               // um cartão está sendo lido: a barra é dele, com o aviso para não tirar o cartão
   const fila = naFila().filter(x => x !== f);
   const total = corrida.feitas + fila.length + (f ? 1 : 0);
   let falta = f && f.falta ? f.falta : 0;
@@ -1062,46 +1186,66 @@ function mostrarCorrida(f) {
   const quanto = !ritmo ? '' : falta < 60000 ? ' · falta menos de 1 minuto' : ` · faltam cerca de ${Math.ceil(falta / 60000)} min`;
   carga({
     titulo: 'Contando as pessoas' + (solo() && f ? ' nas fotos de ' + piloto(SOLO[pilDe(f)].id) : ''), feito: corrida.feitas + (f ? f.andamento : 0), total,
-    detalhe: f ? `Foto ${corrida.feitas + 1} de ${total}: ${f.d.arquivo}${quanto}${cartaoLivre ? ' · já pode tirar o cartão' : ''}` : '',
+    detalhe: f ? `Foto ${corrida.feitas + 1} de ${total}: ${f.d.arquivo}${quanto}${cartaoLivre ? ' · já pode tirar o cartão' : cartaoPreso ? ' · NÃO tire o cartão: o computador está sem espaço para a cópia' : ''}` : '',
   });
 }
 
+// Enquanto conta: a tela não apaga (o MacBook dormindo para a contagem) e o título da aba mostra o andamento para quem está em outra janela.
+const TITULO = document.title;
+let telaAcesa = null;
+async function segurarTela() {
+  if (!ocupado || telaAcesa || document.visibilityState !== 'visible' || !navigator.wakeLock) return;
+  try { const t = await navigator.wakeLock.request('screen'); if (!ocupado || telaAcesa) { t.release(); return; } telaAcesa = t; t.onrelease = () => { if (telaAcesa === t) telaAcesa = null; }; } catch { /* sem a trava: conta igual */ }
+}
+function soltarTela() { const t = telaAcesa; telaAcesa = null; if (t) t.release().catch(() => {}); }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; segurarTela(); if (!ocupado) document.title = TITULO; });
+addEventListener('focus', () => { if (!ocupado) document.title = TITULO; });
+let zeradas = 0;                                  // quantas vezes o aparelho foi zerado: o que estava no meio não entra no histórico novo
+const limpaSobraDe = f => { if (!fotos.some(x => x.id === f.id && x.situacao === 'contada')) banco().then(b => b.transaction('red', 'readwrite').objectStore('red').delete(f.id)).catch(() => {}); };
 // Cada foto é contada uma vez só. Trocar de setor, mexer no encaixe ou reabrir o aplicativo não conta de novo.
 async function processarFila() {
   if (ocupado) return;
   ocupado = true;
-  corrida = { feitas: 0, mp: 0, ms: 0, pessoas: 0, erros: 0, t0Foto: 0, manuais: 0 };
+  corrida = { feitas: 0, mp: 0, ms: 0, pessoas: 0, erros: 0, t0Foto: 0, manuais: 0 }; segurarTela();
   try {
     for (;;) {
       const f = naFila()[0];
       if (!f) break;
-      const refaz = f.recontando === true;
+      const refaz = f.recontando === true, geracao = zeradas; let denovo = false;
       if (!refaz) f.situacao = 'contando';
       f.agora = true; f.andamento = 0; f.falta = 0; corrida.t0Foto = performance.now();
-      desenhar(); mostrarCorrida(f);
+      desenhar(); mostrarCorrida(f); document.title = `Contando ${corrida.feitas + 1} de ${corrida.feitas + naFila().filter(x => x !== f).length + 1}`;
       try {
-        const b = await createImageBitmap(f.arq);
+        let b = await createImageBitmap(f.arq);
         f.d.largura = f.d.largura || b.width; f.d.altura = f.d.altura || b.height;
         const t0 = performance.now();
         const escala = escalaDaFoto(f), antes = situar(f);
         // foto na avenida: conta só os ladrilhos que tocam a área de público (com a folga do encaixe e mais 4 m); o resto é telhado e rua vizinha
         const L = antes && !SEM_ATALHO ? ladrilhosDaArea(planta, antes, f.d.largura, f.d.altura, escala.fator, NUCLEO_MOTOR, cfg.encaixe.folga + SOBRA_LADRILHO) : null;
         const parte = L && L.total > 0 && L.total < L.nx * L.ny;
-        const r = await motor.contar(f.id, b, { fator: escala.fator, ladrilhos: parte ? L.usar : null, semFiltro: cfg.filtro === false, conferir: f.conferir ? 2 : 0 }, a => {
+        const contar = () => motor.contar(f.id, b, { fator: escala.fator, ladrilhos: parte ? L.usar : null, semFiltro: cfg.filtro === false, conferir: f.conferir ? 2 : 0 }, a => {
           f.andamento = a.feito / a.total; f.parcial = a.soma;
           f.falta = a.feito ? (a.ms / a.feito) * (a.total - a.feito) : 0;
           atualizarAndamento(f); mostrarCorrida(f);
         });
+        let r;
+        try { r = await contar(); } catch (e) {       // o motor caiu ou travou (a placa de vídeo pode sumir quando o computador dorme): liga de novo e tenta mais uma vez
+          if (geracao !== zeradas || String(e && e.message) === 'parado') throw e;
+          motor.religar(); b = await createImageBitmap(f.arq); r = await contar();
+        }
         // Da contagem fica guardado um mapa reduzido (blocos de meio metro no chão); o mapa inteiro é pesado demais para ficar na memória.
         const pose = situar(f);
         const red = reduzir(r.dens, r.wd, r.hd, pose ? pose.gsd : 0, r.cel);
         red.duv = r.duv || null;                    // na recontagem conferida: as marcações que só uma das duas vezes viu
         red.pts = r.pts || null;                    // marcações: onde o motor viu gente espalhada (x, y na foto, e quantas pessoas)
+        await naVez(async () => {                   // um toque dado neste instante espera a contagem nova terminar de ser guardada (e o contrário)
+        if (geracao !== zeradas) return;
+        refazerZonas(f, red);                       // as regiões que a observação mandou tirar valem também para as marcações novas
         const daFoto = r.soma, somaFinal = aplicarToques(f, red, daFoto, escala.gsd);          // o que o operador marcou na foto continua valendo na contagem nova
         const noBanco = await guardaRed(f.id, red);
         // a correção manual da foto, se houver, continua valendo: contar de novo só troca o número automático
         Object.assign(f, { pessoas: somaFinal, semFiltro: typeof r.semFiltro === 'number' ? r.semFiltro : r.soma, filtro: Boolean(r.filtro), red: noBanco && selecionada !== f ? null : red, ms: performance.now() - t0, modo: r.modo, situacao: 'contada', andamento: 1,
-          ladr: parte ? { nx: L.nx, ny: L.ny, usar: Array.from(L.usar).join('') } : null,
+          ladr: parte ? { nx: L.nx, ny: L.ny, fator: escala.fator, usar: Array.from(L.usar).join('') } : null,
           motorV: r.v || MOTOR_V, escala: { fator: Math.round(r.fator * 1e6) / 1e6, alvo: Math.round(escala.alvo * 1000) / 1000, h: Math.round(escala.h), cm: Math.round(escala.gsd * 1000) / 10, origem: escala.origem, ...(escala.rapida ? { rapida: true } : {}) }, marcas: r.pts ? r.pts.length / 3 : 0 });
         f.conferida = Boolean(r.conferida);
         await encaixar(f, red);
@@ -1111,6 +1255,10 @@ async function processarFila() {
           f.correcoes = [...(f.correcoes || []), { acao: 'recontada', quando, anterior: f.pedidoRec.antes, valor: depois, auto: depois, setor: null, regiao: regiaoDaFoto(f).tipo, origem: f.conferida ? `recontagem automática (média de ${r.conferida} contagens)` : 'contagem normal', obs: '' }];
           f.pedidoRec = null;
         }
+        // o lugar da foto mudou enquanto ela era contada, e o pedaço que interessa agora não foi contado: volta para a fila (uma vez por lugar)
+        if (f.semMapa && f.pose && !f.descartada && antes && (f.pose.s !== antes.s || f.pose.t !== antes.t || f.pose.gsd !== antes.gsd)) denovo = true;
+        if (f.obsPend && !denovo) await aplicarPendente(f);
+        });
         corrida.mp += megas(f); corrida.ms += f.ms; corrida.pessoas += f.pessoas; corrida.manuais += temManual(f) ? 1 : 0;
       } catch (e) {
         if (refaz) {                                // a contagem que já valia fica como estava
@@ -1119,7 +1267,8 @@ async function processarFila() {
         } else { f.situacao = 'erro'; f.erro = String(e && e.message || e); }
         f.pedidoRec = null; corrida.erros++;
       }
-      f.recontando = false; f.agora = false; corrida.feitas++;
+      if (geracao !== zeradas) { corrida = { feitas: 0, mp: 0, ms: 0, pessoas: 0, erros: 0, t0Foto: 0, manuais: 0 }; limpaSobraDe(f); continue; }          // o aparelho foi zerado no meio desta foto
+      f.recontando = denovo; f.urgente = denovo; f.agora = false; corrida.feitas++;
       for (const l of lotes) {
         if (!l.fim && fotos.filter(x => x.lote === l.id).every(x => x.situacao === 'contada' || x.situacao === 'erro' || x.descartada || x.sobra)) l.fim = Date.now();
       }
@@ -1127,8 +1276,9 @@ async function processarFila() {
       if (selecionada === f) desenharDetalhe();
     }
   } finally {
-    ocupado = false;
-    if (corrida && corrida.feitas && fotos.length) {
+    ocupado = false; soltarTela();
+    document.title = document.hasFocus() || !corrida || !corrida.feitas ? TITULO : corrida.erros ? '⚠ Foto sem contar' : '✓ Contagem pronta';
+    if (corrida && corrida.feitas && fotos.length && !lendo) {
       carga({
         titulo: corrida.erros ? `ATENÇÃO: ${plural(corrida.erros, 'foto não foi contada', 'fotos não foram contadas')}` : 'Contagem concluída', feito: corrida.feitas - corrida.erros, total: corrida.feitas, fim: !corrida.erros,
         detalhe: (corrida.erros ? 'Importe o mesmo cartão de novo: só as que faltam são contadas. ' : '') + plural(corrida.feitas - corrida.erros, 'foto contada', 'fotos contadas') + (corrida.manuais ? `. ${plural(corrida.manuais, 'correção manual foi mantida', 'correções manuais foram mantidas')}` : '') + `. Terminou às ${hora(Date.now())}.`,
@@ -1192,7 +1342,46 @@ function estadoPublicacao(r) {
   if (faltam) return { pode: ligada && !publicando, texto: `ATENÇÃO: ${plural(faltam, 'foto não foi contada', 'fotos não foram contadas')}. Importe o cartão de novo antes de publicar.` };
   if (!ligada) return { texto: 'Para publicar, ligue a chave de acesso no Cadastro.' };
   if (publicando) return { texto: 'Publicando' };
-  return { pode: true, texto: r.pendentes.length ? `Rodada parcial: ${plural(r.pendentes.length, 'setor pendente', 'setores pendentes')}. O que não foi fotografado sai como "sem medição".` : porTrecho() ? 'Rodada completa: os 18 setores estão medidos.' : 'Rodada completa: os 18 setores têm foto.' };
+  const quase = TODOS_SETORES.filter(id => { const c = r.calc.resumo.setores[id].cobertura; return c >= AREA_MEDIDA && c < 0.995; });
+  return { pode: true, texto: (cfg.sozinho && r.completa && velhaParaSozinha(r) ? 'As fotos têm mais de 3 horas: esta rodada não vai sozinha para o link, só por este botão. ' : '') + (r.pendentes.length ? `Rodada parcial: ${plural(r.pendentes.length, 'setor pendente', 'setores pendentes')}. O que não foi fotografado sai como "sem medição".` : porTrecho() ? 'Rodada completa: os 18 setores estão medidos.' + (quase.length ? ` Falta um pedaço pequeno em ${listaSetores(quase)}.` : '') : 'Rodada completa: os 18 setores têm foto.') };
+}
+
+// ---------- antes de publicar: o que conferir primeiro
+// Olha só o que o programa já sabe (drone, hora, fotos sem contar, volta anterior do mesmo piloto) e diz por onde começar. Não muda contagem nenhuma.
+const velhaParaSozinha = r => r.ini !== null && Date.now() - r.fim > 3 * 3600000;          // publicar sozinho só vale para rodada recente
+const RODADA_VELHA = 16 * 3600000;             // a operação dura 12 horas: rodada mais antiga que isto não é desta noite
+const AVISO_CONFERIR = /borrão|apontada para baixo|desvirada|diferem|km da Av/;
+const rodadaVelha = r => r.ini !== null && Date.now() - r.fim > RODADA_VELHA;
+function conferencia(r) {
+  if (!solo() || !r.calc || r.aContar || (r.pub && !mudouDepoisDePublicar(r))) return null;
+  const graves = [], itens = [], validas = r.fotos.filter(f => !f.descartada && !f.sobra), S = r.calc.resumo.setores;
+  const trocados = r.fotos.filter(droneTrocado), semContar = validas.filter(f => f.situacao === 'erro' || f.situacao === 'sem-arquivo');
+  if (semContar.length) graves.push(`${plural(semContar.length, 'foto não foi contada', 'fotos não foram contadas')}: importe o cartão de novo`);
+  if (r.fim > Date.now() + 3 * 60000) graves.push(`a hora gravada nas fotos (${hora(r.fim)} de ${dia(r.fim)}) ainda não chegou: o relógio do drone está adiantado`);
+  if (cfg.tipo === 'oficial' && rodadaVelha(r)) graves.push(`as fotos são de ${dia(r.ini)}, às ${hora(r.ini)}: não são desta operação`);
+  const foto = (f, txt) => { if (f && !itens.some(x => x.f === f)) itens.push({ f, txt }); };
+  for (const a of r.calc.resumo.alertas) if (a.nivel === 'critico') foto(estadoSetor(r, a.setor).fotos[0], `${nomeSetor(a.setor)} está em nível crítico`);
+  // comparação com a volta anterior do mesmo piloto: só setor bem medido nas duas, e diferença grande
+  const antes = rodadas.filter(x => x !== r && x.calc && x.ini !== null && x.pil === r.pil && x.fim < r.ini && r.ini - x.fim < 2 * 3600000).at(-1);
+  if (antes) {
+    const A = antes.calc.resumo.setores;
+    const saltos = Array.from({ length: N_SETORES }, (_, k) => k + 1).filter(id => S[id].cobertura >= AREA_MEDIDA && A[id].cobertura >= AREA_MEDIDA)
+      .map(id => ({ id, de: A[id].central, para: S[id].central })).filter(x => Math.abs(x.para - x.de) >= 100 && Math.max(x.para, x.de) >= 2.5 * Math.min(x.para, x.de))
+      .sort((a, b) => Math.abs(b.para - b.de) - Math.abs(a.para - a.de));
+    for (const x of saltos) foto(estadoSetor(r, x.id).fotos[0], `${nomeSetor(x.id)}: eram ${cem(x.de)} às ${hora(antes.ini)}, agora ${cem(x.para)}`);
+  }
+  for (const f of validas) { const a = f.d.avisos.find(t => AVISO_CONFERIR.test(t)); if (a) foto(f, a); }
+  return { grave: graves.length > 0 || trocados.length > 0, trocado: trocados.length > 0, graves, itens, pendentes: r.pendentes.length, antes };
+}
+let publicarArmado = null;                      // com aviso grave, publicar pede um segundo toque: rodada oficial não sai mais do link
+const armadoPara = r => Boolean(publicarArmado) && publicarArmado.chave === r.chave && Date.now() - publicarArmado.quando < 8000;
+function seloDaRodada(r, c) {
+  if (!c) return '';
+  if (c.trocado && !c.graves.length) return '';          // o aviso "Confira o piloto", logo acima, já diz o que fazer
+  const ok = !c.graves.length && !c.itens.length && !c.pendentes, vista = c.itens.slice(0, 5), resto = c.itens.length - vista.length;
+  if (ok) return `<div class="aviso bom confere" role="status"><b>${ligada ? 'Pode publicar.' : 'As fotos estão em ordem.'}</b> Os 18 setores estão medidos, o drone é o de ${esc(piloto(SOLO[r.pil].id))} e todas as fotos foram contadas.${c.antes ? ` Nenhum setor mudou muito desde as ${hora(c.antes.ini)}.` : ''}</div>`;
+  return `<div class="aviso confere${c.graves.length ? ' grave' : ''}" role="status"><b>${c.graves.length ? 'Não publique ainda:' : 'Confira antes de publicar:'}</b> ${esc([...c.graves, c.pendentes ? `${plural(c.pendentes, 'setor está sem foto ou medido', 'setores estão sem foto ou medidos')} só em parte` : ''].filter(Boolean).join('; '))}${c.graves.length || c.pendentes ? '.' : ''}` +
+    (vista.length ? `<div class="linha">${vista.map(x => `<button type="button" class="bt" data-abrir="${x.f.id}">${esc(x.txt)}</button>`).join('')}${resto ? `<span class="nota">e mais ${plural(resto, 'foto', 'fotos')}</span>` : ''}</div>` : '') + '</div>';
 }
 
 // Um setor na tela: nome, público e hora da medição.
@@ -1256,10 +1445,10 @@ function desenhar() {
     } else numero = `<div class="total"><b>${int(r.pessoas)}</b> pessoas nas fotos contadas${r.aContar ? ` · ${r.aContar} sem contar ainda` : ''}</div>`;
     const trocados = r.fotos.filter(droneTrocado);
     if (trocados.length) extra = `<div class="aviso" role="alert"><b>Confira o piloto: ${plural(trocados.length, 'foto veio', 'fotos vieram')} do drone de ${esc(piloto(SOLO[1 - r.pil].id))}</b>, e você escolheu ${esc(piloto(SOLO[r.pil].id))}. Se foi engano, escolha o piloto certo lá em cima e importe as mesmas fotos de novo: elas mudam de piloto.</div>` + extra;
-    const ep = estadoPublicacao(r);
+    const ep = estadoPublicacao(r), cf = conferencia(r), pedeDois = Boolean(cf && cf.grave);
     const er = estadoRelatorio(r), revisar = Boolean(er && er.n && er.mudou && r.calc && !r.aContar);
     const armado = reinicioArmado && reinicioArmado.ini === r.chave && Date.now() - reinicioArmado.quando < 8000;
-    const acoes = `<div class="pub${ep.feito ? ' feito' : ''}">${ep.feito ? '' : `<button type="button" class="bt forte" data-publicar="${ri}"${ep.pode ? '' : ' disabled'}>Publicar esta rodada no link de resultados</button>`}${ep.revisar ? `<button type="button" class="bt forte" data-revisar="${ri}"${ep.podeRevisar ? '' : ' disabled'}>Publicar a revisão no link de resultados</button>` : ''}<button type="button" class="bt${revisar ? ' forte' : ''}" data-relatorio="${ri}">${revisar ? `Gerar o relatório revisado (versão ${er.n + 1})` : `Relatório ${r.completa ? 'completo' : 'parcial'} desta rodada`}</button><button type="button" class="bt" data-reiniciar="${ri}">${armado ? 'Confirmar: reiniciar a rodada' : 'Reiniciar a rodada'}</button>${er && er.n ? `<span class="rel-estado${er.mudou ? ' mudou' : ''}">${er.mudou ? `Mudou depois do relatório versão ${er.n}` : `Relatório versão ${er.n}, das ${hora(er.quando)}`}</span>` : ''}<span class="nota">${esc(ep.texto)}</span></div>` +
+    const acoes = seloDaRodada(r, cf) + `<div class="pub${ep.feito ? ' feito' : ''}">${ep.feito ? '' : `<button type="button" class="bt${pedeDois ? '' : ' forte'}" data-publicar="${ri}"${ep.pode ? '' : ' disabled'}>${pedeDois && armadoPara(r) ? 'Confirmar: publicar mesmo com o aviso' : 'Publicar esta rodada no link de resultados'}</button>`}${ep.revisar ? `<button type="button" class="bt forte" data-revisar="${ri}"${ep.podeRevisar ? '' : ' disabled'}>Publicar a revisão no link de resultados</button>` : ''}<button type="button" class="bt${revisar ? ' forte' : ''}" data-relatorio="${ri}">${revisar ? `Gerar o relatório revisado (versão ${er.n + 1})` : `Relatório ${r.completa ? 'completo' : 'parcial'} desta rodada`}</button><button type="button" class="bt" data-reiniciar="${ri}">${armado ? 'Confirmar: reiniciar a rodada' : 'Reiniciar a rodada'}</button>${er && er.n ? `<span class="rel-estado${er.mudou ? ' mudou' : ''}">${er.mudou ? `Mudou depois do relatório versão ${er.n}` : `Relatório versão ${er.n}, das ${hora(er.quando)}`}</span>` : ''}<span class="nota">${esc(ep.texto)}</span></div>` +
       (armado ? '<div class="nota forte-nota" role="status">Toque de novo para confirmar: as fotos desta rodada saem da conta e ficam no histórico.</div>' : '') +
       (reaberta === r.ini ? '<div class="aviso bom" role="status">Rodada reaberta para edição. Toque num setor para trocar a foto ou corrigir a contagem dele; as outras fotos ficam como estão. Depois, gere o relatório de novo: ele sai como versão revisada.</div>' : '');
     const blocos = r.lados.map(L => {
@@ -1294,11 +1483,13 @@ function desenhar() {
   for (const id of marcadas) if (!fotos.some(f => f.id === id && doAtual(f))) marcadas.delete(id);
   const visiveis = fotos.filter(doAtual);
   if (!visiveis.length) lista.innerHTML = '<p class="vazio">As fotos aparecem aqui assim que você importar.</p>';
-  else { const ini = new Map(visiveis.map(f => [f, (rodadaDe(f) || {}).ini ?? -1])); let grupo = null; lista.innerHTML = [...visiveis].sort((a, b) => Boolean(a.anulada) - Boolean(b.anulada) || ini.get(b) - ini.get(a)).map(f => {          // a rodada mais nova em cima, como no quadro
+  else { const ini = new Map(visiveis.map(f => [f, (rodadaDe(f) || {}).ini ?? -1])); let grupo = null; const lugar = new Map([...new Set(ini.values())].flatMap(i => ordemNaRodada(visiveis.filter(f => ini.get(f) === i))).map((f, k) => [f, k])); lista.innerHTML = [...visiveis].sort((a, b) => Boolean(a.anulada) - Boolean(b.anulada) || ini.get(b) - ini.get(a) || lugar.get(a) - lugar.get(b)).map(f => {          // a rodada mais nova em cima, como no quadro
     const rf = rodadaDe(f), tit = rf ? rf.titulo : 'Fora das rodadas', cab = tit !== grupo ? `<h3>${tit}</h3>` : ''; grupo = tit;
     const [a, b] = textoSituacao(f);
-    const onde = (f.anulada ? 'anulada: rodada reiniciada' : f.descartada ? (f.troca ? 'substituída por ' + f.troca.por : 'descartada') : f.sobra ? `as vizinhas já cobrem este pedaço · ${piloto(f.lado)}` : ondeVale(f) ? `${ondeVale(f)} · ${piloto(f.lado)}` : f.extra ? `a mais · ${piloto(f.lado)}` : f.pose && f.lado ? `coberta pelas vizinhas · ${piloto(f.lado)}` : 'sem setor') + (manualVale(f) ? ' · corrigida à mão' : '') + (f.substitui && !f.descartada ? ' · foto trocada' : '');
-    const quando = horaFoto(f) !== null ? ` · ${hora(horaFoto(f))}` : '';
+    const inteiro = (f.anulada ? 'anulada: rodada reiniciada' : f.descartada ? (f.troca ? 'substituída por ' + f.troca.por : 'descartada') : f.sobra ? `as vizinhas já cobrem este pedaço · ${piloto(f.lado)}` : ondeVale(f) ? `${ondeVale(f)} · ${piloto(f.lado)}` : f.extra ? `a mais · ${piloto(f.lado)}` : f.pose && f.lado ? `coberta pelas vizinhas · ${piloto(f.lado)}` : 'sem setor') + (manualVale(f) ? ' · corrigida à mão' : '') + (f.substitui && !f.descartada ? ' · foto trocada' : '');
+    const h = horaFoto(f) !== null ? hora(horaFoto(f)) : '';
+    // um piloto por vez: o nome dele já está no título da rodada; a hora vem primeiro e o lugar cabe na linha
+    const onde = solo() ? (h ? h + ' · ' : '') + (f.lado ? inteiro.replace(` · ${piloto(f.lado)}`, '') : inteiro).replace(/Alameda Santos/g, 'Al. Santos') : inteiro, quando = !solo() && h ? ` · ${h}` : '';
     const al = f.situacao === 'erro' ? 'não contou: ' + f.erro : f.d.avisos[0] || '';
     return cab + `<div class="foto-linha"><input type="checkbox" data-marca="${f.id}"${marcadas.has(f.id) ? ' checked' : ''} aria-label="Marcar ${esc(f.d.arquivo)}"><button type="button" class="foto${selecionada === f ? ' sel' : ''}${manualVale(f) ? ' man' : ''}${f.anulada ? ' anulada' : ''}" data-foto="${f.id}" data-abrir="${f.id}">
       ${f.mini ? `<img src="${f.mini}" alt="">` : '<span class="sem"></span>'}
@@ -1318,8 +1509,9 @@ function linha(rotulo, valor, vazio) {
   return `<tr><th scope="row">${rotulo}</th><td${valor ? '' : ' class="falta-dado"'}>${valor ? esc(valor) : (vazio || 'não veio na foto')}</td></tr>`;
 }
 
+let vezDetalhe = 0;
 async function desenharDetalhe() {
-  const f = selecionada;
+  const f = selecionada, vez = ++vezDetalhe;          // dois pedidos ao mesmo tempo: só o último desenha na tela
   $('btCalor').hidden = !f || f.situacao !== 'contada'; $('btGrade').hidden = !f || !f.pose; $('btDescartar').hidden = !f; $('palco').hidden = !f || !f.arq;
   $('btPontos').hidden = !f || f.situacao !== 'contada' || !(f.motorV >= 2); $('palcoLegenda').hidden = true;
   desenharCorrecao();
@@ -1343,11 +1535,11 @@ async function desenharDetalhe() {
       + (cabe ? rotaL.trechos.filter(t => !solo() || t.id === SOLO[pilDe(f)].id).map(t => `<optgroup label="${ladoDe(t.id).nome}: pontos de foto">${t.pontos.map(q => `<option value="p|${t.id}|${q.n}"${igualP(q) ? ' selected' : ''}>Ponto ${q.n}: ${esc(listaSetores(q.setores))}</option>`).join('')}</optgroup>`).join('') : '')
       + (porTrecho() && (naAv || l) ? '' : grupos().map(L => `<optgroup label="${cabe ? 'A foto inteira vale por um setor · ' : esc(piloto(L.id)) + ' · '}${L.nome}">${L.setores.map(id => `<option value="${id}"${f.setorManual === id ? ' selected' : ''}>${nomeSetor(id)}</option>`).join('')}</optgroup>`).join(''));
   }
-  $('detObs').value = rascunhos.has(f.id) ? rascunhos.get(f.id) : f.obs || '';          // o que foi digitado e não salvo não se perde quando a tela redesenha
+  $('detObs').value = rascunhos.get(f.id) || '';          // o que foi digitado e não salvo não se perde quando a tela redesenha; o que foi salvo aparece embaixo
   const podeMarcar = f.situacao === 'contada' && !f.descartada && Boolean(f.arq) && f.motorV >= 2;
   if (!podeMarcar) marcando = false;
   $('btMarcar').hidden = !podeMarcar; $('btMarcar').setAttribute('aria-pressed', marcando); $('btMarcar').textContent = marcando ? 'Terminar de marcar' : 'Marcar o erro na foto'; $('tela').classList.toggle('marcando', marcando);
-  $('btObs').textContent = 'Salvar observação' + (f.arq && f.situacao === 'contada' ? ' e corrigir' : '');
+  $('btObs').textContent = f.situacao === 'contada' ? 'Salvar e corrigir' : 'Salvar observação'; $('btRevisar').hidden = !podeMarcar || Boolean(f.recontando); desenharObs(f);
   $('marcarTxt').textContent = marcando ? 'Toque na marcação que não é gente: ela sai da conta. Toque onde falta uma pessoa: ela entra. Tocar de novo desfaz.' + (manualVale(f) ? ' Atenção: vale o número digitado à mão. Restaure a contagem automática para estas marcas valerem.' : '') : textoToques(f) ? 'Marcado na foto: ' + textoToques(f) + '.' : '';
   const avisos = [...d.avisos];
   if (f.substitui) avisos.unshift(`Entrou no lugar de ${f.substitui.arquivo}, às ${horaSeg(f.substitui.quando)} de ${dia(f.substitui.quando)}. A foto antiga ficou no histórico, fora da conta.`);
@@ -1405,12 +1597,12 @@ async function desenharDetalhe() {
   const tela = $('tela');
   try {
     const b = await abrirReduzida(f.arq, Math.min(1400, d.largura || 1400));
-    if (selecionada !== f) { b.close && b.close(); return; }
+    if (vez !== vezDetalhe) { b.close && b.close(); return; }
     tela.width = b.width; tela.height = b.height;
     const ctx = tela.getContext('2d');
     ctx.drawImage(b, 0, 0); b.close && b.close();
     const red = f.situacao === 'contada' && (calor || marcas) ? (f.red || (f.red = await pegaRed(f.id))) : null;
-    if (selecionada !== f) return;
+    if (vez !== vezDetalhe) return;
     if (red && calor) {
       let max = 0;
       for (const v of red.dados) if (v > max) max = v;
@@ -1446,14 +1638,14 @@ async function desenharDetalhe() {
         ctx.fillStyle = '#fff'; ctx.fillText(nome, x, y);
       }
     }
-    const tocados = f.toques || [], tirada = (x, y) => tocados.some(t => t.t === 'tira' && Math.hypot(t.x - x, t.y - y) < 1);
+    const tocados = f.toques || [], fora = red ? tiradas(f, red) : new Set();
     // marcações: um círculo onde o motor viu uma pessoa (ou um grupinho). Em multidão fechada vale a mancha de calor.
     if (red && red.pts && marcas) {
       const k = tela.width / d.largura, n = red.pts.length / 3, raio = Math.max(4, tela.width / 300);
       let feitas = 0, densas = 0, somaDensas = 0;
       const grandes = [];
       if (n <= MARCAS_MAX) for (let i = 0; i < n; i++) {
-        if (tirada(red.pts[3 * i], red.pts[3 * i + 1])) continue;
+        if (fora.has(i)) continue;
         if (red.pts[3 * i + 2] >= 1.8) { densas++; somaDensas += red.pts[3 * i + 2]; grandes.push(i); continue; }
         ctx.beginPath(); ctx.arc(red.pts[3 * i] * k, red.pts[3 * i + 1] * k, raio, 0, 2 * Math.PI);
         ctx.lineWidth = Math.max(3, raio * 0.75); ctx.strokeStyle = 'rgba(0,0,0,.85)'; ctx.stroke();
@@ -1470,8 +1662,8 @@ async function desenharDetalhe() {
       }
       $('palcoLegenda').hidden = false;
       const nDuv = red.duv && n <= MARCAS_MAX ? red.duv.reduce((a, b) => a + b, 0) : 0;
-      $('palcoLegenda').textContent = (nDuv ? `Em laranja, ${plural(nDuv, 'marcação em dúvida', 'marcações em dúvida')}: metade das contagens ou menos viu. Olhe ${nDuv === 1 ? 'essa' : 'essas'} primeiro; se não for gente, corrija o número à mão. ` : '') + (n > MARCAS_MAX ? 'Gente demais para marcar uma a uma: nesta foto vale a mancha de calor.' : !n ? 'Nenhuma marcação: o motor não viu ninguém nesta foto.' : !feitas ? `Multidão fechada: nesta foto vale a mancha de calor. ${plural(densas, 'mancha', 'manchas')}, que ${densas === 1 ? 'soma' : 'somam'} ${int(somaDensas)} pessoas; o número amarelo em cada uma diz quantas ela vale.` :
-        `${plural(feitas, 'círculo', 'círculos')} e ${plural(densas, 'mancha com número', 'manchas com número')} na foto inteira. Cada círculo amarelo é uma pessoa que o motor viu.` + (densas ? ` Número amarelo é uma mancha que vale por mais de uma pessoa (grupo ou multidão): o número diz quantas, e essas manchas somam ${int(somaDensas)}.` : '') + ' O total da foto é a soma dos círculos com os números: nada é contado duas vezes. Círculo ou número em cima de poste, placa, telhado ou sombra é contagem errada: corrija o número à mão.' + (feitas >= densas ? ' Com gente espalhada vista de cima o motor costuma contar a menos: nos testes com fotos de drone, cerca de 1 pessoa em cada 4 ficou sem marcação.' : ''));
+      $('palcoLegenda').textContent = (nDuv ? `Laranja: ${plural(nDuv, 'marcação em dúvida', 'marcações em dúvida')}; olhe ${nDuv === 1 ? 'essa' : 'essas'} primeiro. ` : '') + (n > MARCAS_MAX ? 'Gente demais para marcar uma a uma: vale a mancha de calor.' : !n ? 'Nenhuma marcação: o motor não viu ninguém nesta foto.'
+        : (feitas ? `${plural(feitas, 'círculo', 'círculos')}, cada um é uma pessoa` : 'Multidão fechada') + (densas ? `; ${plural(densas, 'mancha com número', 'manchas com número')}, que ${densas === 1 ? 'soma' : 'somam'} ${int(somaDensas)} pessoas` : '') + '. O total é a soma de tudo, sem contar ninguém duas vezes.' + (feitas > densas ? ' Gente espalhada: o motor costuma deixar passar cerca de 1 em cada 4.' : ''));
     }
     for (const t of f.situacao === 'contada' ? tocados : []) {          // vermelho com xis: retirado; verde: acrescentado
       const k = tela.width / d.largura, x = t.x * k, y = t.y * k, r = Math.max(7, tela.width / 160);
@@ -1481,7 +1673,7 @@ async function desenharDetalhe() {
         ctx.stroke();
       }
     }
-  } catch { $('palco').hidden = true; }
+  } catch { if (vez === vezDetalhe) $('palco').hidden = true; }
 }
 
 // ---------- correção manual da contagem de uma foto
@@ -1499,6 +1691,7 @@ function feitoNaFoto(c) {
   if (c.acao === 'marcada') return `marcado na foto: ${esc(c.para || 'marcações desfeitas')}, de ${int(c.anterior)} para <b>${int(c.valor)}</b>`;
   if (c.acao === 'piloto') return `piloto trocado de ${esc(c.de)} para <b>${esc(c.para)}</b>`;
   if (c.acao === 'local') return `local trocado de ${esc(c.de)} para <b>${esc(c.para)}</b>`;
+  if (c.acao === 'desfeita') return `desfeito: ${esc(c.para)}, de ${int(c.anterior)} para <b>${int(c.valor)}</b>`;
   if (c.acao === 'observacao') return c.para ? `observação: <b>${esc(c.para)}</b>` : 'observação apagada';
   return `corrigida para <b>${int(c.valor)}</b> ${ondeCorrecao(c)}`;
 }
@@ -1507,8 +1700,8 @@ function desenharAuto() {
   const f = selecionada, r = f && f.recont && f.conferida ? f.recont : null;
   $('autoTxt').textContent = !f || f.situacao !== 'contada' ? '' : f.recontando ? (f.agora ? `Analisando de novo: ${Math.round(100 * f.andamento)}%. O número só muda quando terminar.` : 'Na fila para analisar de novo.')
     : f.falhaRec ? f.falhaRec : !f.arq ? 'O arquivo desta foto não está mais guardado: importe a foto de novo para corrigir.'
-      : r ? `Correção automática pronta: de ${int(r.antes)} para ${int(r.depois)}.` + (manualVale(f) ? ' Está valendo o número digitado à mão: toque em "Restaurar a contagem automática" para usar este.' : '') : '';
-  $('btAuto').disabled = !f || !f.arq || Boolean(f.recontando); $('btObs').disabled = Boolean(f && f.recontando);
+      : r ? `Correção automática pronta: de ${int(r.antes)} para ${int(r.depois)}.` + (Math.round(autoDaFoto(f) || 0) !== r.depois ? ` Agora, com o que mudou depois na foto: ${int(autoDaFoto(f) || 0)}.` : '') + (manualVale(f) ? ' Está valendo o número digitado à mão: toque em "Restaurar a contagem automática" para usar este.' : '') : '';
+  $('btAuto').disabled = !f || !f.arq || Boolean(f.recontando); $('btObs').disabled = false;          // durante a análise a observação é salva; só não pede outra análise
 }
 function desenharCorrecao() {
   desenharAuto();
@@ -1522,7 +1715,7 @@ function desenharCorrecao() {
   let txt = `Contagem automática: ${pessoasTxt(reg.pessoas)} ${onde}.` + textoRec(f);
   if (vale) {
     const m = f.manual;
-    txt = `Vale o número corrigido: ${pessoasTxt(m.valor)} ${onde}. Corrigido às ${horaSeg(m.quando)} de ${dia(m.quando)} · origem: ${m.origem}${m.obs ? ' (' + m.obs + ')' : ''}. A contagem automática dá ${int(reg.pessoas)}` + (Math.round(m.auto) !== Math.round(reg.pessoas) ? ` (dava ${int(m.auto)} quando a correção foi salva).` : '.');
+    txt = `Vale o número corrigido: ${pessoasTxt(m.valor)} ${onde}. Corrigido às ${horaSeg(m.quando)} de ${dia(m.quando)} · origem: ${m.origem}${m.obs || m.dito ? ' (' + (m.obs || m.dito) + ')' : ''}. A contagem automática dá ${int(reg.pessoas)}` + (Math.round(m.auto) !== Math.round(reg.pessoas) ? ` (dava ${int(m.auto)} quando a correção foi salva).` : '.');
   } else if (temManual(f)) {
     txt += ` Há uma correção guardada (${int(f.manual.valor)}, feita para ${f.manual.setor ? 'o setor ' + nomeSetor(f.manual.setor) : f.manual.regiao === 'publico' ? 'a área de público da foto' : 'a foto inteira'}) que não está valendo, porque ${trecho || f.manual.regiao === 'publico' ? 'a foto não alcança mais essa região, ou mudou a divisão da avenida no Cadastro' : !f.setor ? 'a foto não responde por nenhum setor' : f.manual.setor !== f.setor ? 'a foto agora vale por outro setor' : 'a foto não alcança o setor'}. Salve a correção de novo ou restaure a automática.`;
   }
@@ -1568,14 +1761,14 @@ function salvarCorrecao() {
   if ((reg.tipo === 'publico' && !pelaPlanta(f)) || (reg.tipo !== 'foto' && !reg.partes)) return;
   const m = { valor: v, quando: Date.now(), origem: $('corrOrigem').value, obs: $('corrObs').value.trim().slice(0, 120), setor: reg.setor || null, regiao: reg.tipo, auto: Math.round(reg.pessoas * 10) / 10, motor: f.motorV || 0 };
   f.manual = m; f.correcoes = [...(f.correcoes || []), { acao: 'corrigida', ...m }];
-  corrAberta = false;
+  corrAberta = false; f.desf = []; f.fala = null;
   salvarHist(); organizar(); desenhar(); desenharDetalhe();
 }
 function restaurarAutomatica() {
   const f = selecionada;
   if (!f || !temManual(f)) return;
   f.correcoes = [...(f.correcoes || []), { acao: 'restaurada', quando: Date.now(), valor: null, anterior: f.manual.valor, setor: f.manual.setor, regiao: f.manual.regiao, auto: Math.round((autoDaCorrecao(f) ?? 0) * 10) / 10, origem: 'operador' }];
-  f.manual = null; corrAberta = false;
+  f.manual = null; corrAberta = false; f.desf = []; f.fala = null;
   salvarHist(); organizar(); desenhar(); desenharDetalhe();
 }
 // Conta de novo fotos já contadas (motor novo, ou altura acertada no Cadastro). A correção manual de cada foto é mantida.
@@ -1588,7 +1781,7 @@ function pedirRecontagem(f, conferir) {
 }
 function recontarFoto(f, conferir) {
   if (!f || !f.arq || f.situacao !== 'contada' || f.descartada || f.recontando) return;
-  marcando = false; pedirRecontagem(f, conferir);
+  marcando = false; pedirRecontagem(f, conferir); f.urgente = true;
   recontar([f]);
 }
 // Várias fotos de uma vez: as marcadas na lista.
@@ -1610,23 +1803,13 @@ function corrigirLote() {
   $('loteTxt').textContent = `${plural(fs.length, 'foto vai ser analisada', 'fotos vão ser analisadas')} de novo.` + (fora ? ` ${plural(fora, 'ficou de fora', 'ficaram de fora')}: descartada, sem contar ou com o arquivo fechado.` : '');
   recontar(fs);
 }
-function anotarLote() {
-  const txt = $('loteObs').value.trim().slice(0, 300), fs = doLote();
-  if (!txt) { $('loteTxt').textContent = 'Escreva a observação primeiro.'; $('loteObs').focus(); return; }
-  let n = 0;
-  for (const f of fs) {                            // junta à observação que a foto já tinha, sem apagar nada
-    if ((f.obs || '').includes(txt)) continue;
-    f.obs = [f.obs, txt].filter(Boolean).join('. ').slice(0, 1000); anotar(f, 'observacao', '', f.obs); n++;
-  }
-  const ok = salvarHist(); organizar(); desenhar(); desenharDetalhe(); $('loteObs').value = '';
-  $('loteTxt').textContent = !ok ? 'Não consegui guardar neste aparelho.' : n ? `Observação salva em ${plural(n, 'foto', 'fotos')}.` : 'Essas fotos já tinham essa observação.';
-}
 function trocarPiloto(f, v) {
   const antes = f.lado ? piloto(f.lado) : 'sem piloto';
   if (solo()) f.ap = +v; else f.pilotoManual = v === '0' || v === '1' ? +v : null;
   organizar();
   anotar(f, 'piloto', antes, (f.lado ? piloto(f.lado) : 'sem piloto') + (!solo() && f.pilotoManual === null ? ' (automático)' : ''));
   salvarHist(); desenhar(); desenharDetalhe();
+  if (naFila().length) processarFila();          // sem esta foto, uma de sobra pode ter passado a fazer falta
 }
 const localAgora = f => (f.localManual ? f.localManual.nome : f.setorManual ? nomeSetor(f.setorManual) : f.pose ? 'o lugar do GPS (' + (ondeVale(f) || textoLugar(f)) + ')' : 'sem local');
 async function trocarLocal(f, v) {
@@ -1644,33 +1827,364 @@ async function trocarLocal(f, v) {
   salvarHist(); desenhar(); desenharDetalhe();
   if (f.semMapa && f.arq && f.pose) recontar([f]); else if (naFila().length) processarFila();
 }
-// A observação diz o que está errado na imagem. O programa entende dela o número de pessoas (e "ninguém"), que ele propõe usar; o
-// resto fica escrito no histórico e no relatório. Em seguida analisa a foto de novo.
-function numeroNaObs(txt) {
-  let t = txt.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  if (/\b(nao (tem|ha) (ninguem|gente|nenhuma pessoa)|sem ninguem|ninguem na (foto|imagem|rua|avenida)|nenhuma pessoa)\b/.test(t)) return 0;
-  const U = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10, onze: 11, doze: 12, treze: 13, quatorze: 14, catorze: 14, quinze: 15, dezesseis: 16, dezessete: 17, dezoito: 18, dezenove: 19 }, D = { vinte: 20, trinta: 30, quarenta: 40, cinquenta: 50, sessenta: 60, setenta: 70, oitenta: 80, noventa: 90 };
-  t = t.replace(new RegExp(`\\b(${Object.keys(D).join('|')})(?: e (${Object.keys(U).slice(0, 11).join('|')}))?\\b`, 'g'), (_, d, u) => D[d] + (u ? U[u] : 0)).replace(new RegExp(`\\b(${Object.keys(U).join('|')})\\b(?= (?:pessoas?|gente))`, 'g'), (_, u) => U[u]);
-  const n = [...t.matchAll(/(\d{1,3}(?:\.\d{3})+|\d+)\s*(?:pessoas?|gente)\b/g)].filter(m => !/(contou|deu|marcou|mostra|mostrou|viu|dava|falta|faltam|faltou|faltaram|mais|menos|nao sao|em vez de)\s*$/.test(t.slice(0, m.index).trimEnd()));
-  return n.length === 1 ? Number(n[0][1].replace(/\./g, '')) : null;
+// ---------- a observação do operador muda a contagem
+// observacao.js entende o texto; aqui as ações são aplicadas na foto. A ordem é sempre a mesma, também depois de contar de novo:
+//   1. a contagem do motor; 2. as marcações retiradas ou postas (à mão, na revisão, ou por região, refeitas sobre as marcações novas);
+//   3. o número dito pelo operador (total ou diferença), que vale por cima e nenhuma recontagem muda.
+// Salvar a observação só conta de novo quando ela diz que falta gente e não diz quanta: nos outros casos o operador está falando das
+// marcações que está vendo, e trocar essas marcações na hora mudaria o que ele acabou de dizer.
+const MANCHA_GRANDE = 10;                    // mancha com tantas pessoas não sai junto com a região sem perguntar
+const REV_MAX = 40;                          // marcações por revisão guiada
+const emFila = fn => naVez(fn).catch(e => { console.error(e); });          // uma correção por vez, para um toque duplo não aplicar duas
+const ORIGEM_OBS = 'Observação do operador';
+
+function tiradas(f, red) {                     // quais marcações os toques "tira" apagam
+  const s = new Set(), raio = raioToque(f);
+  for (const t of f.toques || []) if (t.t === 'tira') { const i = marcaPerto(red, t.x, t.y, raio, s); if (i >= 0) s.add(i); }
+  return s;
 }
-function salvarObs(f, txt) {
-  if (f.recontando) return;
-  txt = txt.trim().slice(0, 300); rascunhos.delete(f.id);
-  if (txt !== (f.obs || '')) { f.obs = txt; anotar(f, 'observacao', '', txt); }
-  const ok = salvarHist(), num = txt ? numeroNaObs(txt) : null, conta = f.situacao === 'contada' && !f.descartada, vai = conta && Boolean(f.arq);
-  organizar(); desenhar(); desenharDetalhe();
-  $('detObsTxt').textContent = !ok ? 'Não consegui guardar neste aparelho.' : txt ? 'Observação salva: sai no relatório da rodada.' : '';
-  const pode = conta && num !== null && (pelaPlanta(f) ? regiaoDaFoto(f).partes > 0 : regiaoDaFoto(f).tipo !== 'publico');
-  $('btObsNum').hidden = !pode; $('btObsNum').dataset.n = pode ? num : ''; $('btObsNum').textContent = pode ? `Usar ${pessoasTxt(num)} ${textoRegiao(regiaoDaFoto(f))}` : '';
-  if (vai) recontarFoto(f, true);
+async function refazerSoma(f, red) { f.pessoas = aplicarToques(f, red, f.pessoas, 0); await guardaRed(f.id, red); await encaixar(f, red); }
+// Em que setor (ou lado) uma marcação cai, com a mesma malha da conta. Foto fora da planta: null, vale a foto inteira.
+function lugarDaMarca(f, x, y) {
+  if (!planta || !f.pose) return null;
+  const [s, t] = f.pose.cabecaParaPlanta(x, y), i = Math.floor(s / planta.passo), j = Math.floor((t + planta.tMax) / planta.passo);
+  const r = i >= 0 && i < planta.ns && j >= 0 && j < planta.nt ? planta.gradeComFolga(cfg.encaixe.folga)[j * planta.ns + i] : 0, setor = r ? planta.partes[r - 1].setor : null;
+  return { setor, lado: setor ? ladoDoSetor(setor).id : t >= 0 ? 'MASP' : 'Al. Santos' };
 }
-// O número que a observação diz, aceito com um toque: vale como correção manual.
-function usarNumeroDaObs(f, n) {
-  const reg = regiaoDaFoto(f), m = { valor: n, quando: Date.now(), origem: 'Contagem visual do operador', obs: '', setor: reg.setor || null, regiao: reg.tipo, auto: Math.round(reg.pessoas * 10) / 10, motor: f.motorV || 0 };
-  if (f.situacao !== 'contada' || (reg.tipo !== 'foto' && !reg.partes)) { $('detObsTxt').textContent = 'Espere a análise terminar e toque de novo.'; return; }
-  f.manual = m; f.correcoes = [...(f.correcoes || []), { acao: 'corrigida', ...m }]; $('btObsNum').hidden = true; $('detObsTxt').textContent = '';
-  salvarHist(); organizar(); desenhar(); desenharDetalhe();
+// As marcações da foto num lugar (null: todas), sem as já retiradas. conta: cai na área de público, então muda o número da foto.
+function marcasDo(f, red, onde = null) {
+  const sai = [], fora = tiradas(f, red), W = f.d.largura || red.w * (red.lado || 8 * red.p), H = f.d.altura || red.h * (red.lado || 8 * red.p);
+  for (let i = 0; red.pts && i < red.pts.length / 3; i++) {
+    if (fora.has(i)) continue;
+    const x = red.pts[3 * i], y = red.pts[3 * i + 1], l = lugarDaMarca(f, x, y), setor = l ? l.setor : f.setor, duv = Boolean(red.duv && red.duv[i]);
+    if (onde && !(onde.tipo === 'zona' ? x / W >= onde.x[0] && x / W <= onde.x[1] && y / H >= onde.y[0] && y / H <= onde.y[1]
+      : onde.tipo === 'duvida' ? duv : onde.tipo === 'setor' ? setor === onde.id : onde.tipo === 'lado' ? (l ? l.lado : setor && ladoDoSetor(setor).id) === onde.lado : false)) continue;
+    sai.push({ x, y, v: red.pts[3 * i + 2], duv, setor, conta: !l || (pelaPlanta(f) || !f.setor ? Boolean(l.setor) : l.setor === f.setor) });
+  }
+  return sai;
+}
+function refazerZonas(f, red) {                // depois de contar de novo: as regiões mandadas tirar valem para as marcações de agora
+  if (!(f.zonas || []).length) return;
+  f.toques = (f.toques || []).filter(t => !t.z);
+  for (const z of f.zonas) for (const m of marcasDo(f, red, z.onde)) if (!z.max || m.v < z.max) f.toques.push({ t: 'tira', x: m.x, y: m.y, z: 1 });
+}
+// Número à mão que nasceu de uma diferença ("faltaram 5"): se depois saem marcações, ele desce junto.
+function acompanharManual(f, autoAntes) {
+  if (!manualVale(f) || !f.manual.dif) return;
+  const auto = autoDaCorrecao(f), valor = Math.max(0, Math.round(f.manual.valor - (autoAntes - auto)));
+  if (valor === f.manual.valor) return;
+  f.manual = { ...f.manual, valor, auto: Math.round(auto * 10) / 10, quando: Date.now() }; f.correcoes = [...(f.correcoes || []), { acao: 'corrigida', ...f.manual }];
+}
+const guardarAntes = (f, obsAntes) => ({ obs: obsAntes ?? f.obs ?? '', manual: f.manual || null, toques: [...(f.toques || [])], zonas: [...(f.zonas || [])], de: Math.round(oficial(f) || 0) });
+
+// Aplica as ações numa foto já contada. Devolve o que fez, ou a pergunta que precisa ser respondida antes (e então nada mudou).
+// lote: várias fotos de uma vez, sem perguntar: na dúvida, a foto fica como está e entra na revisão.
+async function aplicarAcoes(f, acoes, dito, lote = false) {
+  const sai = { fez: [], notas: [], pergunta: null, rever: null }, red = f.red || (f.red = await pegaRed(f.id));
+  const troca = (a, ...novas) => ({ acoes: acoes.flatMap(x => (x === a ? novas : [x])), entendeu: true });
+  const pergunta = (texto, ...opcoes) => { sai.pergunta = { texto, opcoes: opcoes.map(([rotulo, r]) => ({ rotulo, r })) }; return sai; };
+  const ver = onde => ['Ver uma a uma', { acoes: [], entendeu: true, revisao: { motivo: 'Diga quais não são gente.', onde } }];
+  const plano = [], numeros = acoes.filter(a => a.t !== 'tira'), numeroDaFoto = numeros.some(a => a.t === 'total' && !a.onde);
+  // 1. confere tudo antes de mexer
+  for (let a of acoes) {
+    if (a.t === 'auto') { plano.push(a); continue; }
+    if (a.t === 'total' && a.n === 0 && a.onde && a.onde.tipo === 'setor' && numeros.length > 1 && red && red.pts) a = { t: 'tira', onde: a.onde, certo: true };          // mais de um setor vazio: sai pelas marcações
+    if (a.t === 'tira') {
+      if (!red || !red.pts) { sai.notas.push('As marcações desta foto não estão mais guardadas: conte a foto de novo.'); continue; }
+      const todas = marcasDo(f, red, a.onde), ms = todas.filter(m => m.conta), soma = Math.round(ms.reduce((s, m) => s + m.v, 0)), grandes = ms.filter(m => m.v >= MANCHA_GRANDE);
+      if (!ms.length) { sai.notas.push(todas.length ? `As marcações ${a.onde.nome} estão fora da área de público: já não entram na conta.` : `Não há marcação ${a.onde.nome}.`); continue; }
+      if (a.n !== undefined && a.n !== ms.length && a.n !== soma) {
+        if (lote) { sai.rever = a.onde; continue; }
+        return pergunta(`Há ${plural(ms.length, 'marcação', 'marcações')} ${a.onde.nome}, e você falou ${int(a.n)}.`, [`Tirar ${ms.length === 1 ? 'essa' : `as ${int(ms.length)}`}`, troca(a, { t: 'tira', onde: a.onde })], [`Tirar só ${int(a.n)} do número`, troca(a, { t: 'dif', n: -a.n, onde: a.onde.tipo === 'setor' ? a.onde : null })], ver(a.onde));
+      }
+      if (grandes.length && !a.certo && !numeroDaFoto) {
+        if (lote) sai.rever = a.onde;
+        else return pergunta(`Entre as marcações ${a.onde.nome} há ${plural(grandes.length, 'mancha', 'manchas')} de multidão, com ${pessoasTxt(grandes.reduce((s, m) => s + m.v, 0))}. ${grandes.length === 1 ? 'Ela sai' : 'Elas saem'} também?`, ['Tirar tudo', troca(a, { ...a, certo: true })], ...(grandes.length < ms.length ? [['Tirar só as pequenas', troca(a, { ...a, certo: true, max: MANCHA_GRANDE })]] : []), ver(a.onde));
+      }
+      if (manualVale(f) && !f.manual.dif && !numeroDaFoto && !a.manual && !acoes.some(x => x.t === 'auto')) {          // o número digitado manda: tirar marcação não mexe nele
+        if (lote) sai.notas.push('nesta foto vale o número digitado à mão');
+        else return pergunta(`Nesta foto vale o número digitado à mão, ${int(f.manual.valor)}. ${plural(ms.length, 'marcação sai', 'marcações saem')} dele também?`, [`Sim, tirar ${int(Math.min(soma, f.manual.valor))}`, troca(a, { ...a, certo: true, manual: true }, { t: 'dif', n: -soma, onde: f.manual.regiao === 'setor' ? { tipo: 'setor', id: f.manual.setor, nome: 'do setor ' + nomeSetor(f.manual.setor) } : null })], ['Voltar à contagem automática e tirar', troca(a, { t: 'auto' }, { ...a, certo: true })]);
+      }
+      plano.push({ ...a, max: a.max || (a.certo || !grandes.length || numeroDaFoto ? 0 : MANCHA_GRANDE) }); continue;
+    }
+    // número: em que região da foto ele vale
+    let onde = a.onde, setor = null;
+    const veem = pelaPlanta(f) ? setoresNaFoto(f) : f.setor ? [f.setor] : [];
+    if (onde && onde.tipo === 'lado') {
+      const ids = veem.filter(id => ladoDoSetor(id).id === onde.lado);
+      if (!ids.length) { sai.notas.push(`Esta foto não mede nenhum setor ${onde.nome}.`); continue; }
+      if (ids.length === veem.length) onde = null; else if (ids.length === 1) onde = { tipo: 'setor', id: ids[0], nome: 'do setor ' + nomeSetor(ids[0]) };
+      else if (lote) { sai.rever = onde; continue; } else return pergunta(`${fraseDaAcao(a).replace(/^./, c => c.toUpperCase())}: em qual setor?`, ...ids.map(id => [nomeSetor(id), troca(a, { ...a, onde: { tipo: 'setor', id, nome: 'do setor ' + nomeSetor(id) } })]));
+    }
+    if (onde && onde.tipo === 'setor') {
+      if (!veem.includes(onde.id)) { sai.notas.push(`Esta foto não mede o setor ${nomeSetor(onde.id)}.`); continue; }
+      setor = pelaPlanta(f) ? onde.id : null;
+    }
+    const reg = regiaoDaFoto(f, setor);
+    if ((reg.tipo === 'publico' && !pelaPlanta(f)) || (reg.tipo !== 'foto' && !reg.partes)) { sai.notas.push('Esta foto não mede nenhum setor: não há onde pôr o número.'); continue; }
+    const m = manualVale(f) && !acoes.some(x => x.t === 'auto') ? f.manual : null, outro = plano.find(p => p.reg && (p.reg.setor || null) !== (reg.setor || null));
+    if (outro) { if (lote) { sai.notas.push('só um setor por foto pode ter número à mão'); continue; } return pergunta('Cada foto guarda um número à mão só. Qual vale?', ...numeros.map(x => [fraseDaAcao(x), { entendeu: true, acoes: acoes.filter(y => y.t === 'tira' || y === x) }])); }
+    if (m && setor && m.regiao === 'setor' && m.setor !== setor && !a.certo) {
+      if (lote) { sai.notas.push(`já vale um número à mão no setor ${nomeSetor(m.setor)}`); continue; }
+      return pergunta(`Nesta foto já vale ${int(m.valor)} no setor ${nomeSetor(m.setor)}, e cada foto guarda um número à mão só.`, [`Trocar: ${fraseDaAcao({ ...a, onde })}`, troca(a, { ...a, certo: true })]);
+    }
+    if (a.t === 'dif' && m && m.regiao === 'setor' && !setor && pelaPlanta(f) && !a.certo && !lote) return pergunta(`Nesta foto já vale ${int(m.valor)} no setor ${nomeSetor(m.setor)}. Onde ${a.n > 0 ? 'somar' : 'tirar'} ${int(Math.abs(a.n))}?`, ['No setor ' + nomeSetor(m.setor), troca(a, { ...a, onde: { tipo: 'setor', id: m.setor, nome: 'do setor ' + nomeSetor(m.setor) } })], ['Na foto toda', troca(a, { ...a, certo: true })]);
+    plano.push({ ...a, onde, reg });
+  }
+  // 2. aplica
+  const marcou = plano.filter(p => p.t === 'tira'), de = Math.round(oficial(f) || 0);
+  if (plano.some(p => p.t === 'auto') && temManual(f)) { f.correcoes = [...(f.correcoes || []), { acao: 'restaurada', quando: Date.now(), valor: null, anterior: f.manual.valor, setor: f.manual.setor, regiao: f.manual.regiao, auto: Math.round((autoDaCorrecao(f) ?? 0) * 10) / 10, origem: ORIGEM_OBS }]; f.manual = null; sai.fez.push('voltar à contagem automática'); }
+  if (marcou.length) {
+    const cor = autoDaCorrecao(f), antes = Math.round(autoDaFoto(f) || 0); let n = 0;
+    for (const p of marcou) {
+      const ms = marcasDo(f, red, p.onde).filter(m => !p.max || m.v < p.max); n += ms.length;
+      const refaz = p.onde.tipo !== 'duvida';           // as em dúvida ficam como pontos: numa contagem nova, "em dúvida" pode ser outra marcação
+      f.toques = [...(f.toques || []), ...ms.map(m => ({ t: 'tira', x: m.x, y: m.y, ...(refaz ? { z: 1 } : {}) }))]; if (refaz) f.zonas = [...(f.zonas || []), { onde: p.onde, max: p.max || 0 }];
+      sai.fez.push(fraseDaAcao(p));
+    }
+    await refazerSoma(f, red); acompanharManual(f, cor);
+    f.correcoes = [...(f.correcoes || []), { acao: 'marcada', quando: Date.now(), anterior: antes, valor: Math.round(autoDaFoto(f) || 0), para: `${marcou.map(fraseDaAcao).join(' e ')} (${plural(n, 'marcação', 'marcações')})`, origem: ORIGEM_OBS }];
+  }
+  for (const p of plano) if (p.t === 'total' || p.t === 'dif') {
+    const m = manualVale(f) ? f.manual : null, setor = p.reg.setor || null; let reg = regiaoDaFoto(f, pelaPlanta(f) ? setor : null), valor = p.n, dif;
+    if (p.t === 'dif') {
+      const naToda = m && m.regiao === 'publico' && reg.tipo === 'setor' && pelaPlanta(f);          // já vale um número para a foto toda: a diferença entra nele
+      if (naToda) { reg = regiaoDaFoto(f); sai.notas.push('Como já valia um número para a foto toda, a diferença entrou nele.'); }
+      const mesmo = m && (m.regiao !== 'setor' || m.setor === (reg.setor || null));
+      valor = Math.max(0, (naToda || !reg.setor || !pelaPlanta(f) ? Math.round(oficial(f)) : mesmo ? m.valor : Math.round(reg.pessoas)) + p.n); dif = m && !m.dif ? undefined : ((m && m.dif) || 0) + p.n;
+    }
+    f.manual = { valor, quando: Date.now(), origem: ORIGEM_OBS, obs: '', dito, setor: reg.setor || null, regiao: reg.tipo, auto: Math.round(reg.pessoas * 10) / 10, motor: f.motorV || 0, ...(dif ? { dif } : {}) };
+    f.correcoes = [...(f.correcoes || []), { acao: 'corrigida', ...f.manual }]; sai.fez.push(fraseDaAcao({ ...p, onde: p.onde || null }));
+  }
+  sai.de = de; sai.para = Math.round(oficial(f) || 0);
+  return sai;
+}
+const maiuscula = t => t.replace(/^./, c => c.toUpperCase());
+const dePara = (a, b) => (a === b ? `Continua em ${int(a)}.` : `De ${int(a)} para ${int(b)}.`);
+const redesenhar = async () => { organizar(); desenhar(); await desenharDetalhe(); };
+
+async function salvarObs(f, txt) {
+  if (ditado) ditado.stop();
+  txt = txt.trim().slice(0, 300);
+  if (!txt) { if (!f.fala && !(f.desf || []).length) { f.fala = { txt: 'Escreva ou fale o que está errado.' }; desenharObs(f); } return; }          // toque duplo: a resposta do primeiro fica na tela
+  const obsAntes = f.obs || '', pendente = f.situacao !== 'contada' || f.recontando ? f.obsPend : '';          // duas observações antes da contagem: valem as duas
+  rascunhos.delete(f.id); if (selecionada === f) $('detObs').value = '';
+  f.obs = [f.obs, txt].filter(Boolean).join('. ').slice(-1000); f.obsPend = txt; anotar(f, 'observacao', '', txt);
+  if (f.situacao !== 'contada' || f.recontando) { f.obsPend = [pendente, txt].filter(Boolean).join('. ').slice(-300); f.fala = { txt: 'Observação salva. Ela corrige a contagem assim que esta foto for contada.' }; salvarHist(); await redesenhar(); return; }
+  await executarObs(f, interpretar(txt, { visiveis: setoresNaFoto(f) }), { txt, obsAntes });
+}
+// Executa o que foi entendido (ou a opção que a pessoa escolheu) e diz numa frase o que mudou.
+async function executarObs(f, r, ctx) {
+  const antes = guardarAntes(f, ctx.obsAntes); f.fala = null; marcando = false;
+  if (r.pergunta) f.fala = { txt: r.pergunta.texto, opcoes: r.pergunta.opcoes, ctx };
+  else {
+    let s = null, rev = r.revisao || null;
+    if (!r.entendeu) rev = { motivo: `Não entendi a observação${r.motivo ? ': ' + r.motivo.replace(/^O/, 'o').replace(/^Não/, 'não').replace(/\.$/, '') : ''}. Ela ficou anotada. Diga aqui quais marcações não são gente.`, onde: null };
+    if ((r.acoes || []).length) s = await aplicarAcoes(f, r.acoes, ctx.txt);
+    if (s && s.pergunta) f.fala = { txt: s.pergunta.texto, opcoes: s.pergunta.opcoes, ctx };
+    else {
+      f.obsPend = '';
+      const notas = (s ? s.notas : []).concat(r.resto ? 'O resto do texto ficou só anotado.' : []).join(' ');
+      if (s && s.fez.length) {
+        const frase = `Entendi: ${s.fez.join('; ')}. ${dePara(s.de, s.para)}`; f.desf = [...(f.desf || []), { ...antes, frase, txt: ctx.txt }].slice(-3);
+        f.fala = { txt: frase + (notas ? ' ' + notas : '') };
+      } else if (s) f.fala = { txt: `Nada mudou. ${notas}` };
+      else if (r.certo) f.fala = { txt: `Entendi: a contagem está certa. ${dePara(antes.de, antes.de)}` };
+      if (rev) { salvarHist(); await redesenhar(); if (!await abrirRevisao([f], { ...rev, obsAntes: s && s.fez.length ? undefined : ctx.obsAntes, depois: r.recontar ? () => recontarFoto(f, true) : null })) { salvarHist(); desenharObs(f); } return; }
+      if (r.recontar) {
+        f.fala = { txt: f.arq ? 'Entendi: falta gente. Contando a foto duas vezes para achar mais. Se ainda faltar, diga quantas ou toque em "Marcar o erro na foto".' : 'Entendi: falta gente, mas o arquivo desta foto não está mais guardado para contar de novo. Diga quantas faltam.' };
+        salvarHist(); if (f.arq) { recontarFoto(f, true); return; }
+      }
+    }
+  }
+  salvarHist(); await redesenhar();
+}
+// A observação foi salva antes de a foto ser contada: aplica agora. O que precisa de resposta espera a pessoa abrir a foto.
+async function aplicarPendente(f) {
+  const r = interpretar(f.obsPend, { visiveis: setoresNaFoto(f) }), antes = guardarAntes(f);
+  if (!r.acoes.length) { if (r.certo) f.obsPend = ''; f.fala = null; return; }
+  const s = await aplicarAcoes(f, r.acoes, f.obsPend);
+  if (s.pergunta) { f.fala = null; return; }
+  const frase = `Entendi: ${s.fez.join('; ')}. ${dePara(s.de, s.para)}`;
+  if (s.fez.length) f.desf = [...(f.desf || []), { ...antes, frase, txt: f.obsPend }].slice(-3);
+  f.fala = { txt: s.fez.length ? frase : `Nada mudou. ${s.notas.join(' ')}` }; f.obsPend = r.revisao ? f.obsPend : '';
+}
+async function desfazerObs(f) {
+  const d = (f.desf || []).at(-1);
+  if (!d || f.recontando) return;
+  const de = Math.round(oficial(f) || 0), tinha = f.manual, red = f.red || await pegaRed(f.id);
+  f.toques = [...d.toques]; f.zonas = [...d.zonas]; f.manual = d.manual;
+  if (red) { refazerZonas(f, red); await refazerSoma(f, red); }
+  const auto = Math.round((autoDaCorrecao(f) || 0) * 10) / 10;
+  if (tinha && !f.manual) f.correcoes = [...f.correcoes, { acao: 'restaurada', quando: Date.now(), valor: null, anterior: tinha.valor, setor: tinha.setor, regiao: tinha.regiao, auto, origem: 'desfazer' }];
+  else if (f.manual && (!tinha || tinha.valor !== f.manual.valor || tinha.setor !== f.manual.setor)) f.correcoes = [...f.correcoes, { acao: 'corrigida', ...f.manual, quando: Date.now(), auto, origem: f.manual.origem }];
+  f.obs = d.obs; f.obsPend = ''; f.desf = f.desf.slice(0, -1);
+  const para = Math.round(oficial(f) || 0); f.correcoes = [...f.correcoes, { acao: 'desfeita', quando: Date.now(), anterior: de, valor: para, para: d.frase.replace(/^Entendi: /, '').replace(/\. (De|Continua).*$/, ''), origem: 'operador' }];
+  f.fala = { txt: `Desfeito. ${dePara(de, para)}`, ja: true };
+  if (d.txt && !rascunhos.has(f.id)) rascunhos.set(f.id, d.txt);          // o texto volta para o campo, para acertar e salvar de novo
+}
+function botoes(caixa, lista) {
+  caixa.innerHTML = '';
+  for (const [txt, fn, forte] of lista) { const b = document.createElement('button'); b.type = 'button'; b.className = 'bt' + (forte ? ' forte' : ''); b.textContent = txt; b.onclick = () => { caixa.querySelectorAll('button').forEach(x => { x.disabled = true; }); emFila(fn); }; caixa.append(b); }
+  caixa.hidden = !lista.length;
+}
+function desenharObs(f) {
+  if (ditado || selecionada !== f) return;
+  let fala = f.fala; const ult = (f.desf || []).at(-1);
+  if (!fala && f.obsPend && f.situacao === 'contada' && !f.recontando) fala = { txt: `Falta aplicar a observação "${f.obsPend}".`, opcoes: [{ rotulo: 'Aplicar agora', refaz: true }], ctx: { txt: f.obsPend, obsAntes: f.obs } };
+  if (temManual(f) && !manualVale(f) && !(fala && fala.opcoes)) fala = { txt: `O número ${int(f.manual.valor)}, que você disse, não vale mais para esta foto neste lugar. Diga o número de novo.` };
+  $('detObsTxt').textContent = fala ? fala.txt : ult ? ult.frase : '';
+  const fim = async () => { f.obsPend = ''; f.fala = { txt: 'Ficou como estava. A observação está anotada.' }; salvarHist(); desenharObs(f); };
+  botoes($('obsBts'), f.recontando ? [] : fala && fala.opcoes ? [...fala.opcoes.map(o => [o.rotulo, () => executarObs(f, o.refaz ? interpretar(f.obsPend, { visiveis: setoresNaFoto(f) }) : { revisao: null, ...o.r }, fala.ctx)]), ['Deixar como está', fim]]
+    : ult ? [[!fala || fala.txt.startsWith(ult.frase) ? 'Desfazer' : 'Desfazer a última mudança', async () => { await desfazerObs(f); salvarHist(); await redesenhar(); }]] : []);
+  $('obsJa').hidden = !f.obs; $('obsJaTxt').textContent = f.obs ? `Anotado: ${f.obs}` : '';
+}
+
+// Várias fotos marcadas: a mesma observação em cada uma, sem perguntar foto por foto. O que tem dúvida vai para uma revisão só.
+let loteRev = null, loteDesf = [];
+async function anotarLote(r = null, dito = '') {
+  const txt = dito || $('loteObs').value.trim().slice(0, 300), fs = doLote();
+  if (!txt) { $('loteTxt').textContent = 'Escreva a observação primeiro.'; $('loteObs').focus(); return; }
+  if (!r) {
+    for (const f of fs) { f.antesLote = f.obs || ''; f.obs = [f.obs, txt].filter(Boolean).join('. ').slice(-1000); anotar(f, 'observacao', '', txt); }
+    $('loteObs').value = ''; r = interpretar(txt);
+  }
+  loteRev = null; loteDesf = [];
+  if (r.pergunta) { salvarHist(); await redesenhar(); $('loteTxt').textContent = r.pergunta.texto; botoes($('loteBts'), [...r.pergunta.opcoes.map(o => [o.rotulo, () => anotarLote({ revisao: null, ...o.r }, txt)]), ['Deixar como está', async () => { $('loteTxt').textContent = 'Nada mudou. A observação está anotada.'; botoes($('loteBts'), []); }]]); return; }
+  let de = 0, para = 0, mudou = 0, espera = 0; const fez = new Set(), notas = new Map(), rever = [], recontadas = [];
+  for (const f of fs) {
+    if (f.descartada) continue;
+    if (f.situacao !== 'contada' || f.recontando) { if ((r.acoes || []).length || r.revisao) { f.obsPend = txt; espera++; } continue; }
+    const antes = guardarAntes(f, f.antesLote);
+    f.fala = null; de += antes.de;
+    if ((r.acoes || []).length) {
+      const s = await aplicarAcoes(f, r.acoes, txt, true);
+      if (s.rever) rever.push(f);
+      for (const x of s.notas) notas.set(x, (notas.get(x) || 0) + 1);
+      if (s.fez.length) { s.fez.forEach(x => fez.add(x)); mudou++; const d = { ...antes, frase: `Entendi: ${s.fez.join('; ')}. ${dePara(s.de, s.para)}`, txt: '' }; f.desf = [...(f.desf || []), d].slice(-3); loteDesf.push([f, d]); }
+      if (selecionada !== f && !semBanco) f.red = null;
+    }
+    if (r.revisao || r.entendeu === false) rever.push(f);
+    if (r.recontar && podeRecontar(f)) recontadas.push(f);
+    para += Math.round(oficial(f) || 0);
+  }
+  const ok = salvarHist(); await redesenhar();
+  const p = [!ok ? 'Não consegui guardar neste aparelho.' : '', r.entendeu === false ? 'Não entendi a observação: ela ficou anotada nas fotos marcadas.' : fez.size ? `Entendi: ${[...fez].join('; ')}. Em ${plural(mudou, 'foto', 'fotos')}, ${dePara(de, para).replace(/^./, c => c.toLowerCase())}` : r.certo ? 'Entendi: a contagem está certa. Nada mudou.' : `Observação salva em ${plural(fs.length, 'foto', 'fotos')}.`,
+    ...[...notas].map(([t, n]) => `${plural(n, 'foto', 'fotos')}: ${t.replace(/^./, c => c.toLowerCase()).replace(/\.$/, '')}.`), espera ? `${plural(espera, 'foto ainda sem contar recebe', 'fotos ainda sem contar recebem')} a correção depois de contada${espera === 1 ? '' : 's'}.` : '',
+    rever.length ? (r.revisao ? r.revisao.motivo : r.entendeu === false ? '' : 'O que ficou em dúvida precisa de você.') : '', recontadas.length ? `Falta gente: ${plural(recontadas.length, 'foto vai ser contada', 'fotos vão ser contadas')} de novo.` : ''];
+  $('loteTxt').textContent = p.filter(Boolean).join(' ');
+  loteRev = rever.length ? { fs: rever, op: { motivo: (r.revisao && r.revisao.motivo) || 'Diga quais marcações não são gente.', onde: r.revisao ? r.revisao.onde : r.acoes && r.acoes[0] ? r.acoes.find(a => a.t === 'tira')?.onde || null : null } } : null;
+  botoesDoLote();
+  if (recontadas.length) { for (const f of recontadas) pedirRecontagem(f, true); recontar(recontadas); }
+}
+function botoesDoLote() {
+  const vale = loteDesf.filter(([f, d]) => (f.desf || []).at(-1) === d);
+  botoes($('loteBts'), [...(loteRev ? [[`Ver uma a uma: é gente? (${plural(loteRev.fs.length, 'foto', 'fotos')})`, async () => { const { fs, op } = loteRev; if (!await abrirRevisao(fs, { ...op, lote: true })) botoesDoLote(); }, true]] : []),
+    ...(vale.length ? [['Desfazer nas marcadas', async () => { for (const [f] of vale) await desfazerObs(f); rascunhosDoLote(vale); loteDesf = []; loteRev = null; salvarHist(); await redesenhar(); $('loteTxt').textContent = `Desfeito em ${plural(vale.length, 'foto', 'fotos')}.`; botoesDoLote(); }]] : [])]);
+}
+const rascunhosDoLote = v => { for (const [f] of v) if (f.fala) f.fala = null; };
+
+// ---------- revisão guiada: "É gente?", marcação por marcação
+let rev = null;
+const vistasComoGente = new Map();                 // nesta sessão: marcações que a pessoa já confirmou, para a revisão seguinte mostrar outras
+const metro = f => raioToque(f);                   // pontos da foto que valem 1 metro no chão
+function isolamento(ms) {                          // distância da marcação até a vizinha mais perto
+  const o = [...ms].sort((a, b) => a.x - b.x);
+  o.forEach((m, i) => {
+    let d = Infinity;
+    for (const passo of [-1, 1]) for (let j = i + passo; j >= 0 && j < o.length && Math.abs(o[j].x - m.x) < d; j += passo) d = Math.min(d, Math.hypot(o[j].x - m.x, o[j].y - m.y));
+    m.isol = Number.isFinite(d) ? d : 1e9;
+  });
+}
+async function abrirRevisao(fs, op) {
+  const itens = []; let motivo = '';
+  for (const f of fs) {
+    if (!podeRecontar(f)) { motivo = f.recontando ? 'Espere a contagem terminar para ver as marcações.' : !f.arq ? 'O arquivo desta foto não está mais guardado: importe a foto de novo para ver as marcações. O número certo você já pode dizer.' : 'Esta foto ainda não foi contada.'; continue; }
+    const red = f.red || (f.red = await pegaRed(f.id));
+    if (!red || !red.pts) { motivo = 'As marcações desta foto não estão guardadas: toque em "Corrigir automaticamente" e tente de novo.'; continue; }
+    let ms = marcasDo(f, red, op.onde && op.onde.tipo !== 'qual' ? op.onde : null).filter(m => m.conta);
+    const naoVista = m => !(vistasComoGente.get(f.id) || []).some(v => Math.hypot(v.x - m.x, v.y - m.y) < metro(f) * 0.5);
+    if (ms.length && !ms.some(naoVista)) vistasComoGente.delete(f.id);          // viu todas: começa de novo
+    isolamento(ms); ms = ms.filter(naoVista); for (const m of ms) itens.push({ ...m, f, isol: m.isol / metro(f) });
+    if (!ms.length) motivo = `Não há marcação ${op.onde ? op.onde.nome + ' ' : ''}para ver nesta foto. Se falta gente, diga quantas ou toque em "Marcar o erro na foto".`;
+  }
+  const diz = t => { if (op.lote) $('loteTxt').textContent = t; else { const f = fs[0]; f.fala = { txt: [f.fala && f.fala.txt, op.motivo && /^Não entendi/.test(op.motivo) ? op.motivo.replace(/ Diga aqui.*$/, '') : '', t].filter(Boolean).join(' ') }; } };
+  if (!itens.length) { diz(motivo); return false; }
+  itens.sort((a, b) => b.duv - a.duv || b.isol - a.isol);
+  const resto = Math.max(0, itens.length - REV_MAX), usa = itens.slice(0, REV_MAX);
+  if (fs.length > 1) usa.sort((a, b) => fs.indexOf(a.f) - fs.indexOf(b.f));          // foto por foto (a ordem dentro de cada uma fica)
+  rev = { itens: usa, k: 0, resto, op, antes: new Map(), fila: Promise.resolve(), foto: null, img: null, longe: false, vez: 0 };
+  $('revMotivo').textContent = op.motivo || 'Diga, em cada uma, se é gente.';
+  $('revNota').textContent = [resto ? `São ${int(itens.length)} marcações: aqui estão as ${REV_MAX} mais duvidosas. Abra de novo para ver as outras.` : '', fs.some(f => manualVale(f) && !f.manual.dif) ? 'Vale um número digitado à mão: no fim você escolhe qual fica.' : ''].filter(Boolean).join(' ');
+  $('revDlg').showModal(); mostrarRev(); return true;
+}
+async function mostrarRev() {
+  const R = rev, it = R.itens[R.k], vez = ++R.vez;
+  $('revN').textContent = `${R.k + 1} de ${R.itens.length}`; $('revVoltar').disabled = !R.k;
+  $('revOnde').textContent = [it.f.d.arquivo, it.setor ? nomeSetor(it.setor) : '', it.duv ? 'em dúvida' : ''].filter(Boolean).join(' · ');
+  $('revMancha').hidden = !(it.v >= 1.8); $('revMancha').textContent = it.v >= 1.8 ? `Esta mancha vale por ${pessoasTxt(it.v)}` : '';
+  const f = it.f; $('revTotal').textContent = R.antes.has(f) ? dePara(R.antes.get(f).de, Math.round(oficial(f) || 0)) : `Valendo: ${pessoasTxt(oficial(f) || 0)}`;
+  const c = $('revTela'), lado = Math.round(c.clientWidth * Math.min(3, devicePixelRatio || 1)) || 600;
+  if (R.foto !== f) {
+    if (R.img && R.img.close) R.img.close();
+    R.img = null; R.foto = f; c.width = c.height = lado; $('revEspera').hidden = false;
+    let img = null; try { img = await createImageBitmap(f.arq); } catch { /* a foto não abriu: mostra o aviso */ }
+    if (rev !== R || R.foto !== f) { if (img) img.close(); return; }
+    R.img = img; $('revEspera').textContent = img ? 'Abrindo a foto' : 'A foto não abriu. Toque em Pular.';
+  }
+  if (vez !== R.vez && R.itens[R.k].f !== f) return;
+  $('revEspera').hidden = Boolean(R.img); if (R.img) desenharRecorte();
+}
+function desenharRecorte() {
+  const R = rev, it = R.itens[R.k], m = metro(it.f), c = $('revTela'), lado = Math.round(c.clientWidth * Math.min(3, devicePixelRatio || 1)) || 600, ctx = c.getContext('2d');
+  const raioM = it.v < 1.8 ? 0.6 : Math.min(8, Math.sqrt(it.v / 2 / Math.PI) + 0.6), metros = Math.min(24, Math.max(5, raioM * 3)) * (R.longe ? 3 : 1), px = metros * m, e = lado / px;
+  c.width = c.height = lado; ctx.fillStyle = '#0b0d0f'; ctx.fillRect(0, 0, lado, lado);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.drawImage(R.img, it.x - px / 2, it.y - px / 2, px, px, 0, 0, lado, lado);
+  for (const [cor, esp] of [['rgba(0,0,0,.8)', 5], [it.duv ? '#ff8a1f' : '#ffe14a', 2]]) { ctx.beginPath(); ctx.arc(lado / 2, lado / 2, raioM * m * e, 0, 2 * Math.PI); ctx.strokeStyle = cor; ctx.lineWidth = esp * lado / 600; ctx.stroke(); }
+}
+// Cada "Não é gente" vale na hora e já fica guardado: fechar no meio não perde nada.
+function mudarNaRev(it, tira) {
+  const R = rev, f = it.f;
+  R.fila = naVez(async () => {
+    if (!R.antes.has(f)) { R.antes.set(f, guardarAntes(f, R.op.obsAntes)); R.antes.get(f).auto = Math.round(autoDaFoto(f) || 0); }
+    const red = f.red || (f.red = await pegaRed(f.id)), cor = autoDaCorrecao(f), A = R.antes.get(f);
+    f.toques = tira ? [...(f.toques || []), { t: 'tira', x: it.x, y: it.y }] : (f.toques || []).filter(t => !(t.t === 'tira' && t.x === it.x && t.y === it.y));
+    await refazerSoma(f, red); acompanharManual(f, cor);
+    A.n = (A.n || 0) + (tira ? 1 : -1);
+    f.correcoes = (f.correcoes || []).filter(c => c !== A.linha);
+    A.linha = A.n ? { acao: 'marcada', quando: Date.now(), anterior: A.auto, valor: Math.round(autoDaFoto(f) || 0), para: `${plural(A.n, 'marcação retirada', 'marcações retiradas')} na revisão (não era gente)`, origem: 'operador, na revisão' } : null;
+    if (A.linha) f.correcoes = [...f.correcoes, A.linha];
+    salvarHist();
+    if (rev === R && R.itens[R.k].f === f) $('revTotal').textContent = dePara(A.de, Math.round(oficial(f) || 0));
+  }).catch(e => console.error(e));
+}
+function responderRev(r) {
+  const R = rev; if (!R || (!R.img && r !== 'pular')) return;
+  const it = R.itens[R.k];
+  if (it.r === 'nao' && r !== 'nao') mudarNaRev(it, false);
+  if (r === 'nao' && it.r !== 'nao') mudarNaRev(it, true);
+  it.r = r; R.longe = false;
+  if (R.k + 1 >= R.itens.length) $('revDlg').close(); else { R.k++; mostrarRev(); }
+}
+function voltarRev() { const R = rev; if (!R || !R.k) return; R.k--; R.longe = false; const it = R.itens[R.k]; if (it.r === 'nao') mudarNaRev(it, false); it.r = ''; mostrarRev(); }
+async function fecharRev() {
+  const R = rev; if (!R) return;
+  rev = null; if (R.img && R.img.close) R.img.close();
+  await R.fila;
+  let n = 0, de = 0, para = 0, tem = 0; const nMan = [];
+  for (const f of new Set(R.itens.map(i => i.f))) {
+    const g = R.itens.filter(i => i.f === f && i.r === 'gente'); if (g.length) vistasComoGente.set(f.id, [...(vistasComoGente.get(f.id) || []), ...g.map(({ x, y }) => ({ x, y }))]);
+    const A = R.antes.get(f), agora = Math.round(oficial(f) || 0); de += A ? A.de : agora; para += agora;
+    if (A && A.n) {
+      n += A.n; tem++;
+      const { linha, n: k, auto, ...antes } = A, frase = `Revisão: ${plural(k, 'marcação não era gente', 'marcações não eram gente')}. ${dePara(A.de, agora)}`; f.desf = [...(f.desf || []), { ...antes, frase }].slice(-3); f.fala = { txt: frase };
+      if (manualVale(f) && !f.manual.dif) { nMan.push(f); f.fala = { txt: `${plural(k, 'marcação não era gente', 'marcações não eram gente')}, mas nesta foto vale o número digitado à mão. Qual fica?`, opcoes: [{ rotulo: `A contagem revista: ${int(autoDaFoto(f))}`, r: { acoes: [{ t: 'auto' }], entendeu: true } }], ctx: { txt: '', obsAntes: f.obs } }; }
+    } else if (!R.op.lote) f.fala = { txt: `${R.itens.some(i => i.r) ? 'Revisão terminada: nada foi retirado.' : (/^Não entendi/.test(R.op.motivo || '') ? 'Não entendi a observação: ela ficou anotada e nada mudou.' : 'Revisão fechada: nada mudou.')} ${dePara(agora, agora)}` };
+    f.obsPend = ''; if (selecionada !== f && !semBanco) f.red = null;
+  }
+  if (R.op.lote) { loteRev = null; $('loteTxt').textContent = n ? `Revisão: ${plural(n, 'marcação não era gente', 'marcações não eram gente')}, em ${plural(tem, 'foto', 'fotos')}. ${dePara(de, para)}` + (nMan.length ? ` Em ${plural(nMan.length, 'foto', 'fotos')} vale o número digitado à mão: abra ${nMan.map(f => f.d.arquivo).join(', ')} para escolher.` : '') : 'Revisão terminada: nada foi retirado.'; botoesDoLote(); }
+  salvarHist(); await redesenhar();
+  if (R.op.depois) R.op.depois();
 }
 // Falar em vez de digitar, onde o navegador tem o ditado (Chrome). Precisa de internet e do microfone.
 const Ditado = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1682,8 +2196,8 @@ function falar() {
   let erro = '';
   ditado.onresult = e => { if (selecionada === f) rascunhos.set(f.id, $('detObs').value = [antes, [...e.results].map(r => r[0].transcript).join(' ').trim()].filter(Boolean).join('. ').slice(0, 300)); };
   ditado.onerror = e => { erro = e.error === 'not-allowed' ? 'O navegador não liberou o microfone.' : e.error === 'network' ? 'O ditado precisa de internet: digite a observação.' : e.error === 'no-speech' ? 'Não ouvi nada. Tente de novo.' : 'O ditado não funcionou: digite a observação.'; };
-  ditado.onend = () => { ditado = null; $('btFalar').textContent = 'Falar'; if (selecionada !== f) return; $('detObsTxt').textContent = erro || 'Confira o texto e toque em "' + $('btObs').textContent + '".'; };
-  $('btFalar').textContent = 'Parar'; $('detObsTxt').textContent = 'Pode falar: diga o que está errado na imagem.';
+  ditado.onend = () => { ditado = null; $('btFalar').textContent = 'Falar'; f.fala = { txt: erro || 'Confira o texto e toque em "' + $('btObs').textContent + '".' }; if (selecionada === f) desenharObs(f); };
+  $('btFalar').textContent = 'Parar'; $('obsBts').innerHTML = ''; $('detObsTxt').textContent = 'Pode falar. Por exemplo: "as da direita não são gente" ou "são doze pessoas".';
   try { ditado.start(); } catch { ditado = null; $('btFalar').textContent = 'Falar'; }
 }
 function recontar(lista) {
@@ -1944,13 +2458,13 @@ async function publicarRodada(r) {
     indice.rodadas.push({ n, ...(solo() ? { pil: r.pil, piloto: piloto(SOLO[r.pil].id) } : {}), hora: rod.hora, t0: r.ini, t1: r.fim, total: rod.total, situacao: rod.situacao, pendentes: r.pendentes.length, selo: rod.selo, selo_anterior: rod.selo_anterior, arquivo, publicada_em: agora, marca: fnv(marcaDe(soDoLink(ret))) });
     Object.assign(indice, { versao: 1, evento: cfg.evento, simulado: false, teste, gerado_em: isoBrasilia(agora), origem: 'Central de operação ' + VERSAO });
     if (teste) delete indice.proxima;
-    else { const h = new Date(r.fim - 3 * 3600000).getUTCHours(); indice.proxima = isoBrasilia(r.fim + (h >= 22 || h < 1 ? 20 : 40) * 60000); }   // contrato: 40 min, e 20 min entre 22h e 1h
+    else { const fim = Math.max(...indice.rodadas.map(p => (vigente(p).t1 ?? p.t1))), h = new Date(fim - 3 * 3600000).getUTCHours(); indice.proxima = isoBrasilia(fim + (h >= 22 || h < 1 ? 20 : 40) * 60000); }   // contrato: 40 min, e 20 min entre 22h e 1h
     // 3. grava a rodada e o índice num envio só
     res = await gravarArquivos([{ caminho: arquivo, texto: JSON.stringify(rod) }, { caminho: 'publicado.json', texto: JSON.stringify(indice) }], `Rodada ${n} publicada pela Central de operação`);
     if (res.ok) {
       publicado = { ...indice, gravou: true }; gravar('central-pub', publicado);
       const e = regDe(r, true); e.pubN = n; e.pub = { n, quando: agora, ...ret }; salvarReg();          // o que foi para o link, para dizer depois o que mudou numa revisão
-      res.texto = `Rodada ${n} publicada às ${hora(agora)}${r.completa ? '' : ', parcial (' + plural(r.pendentes.length, 'setor pendente', 'setores pendentes') + ')'}. O link de resultados mostra em cerca de um minuto.`;
+      res.texto = `${solo() ? piloto(SOLO[r.pil].id) + ', das ' + hora(r.ini) + ': rodada' : 'Rodada'} ${n} publicada às ${hora(agora)}${r.completa ? '' : ', parcial (' + plural(r.pendentes.length, 'setor pendente', 'setores pendentes') + ')'}. O link de resultados mostra em cerca de um minuto.`;
       estadoLigacao(true, 'Ligada: este aparelho já publicou no link de resultados.');
     }
     return res;
@@ -1993,10 +2507,12 @@ async function publicarRevisao(r) {
     if (res && res.texto) { $('pubAviso').hidden = false; $('pubAviso').className = 'aviso' + (res.ok ? ' bom' : ''); $('pubAviso').textContent = res.texto; }
   }
 }
+// Rodada velha (as fotos têm mais de 3 horas): um teste de outro dia que ficou neste aparelho não pode ir sozinho para o link oficial,
+// de onde não sai mais. Essa só vai pelo botão.
 // Com a opção ligada no Cadastro: publica sozinho a rodada que ficou completa (os 18 setores com foto contada).
 async function publicarSozinho() {
-  if (!cfg.sozinho || !ligada) return;
-  for (const r of [...rodadas]) if (r.calc && !r.pub && !r.aContar && r.completa && !r.fotos.some(droneTrocado)) await publicarRodada(r);
+  if (!cfg.sozinho || !ligada || lendo) return;          // com cartão sendo lido, a rodada ainda pode receber foto
+  for (const r of [...rodadas]) if (!velhaParaSozinha(r) && r.calc && !r.pub && !r.aContar && r.completa && !r.fotos.some(droneTrocado) && !(conferencia(r) || {}).grave) await publicarRodada(r);
 }
 // Só para os testes: tira do link de resultados as rodadas publicadas. Na operação oficial o histórico não se apaga.
 // Devolve o texto do que aconteceu.
@@ -2012,7 +2528,8 @@ async function despublicar() {
 }
 // Apaga deste aparelho as fotos importadas, as contagens e os cartões. O cadastro fica.
 function zerarAparelho() {
-  motor.parar(); fotos.length = 0; lotes.length = 0; seq = 0; nLote = 0; selecionada = null; faltaAlvo = null; limpaRed(); podaFotos(true); rascunhos.clear(); marcadas.clear(); cartaoLivre = false;
+  zeradas++; motor.parar(); fotos.length = 0; lotes.length = 0; seq = 0; nLote = 0; selecionada = null; faltaAlvo = null; limpaRed(); podaFotos(true); rascunhos.clear(); marcadas.clear(); cartaoLivre = false; cartaoPreso = false;
+  vistasComoGente.clear(); loteRev = null; loteDesf = []; $('loteTxt').textContent = ''; $('loteBts').innerHTML = '';          // os números das fotos recomeçam: nada da foto 1 antiga vale para a nova
   registro = { seq: 0, rodadas: [] }; salvarReg(); limpaRel(); reinicioArmado = null; reaberta = null; relIni = null; trocaAlvo = null;
   salvarHist(); organizar(); desenhar(); desenharDetalhe(); desenharCadastroAchadas(); carga(null);
   $('pubAviso').hidden = true;
@@ -2059,7 +2576,7 @@ function ajustesDaFoto(f, paraOLink = false) {
 }
 const obsDaFoto = f => [...ajustesDaFoto(f), f.descartada ? (f.troca ? `substituída por ${f.troca.por} às ${horaSeg(f.troca.quando)}` : 'descartada') : '', f.substitui && !f.descartada ? `entrou no lugar de ${f.substitui.arquivo} às ${horaSeg(f.substitui.quando)}` : '', f.situacao === 'erro' ? 'não contou' : '', f.sobra ? 'de sobra: não precisou ser contada' : f.situacao !== 'contada' && f.situacao !== 'erro' && !f.descartada ? 'sem contar' : '', ...f.d.avisos].filter(Boolean).join('; ');
 // As fotos na ordem do relatório: por lado, pelo setor; por trecho, por piloto e pelo lugar na avenida. E o que a foto é na rodada.
-const naOrdem = fs => [...fs].sort((a, b) => (porTrecho() ? String(a.lado || 'z').localeCompare(String(b.lado || 'z')) || (a.pose && b.pose ? a.pose.s - b.pose.s : 0) : 0) || (a.setor || 99) - (b.setor || 99) || (tempo(a) ?? 0) - (tempo(b) ?? 0));
+const naOrdem = fs => [...fs].sort((a, b) => (porTrecho() ? String(a.lado || 'z').localeCompare(String(b.lado || 'z')) || (a.pose && b.pose ? a.pose.s - b.pose.s : 0) : 0) || (a.setor || 99) - (b.setor || 99) || (tempo(a) ?? 0) - (tempo(b) ?? 0) || antesPeloNumero(a, b));
 const situacaoNaRodada = f => (f.descartada ? '—' : f.sobra ? 'de sobra' : ondeVale(f) || (f.extra ? 'a mais' : porTrecho() && f.pose ? 'coberta pelas vizinhas' : 'sem setor'));
 // Relatório de uma rodada, completo (18 setores) ou parcial (com setores pendentes): os dois pilotos e os setores de cada um.
 function montarRelatorioRodada(r) {
@@ -2107,7 +2624,7 @@ function montarRelatorioRodada(r) {
     ${tr ? LADOS.map(L => linhaTotal('dos quais, ' + L.nome.replace('Lado', 'lado'), `<td colspan="2">${solo() ? esc(piloto(r.lados[0].id)) : 'os dois pilotos'}</td>`, r.calc ? subtotal(r.calc.resumo, L.setores) : null, L.setores.filter(id => estadoSetor(r, id).medido).length, L.setores.length)).join('') : ''}</table></div>
     ${r.corrigidas.length ? `<div class="r-bloco"><h3>Correções manuais</h3>
     <table><tr><th>${tr ? 'Onde' : 'Setor'}</th><th>Foto</th><th class="n">Contagem automática</th><th class="n">Corrigida para</th><th>Hora da correção</th><th>Origem</th><th>Observação</th></tr>
-    ${r.corrigidas.map(({ setor, foto: f }) => `<tr><td>${setor ? nomeSetor(setor) : 'na foto toda: ' + esc(ondeVale(f))}</td><td class="q">${esc(f.d.arquivo)}</td><td class="n">${int(autoDaCorrecao(f))}</td><td class="n"><b>${int(f.manual.valor)}</b></td><td class="q">${dia(f.manual.quando)}, ${horaSeg(f.manual.quando)}</td><td>${esc(f.manual.origem)}</td><td>${esc(f.manual.obs || '')}</td></tr>`).join('')}</table></div>` : ''}
+    ${r.corrigidas.map(({ setor, foto: f }) => `<tr><td>${setor ? nomeSetor(setor) : 'na foto toda: ' + esc(ondeVale(f))}</td><td class="q">${esc(f.d.arquivo)}</td><td class="n">${int(autoDaCorrecao(f))}</td><td class="n"><b>${int(f.manual.valor)}</b></td><td class="q">${dia(f.manual.quando)}, ${horaSeg(f.manual.quando)}</td><td>${esc(f.manual.origem)}</td><td>${esc(f.manual.obs || f.manual.dito || '')}</td></tr>`).join('')}</table></div>` : ''}
     ${r.calc && r.calc.resumo.alertas.length ? `<h3>Alertas</h3><table><tr><th>Nível</th><th>O quê</th></tr>${r.calc.resumo.alertas.map(a => `<tr><td>${a.nivel === 'critico' ? 'Crítico' : 'Atenção'}</td><td>${esc(textoAlerta(a))}</td></tr>`).join('')}</table>` : ''}
     <h3>Fotos da rodada</h3>
     <table><tr><th>${tr ? 'Setores' : 'Setor'}</th><th>Piloto</th><th>Arquivo</th><th>Aeronave</th><th>Hora</th><th class="n">Altura</th><th class="n">${tr ? 'Pessoas na foto' : 'Pessoas contadas'}</th>${tr ? '<th class="n">Entrou na conta</th>' : ''}<th>Observações</th><th>Selo</th></tr>${naOrdem(r.fotos).map(f => {
@@ -2153,7 +2670,7 @@ function montarRelatorio() {
     <h3>Público por rodada</h3>
     ${comHora.length ? `<table><tr><th>Rodada</th><th class="n">Público${solo() ? '' : ' (soma dos dois pilotos)'}</th><th class="n">Mínimo</th><th class="n">Máximo</th>${solo() ? '' : grupos().map(L => `<th class="n">${esc(piloto(L.id))} · ${L.curto}</th>`).join('')}<th class="n">${porTrecho() ? 'Setores medidos' : 'Setores com foto'}</th><th>Pendentes</th><th class="n">Área medida</th><th>Publicação</th></tr>${comHora.map(r => {
       const t = r.calc ? r.calc.resumo.total : null;
-      return `<tr><td>${esc(r.titulo)}</td><td class="n">${t ? cem(t.central) : '—'}</td><td class="n">${t ? cem(t.minimo) : '—'}</td><td class="n">${t ? cem(t.maximo) : '—'}</td>${solo() ? '' : r.lados.map(L => `<td class="n">${L.sub ? cem(L.sub.central) : '—'}<br><span class="nota">${L.medidos} de ${L.setores.length}</span></td>`).join('')}<td class="n">${r.medidos} de ${N_SETORES}</td><td>${r.pendentes.length ? esc(r.pendentes.map(id => nomePendente(r, id)).join(', ')) : 'nenhum'}</td><td class="n">${t ? pct(t.cobertura) : '—'}</td><td>${r.pub ? `rodada ${r.pub.n}, selo ${esc(r.pub.selo.slice(0, 12))}` : t ? 'não publicada' : 'sem setor medido'}</td></tr>`;
+      return `<tr><td>${esc(r.titulo)}</td><td class="n">${t ? cem(t.central) : '—'}</td><td class="n">${t ? cem(t.minimo) : '—'}</td><td class="n">${t ? cem(t.maximo) : '—'}</td>${solo() ? '' : r.lados.map(L => `<td class="n">${L.sub ? cem(L.sub.central) : '—'}<br><span class="nota">${L.medidos} de ${L.setores.length}</span></td>`).join('')}<td class="n">${r.medidos} de ${N_SETORES}</td><td>${r.pendentes.length ? esc(r.pendentes.map(id => nomePendente(r, id)).join(', ')) : 'nenhum'}</td><td class="n">${t ? pct(t.cobertura) : '—'}</td><td>${r.pub ? `rodada ${r.pub.n}${vigente(r.pub) !== r.pub ? `, revisão ${vigente(r.pub).k}` : ''}, selo ${esc(vigente(r.pub).selo.slice(0, 12))}` : t ? 'não publicada' : 'sem setor medido'}</td></tr>`;
     }).join('')}</table>` : '<p>Nenhuma rodada com horário.</p>'}
     ${registro.rodadas.some(e => e.versoes.length || e.eventos.length) ? `<h3>Versões dos relatórios das rodadas, trocas de foto e reinícios</h3>
     <table><tr><th>Rodada</th><th>Quando</th><th>O que foi</th><th class="n">Público</th><th>Detalhe</th></tr>${registro.rodadas.flatMap(e => {
@@ -2239,7 +2756,15 @@ document.addEventListener('click', e => {
   const aba = e.target.closest('[data-aba]');
   if (aba) { irPara(aba.dataset.aba); return; }
   const pub = e.target.closest('[data-publicar]');
-  if (pub) { publicarRodada(rodadas[+pub.dataset.publicar]); return; }
+  if (pub) {
+    const r = rodadas[+pub.dataset.publicar], c = r && conferencia(r);
+    if (c && c.grave && !armadoPara(r)) {
+      const vez = publicarArmado = { chave: r.chave, quando: Date.now() }; desenhar();
+      setTimeout(() => { if (publicarArmado === vez) { publicarArmado = null; desenhar(); } }, 8000);
+      return;
+    }
+    publicarArmado = null; publicarRodada(r); return;
+  }
   const rel = e.target.closest('[data-relatorio]');
   if (rel) { const r = rodadas[+rel.dataset.relatorio]; irPara('relatorios'); abrirRelatorio(r); return; }
   const rei = e.target.closest('[data-reiniciar]');
@@ -2286,15 +2811,15 @@ document.addEventListener('click', e => {
   if (abrir) {
     const antes = selecionada, doQuadro = Boolean(abrir.closest('#rodadas'));          // visto antes de redesenhar: depois o botão tocado já saiu da página
     selecionada = fotos.find(f => f.id === +abrir.dataset.abrir) || null;
-    if (antes !== selecionada) { corrAberta = false; $('detObsTxt').textContent = ''; $('detObs').blur(); $('btObsNum').hidden = true; marcando = false; if (ditado) ditado.stop(); }
+    if (antes !== selecionada) { corrAberta = false; $('detObs').blur(); marcando = false; if (ditado) ditado.stop(); }
     if (antes && antes !== selecionada && !semBanco) antes.red = null;       // o mapa da foto anterior sai da memória; continua no banco
     if (selecionada && selecionada.situacao === 'espera') { selecionada.situacao = 'fila'; processarFila(); }
     desenhar(); desenharDetalhe();
     if (doQuadro || matchMedia('(max-width: 979px)').matches) $('tDet').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 });
-$('btCalor').onclick = () => { calor = !calor; $('btCalor').textContent = 'Mapa de calor: ' + (calor ? 'ligado' : 'desligado'); $('btCalor').setAttribute('aria-pressed', calor); desenharDetalhe(); };
-$('btPontos').onclick = () => { marcas = !marcas; $('btPontos').textContent = 'Marcações: ' + (marcas ? 'ligadas' : 'desligadas'); $('btPontos').setAttribute('aria-pressed', marcas); desenharDetalhe(); };
+$('btCalor').onclick = () => { calor = !calor; $('btCalor').setAttribute('aria-pressed', calor); $('btCalor').setAttribute('aria-pressed', calor); desenharDetalhe(); };
+$('btPontos').onclick = () => { marcas = !marcas; $('btPontos').setAttribute('aria-pressed', marcas); $('btPontos').setAttribute('aria-pressed', marcas); desenharDetalhe(); };
 $('btCorrigir').onclick = () => {
   const f = selecionada;
   if (!f) return;
@@ -2326,31 +2851,42 @@ $('btRecorte').onclick = baixarRecorte;
 $('btRecontar').onclick = () => recontarFoto(selecionada, false);
 $('btAuto').onclick = () => recontarFoto(selecionada, true);
 $('selPiloto').onchange = e => { if (selecionada) trocarPiloto(selecionada, e.target.value); };
-$('btObs').onclick = () => { if (selecionada) salvarObs(selecionada, $('detObs').value); };
+$('btObs').onclick = () => { const f = selecionada; if (f) emFila(() => salvarObs(f, selecionada === f ? $('detObs').value : rascunhos.get(f.id) || '')); };          // trocou de foto enquanto esperava a vez: vale o texto da foto certa
 $('lista').addEventListener('change', e => { const m = e.target.closest('[data-marca]'); if (!m) return; if (m.checked) marcadas.add(+m.dataset.marca); else marcadas.delete(+m.dataset.marca); $('loteTxt').textContent = ''; desenharLote(); });
 $('loteTudo').onchange = e => { marcadas.clear(); if (e.target.checked) for (const f of fotos) if (doAtual(f) && !f.anulada && !f.descartada) marcadas.add(f.id); $('loteTxt').textContent = ''; for (const m of document.querySelectorAll('[data-marca]')) m.checked = marcadas.has(+m.dataset.marca); desenharLote(); };
-$('loteAuto').onclick = corrigirLote; $('loteSalvar').onclick = anotarLote;
-$('loteObs').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); anotarLote(); } };
+$('loteAuto').onclick = corrigirLote; $('loteSalvar').onclick = () => emFila(() => anotarLote());
+$('loteObs').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('loteSalvar').onclick(); } };
 $('pilBts').onclick = e => { const b = e.target.closest('[data-pil]'); if (b) escolherPiloto(+b.dataset.pil); };
+$('btRevisar').onclick = () => { const f = selecionada; if (f) emFila(async () => { f.fala = null; if (!await abrirRevisao([f], {})) desenharObs(f); }); };
+$('btObsApagar').onclick = () => { const f = selecionada; if (!f || !f.obs) return; f.obs = ''; f.obsPend = ''; anotar(f, 'observacao', '', ''); f.fala = { txt: 'Texto apagado. O número não mudou.' }; salvarHist(); organizar(); desenhar(); desenharDetalhe(); };
+$('revGente').onclick = () => responderRev('gente'); $('revNao').onclick = () => responderRev('nao'); $('revPular').onclick = () => responderRev('pular'); $('revVoltar').onclick = voltarRev;
+$('revFim').onclick = () => $('revDlg').close(); $('revDlg').addEventListener('close', () => emFila(fecharRev));
+$('revTela').onclick = () => { if (rev && rev.img) { rev.longe = !rev.longe; desenharRecorte(); } };
+for (const tipo of ['keydown', 'keyup']) $('revDlg').addEventListener(tipo, e => {
+  const r = { s: 'gente', n: 'nao', ' ': 'pular' }[e.key.toLowerCase()];
+  if (!r || e.ctrlKey || e.metaKey || e.altKey) return;
+  e.preventDefault(); if (tipo === 'keydown' && !e.repeat) responderRev(r);
+});
 $('btFalar').hidden = !Ditado; $('btFalar').onclick = falar;
-$('btObsNum').onclick = e => { if (selecionada && e.target.dataset.n !== '') usarNumeroDaObs(selecionada, Number(e.target.dataset.n)); };
-$('btMarcar').onclick = () => { marcando = !marcando; if (marcando) marcas = true; $('btPontos').textContent = 'Marcações: ' + (marcas ? 'ligadas' : 'desligadas'); desenharDetalhe(); if (marcando) $('palco').scrollIntoView({ behavior: 'smooth', block: 'center' }); };
-let tocando = false;
-$('tela').onclick = async e => {
+$('btMarcar').onclick = () => { marcando = !marcando; if (marcando) marcas = true; $('btPontos').setAttribute('aria-pressed', marcas); desenharDetalhe(); if (marcando) $('palco').scrollIntoView({ behavior: 'smooth', block: 'center' }); };
+let nToques = 0;          // toques seguidos: todos valem, um depois do outro, e a tela redesenha no último
+$('tela').onclick = e => {
   const f = selecionada;
-  if (!marcando || tocando || !f || ocupado && f.situacao !== 'contada') return;
+  if (!marcando || !f || f.situacao !== 'contada') return;
   const q = $('tela').getBoundingClientRect(), k = f.d.largura / q.width;
-  tocando = true; try { await tocarNaFoto(f, (e.clientX - q.left) * k, (e.clientY - q.top) * k, 12 * k); } finally { tocando = false; }
+  const x = (e.clientX - q.left) * k, y = (e.clientY - q.top) * k;
+  nToques++;
+  naVez(() => (fotos.includes(f) ? tocarNaFoto(f, x, y, 12 * k) : null)).catch(() => {}).then(() => { if (--nToques) return; desenhar(); return desenharDetalhe(); });
 };
 $('detObs').oninput = () => { if (selecionada) rascunhos.set(selecionada.id, $('detObs').value); };
 $('detObs').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('btObs').onclick(); } };
 $('btRecontarAntigas').onclick = () => recontar(fotos.filter(f => MOTOR_V && !f.descartada && desatualizada(f)));
-$('btGrade').onclick = () => { grade = !grade; $('btGrade').textContent = 'Planta sobre a foto: ' + (grade ? 'ligada' : 'desligada'); $('btGrade').setAttribute('aria-pressed', grade); desenharDetalhe(); };
+$('btGrade').onclick = () => { grade = !grade; $('btGrade').setAttribute('aria-pressed', grade); $('btGrade').setAttribute('aria-pressed', grade); desenharDetalhe(); };
 $('btDescartar').onclick = () => {
   if (!selecionada) return;
   selecionada.descartada = !selecionada.descartada;
   if (!selecionada.descartada) { selecionada.anulada = null; selecionada.troca = null; }       // voltou para a conta: deixa de ser anulada ou trocada
-  if (!selecionada.descartada && selecionada.arq && (selecionada.pessoas === null || selecionada.semMapa)) { selecionada.situacao = 'fila'; processarFila(); }
+  if (!selecionada.descartada && selecionada.arq && (selecionada.pessoas === null || selecionada.semMapa) && !selecionada.agora) { selecionada.situacao = 'fila'; selecionada.recontando = false; processarFila(); }
   salvarHist(); organizar(); desenhar(); desenharDetalhe();
   if (naFila().length) processarFila();          // uma foto de sobra pode ter passado a fazer falta
 };
@@ -2466,7 +3002,8 @@ doisToques($('btReset'), 'Confirmar: zerar o teste', $('resetTxt'), async () => 
 });
 
 // ---------- partida
-addEventListener('beforeunload', e => { if (ocupado || publicando) e.preventDefault(); });          // não fechar no meio da contagem ou da publicação
+addEventListener('beforeunload', e => { if (ocupado || publicando || lendo) e.preventDefault(); });          // não fechar no meio da leitura do cartão, da contagem ou da publicação
+setInterval(desenharRelogio, 15000); setInterval(medirComputador, 60000); medirComputador();
 addEventListener('online', () => { if (!ligada && temChave()) conferirLigacao(); });
 // Duas janelas abertas ao mesmo tempo gravam por cima uma da outra: avisa na segunda.
 if (navigator.locks) {

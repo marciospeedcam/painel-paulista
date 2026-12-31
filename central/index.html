@@ -74,6 +74,8 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .pil-cx{display:grid;gap:10px}.pil-cx[hidden]{display:none}.pil-cx.falta{border-color:var(--crit)}
 .pil-bts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .pil{display:grid;gap:2px;text-align:left;padding:12px 14px;min-height:60px;border:2px solid var(--eixo);border-radius:10px;background:var(--sup)}.pil b{font-size:18px}.pil span{font-size:12.5px;color:var(--tinta2);overflow-wrap:anywhere}
+.antes summary{cursor:pointer}.antes ul{list-style:none;margin:10px 0 2px;padding:0;display:grid;gap:8px}.antes li::before{content:"!";display:inline-block;width:20px;font-weight:700}.antes li.espera::before{content:"·"}.antes li.ok::before{content:"✓";color:var(--bom)}.antes li .bt{min-height:30px;padding:2px 10px;font-size:13px;margin-left:6px}
+.pil-cab{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;justify-content:space-between}.relogio{font-size:14px;font-weight:650;font-variant-numeric:tabular-nums}.relogio.tarde{border-left:4px solid var(--crit);padding-left:8px}.pil .falta-pub{color:var(--tinta)}.pil{align-content:start}
 .pil:hover{background:var(--sup2)}.pil[aria-pressed="true"]{border-color:var(--acento);background:color-mix(in srgb,var(--acento) 14%,var(--sup))}.pil[aria-pressed="true"] b::after{content:" ✓";color:var(--acento)}
 .solte{border:2px dashed var(--eixo);border-radius:12px;padding:22px 16px;display:grid;gap:12px;justify-items:center;text-align:center;background:var(--sup2)}
 .solte.sobre{border-color:var(--acento);background:color-mix(in srgb,var(--acento) 10%,var(--sup))}
@@ -93,8 +95,9 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .importar.tem .sub{display:none}.importar.tem .solte{display:flex;flex-wrap:wrap;justify-content:center;padding:10px 16px}
 .forte-nota{color:var(--tinta);font-weight:650}
 </style>
+<details class="aviso antes" id="antesCx" hidden><summary id="antesTit"></summary><ul id="antesLista"></ul></details>
 <section class="cartao pil-cx" id="pilCx" aria-labelledby="tPil">
-  <h2 id="tPil">De qual piloto são as fotos?</h2>
+  <div class="pil-cab"><h2 id="tPil">De qual piloto são as fotos?</h2><span class="relogio" id="relogioTxt" hidden></span></div>
   <div class="pil-bts" id="pilBts" role="group" aria-labelledby="tPil"></div>
   <p class="nota forte-nota" id="pilAviso" hidden role="alert">Escolha o piloto antes de importar as fotos.</p>
 </section>
@@ -173,6 +176,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .alertas{list-style:none;margin:0;padding:0;display:grid;gap:4px;font-size:13.5px}
 .alertas li{border-left:3px solid var(--aten);padding:1px 0 1px 10px}.alertas li.crit{border-color:var(--crit)}
 .pub{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.confere .linha{margin-top:8px}.confere .bt{min-height:34px;padding:4px 10px;font-size:13px;text-align:left}.confere.grave{border-color:var(--crit);background:color-mix(in srgb,var(--crit) 12%,var(--sup))}
 .pub.feito .nota{color:var(--tinta)}.pub.feito .nota::before{content:"✓ ";color:var(--bom);font-weight:700}
 </style>
 <section class="cartao" aria-labelledby="tRota">
@@ -192,12 +196,13 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 @media (min-width:980px){.duas{grid-template-columns:minmax(0,5fr) minmax(0,6fr)}}
 .lista{display:grid;gap:8px;margin-top:12px}
 .foto-linha{display:grid;grid-template-columns:24px minmax(0,1fr);gap:8px;align-items:center}.foto-linha input,.lote-tudo input{width:20px;height:20px;margin:0}
-.lote{display:grid;gap:8px;margin-top:12px}.lote[hidden]{display:none}.lote-tudo{display:flex;gap:8px;align-items:center;font-size:14px;min-height:32px}.lote-acoes{display:grid;gap:8px;justify-items:start;border:1px solid var(--fio);border-radius:10px;padding:10px}.lote-acoes[hidden]{display:none}.lote-acoes .campo{width:100%}.lote .nota:empty{display:none}
+.lote{display:grid;gap:8px;margin-top:12px}.lote[hidden]{display:none}.lote-tudo{display:flex;gap:8px;align-items:center;font-size:14px;min-height:32px}.lote-acoes{display:grid;gap:8px;justify-items:start;border:1px solid var(--fio);border-radius:10px;padding:10px}.lote-acoes[hidden]{display:none}.lote-acoes .campo{width:100%}.lote .obs-res:empty{display:none}
 .foto{display:grid;grid-template-columns:76px minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--fio);border-radius:10px;padding:8px;background:var(--sup);text-align:left;width:100%}
 .foto:hover{background:var(--sup2)}.foto.sel{border-color:var(--acento);box-shadow:0 0 0 1px var(--acento)}
 .foto img,.foto .sem{width:76px;height:54px;border-radius:6px;object-fit:cover;background:var(--sup2);display:block}
 .foto .nome{font-weight:650;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 .foto .inf{font-size:12.5px;color:var(--tinta2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.duas .foto .inf{white-space:normal}
 .foto .alerta{font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
 .foto .alerta::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--aten);margin-right:6px}
 .foto .num{text-align:right;font-variant-numeric:tabular-nums;min-width:64px}.foto .num b{font-size:20px;display:block;line-height:1.1}.foto .num small{font-size:11.5px;color:var(--tinta2)}
@@ -217,6 +222,16 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .corr-form{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));align-items:end}.corr-form[hidden]{display:none}
 .corr-form .linha,.corr-form .nota{grid-column:1/-1}.corr-form input,.corr-form select{width:100%}
 .obs{display:grid;gap:8px;margin-top:12px;justify-items:start}.obs .campo{width:100%}.palco canvas.marcando{cursor:crosshair;touch-action:manipulation}.obs[hidden]{display:none}.obs .nota:empty{display:none}
+.obs-res{margin:0;font-weight:650;font-size:14.5px;overflow-wrap:anywhere}.obs-res:empty{display:none}
+.lk{background:none;border:0;padding:4px 2px;color:var(--acento);text-decoration:underline}#obsJa{overflow-wrap:anywhere}
+.bt.ver[aria-pressed="true"]::before{content:"✓ "}.bt.ver[aria-pressed="false"]{color:var(--tinta2)}
+.rev{border:0;border-radius:14px;padding:16px;width:min(520px,calc(100vw - 16px));max-height:calc(100dvh - 16px);background:var(--sup);color:var(--tinta);overflow:auto}.rev::backdrop{background:rgba(0,0,0,.65)}
+.rev[open]{display:grid;gap:8px}.rev-cab{display:flex;gap:10px;align-items:baseline;justify-content:space-between}.rev-cab h2{font-size:20px}.rev-cab b{font-variant-numeric:tabular-nums}
+.rev p{margin:0}.rev .nota:empty{display:none}.rev-img{position:relative;justify-self:center;width:min(100%,calc(100dvh - 330px));min-width:200px}.rev-img canvas{display:block;width:100%;aspect-ratio:1;border-radius:10px;background:#0b0d0f;cursor:zoom-out}
+.rev-img span{position:absolute;left:8px;right:8px;text-align:center;border-radius:8px;background:rgba(0,0,0,.78);color:#fff;font-weight:650;padding:5px 8px;font-size:14px}#revMancha{bottom:8px}#revEspera{top:45%}
+.rev-bts{display:grid;grid-template-columns:1fr 1fr;gap:8px}.rev-bts button{min-height:56px;font-size:17px;font-weight:650}.rev-bts .nao{background:var(--crit);border-color:var(--crit);color:#fff}.rev-bts .sim{background:var(--bom);border-color:var(--bom);color:#fff}
+@media (prefers-color-scheme:dark){.rev-bts .sim{background:#1c7a30;border-color:#1c7a30}}
+.rev-pe{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.rev small{font-weight:400;opacity:.85}@media (max-width:600px){.rev small{display:none}}
 .corr-hist summary{cursor:pointer;font-size:13.5px;color:var(--tinta2)}.corr-hist[hidden]{display:none}
 .s-man{background:color-mix(in srgb,var(--manual) 16%,var(--sup));color:var(--manual)}
 .st.man{border-color:var(--manual);box-shadow:inset 0 0 0 1px var(--manual)}
@@ -231,10 +246,11 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
       <label class="lote-tudo"><input id="loteTudo" type="checkbox"><span id="loteN">Marcar todas</span></label>
       <div class="lote-acoes" id="loteAcoes" hidden>
         <button class="bt forte" id="loteAuto" type="button">Corrigir automaticamente</button>
-        <label class="campo"><span>Observação para as fotos marcadas</span><input id="loteObs" type="text" maxlength="300" autocomplete="off"></label>
-        <button class="bt" id="loteSalvar" type="button">Salvar nas marcadas</button>
+        <label class="campo"><span>O que está errado nas fotos marcadas?</span><input id="loteObs" type="text" maxlength="300" autocomplete="off" placeholder="em cada foto: as da direita não são gente"></label>
+        <button class="bt" id="loteSalvar" type="button">Salvar e corrigir as marcadas</button>
       </div>
-      <span class="nota" id="loteTxt" role="status"></span>
+      <span class="obs-res" id="loteTxt" role="status"></span>
+      <div class="linha" id="loteBts" hidden></div>
     </div>
     <div class="lista" id="lista"><p class="vazio">As fotos aparecem aqui assim que você importar.</p></div>
   </section>
@@ -242,9 +258,9 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
     <div class="det-cab">
       <div><h2 id="tDet">Foto selecionada</h2><p class="sub" id="detSub">Escolha uma foto na lista.</p></div>
       <div class="linha">
-        <button class="bt" id="btCalor" type="button" hidden aria-pressed="true">Mapa de calor: ligado</button>
-        <button class="bt" id="btPontos" type="button" hidden aria-pressed="true">Marcações: ligadas</button>
-        <button class="bt" id="btGrade" type="button" hidden aria-pressed="true">Planta sobre a foto: ligada</button>
+        <button class="bt ver" id="btCalor" type="button" hidden aria-pressed="true">Mapa de calor</button>
+        <button class="bt ver" id="btPontos" type="button" hidden aria-pressed="true">Marcações</button>
+        <button class="bt ver" id="btGrade" type="button" hidden aria-pressed="true">Planta</button>
         <button class="bt forte" id="btAuto" type="button" hidden>Corrigir automaticamente</button>
         <button class="bt" id="btCorrigirTopo" type="button" hidden>Corrigir contagem</button>
         <button class="bt forte" id="btContarSobra" type="button" hidden>Contar esta foto assim mesmo</button>
@@ -260,10 +276,11 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
       <label class="campo" id="detSetor" hidden><span id="detSetorTxt">Local da foto</span><select id="selSetor"></select></label>
     </div>
     <div class="obs" id="detObsCx" hidden>
-      <label class="campo"><span>O que está errado nesta imagem?</span><input id="detObs" type="text" maxlength="300" autocomplete="off" placeholder="Por exemplo: contou a moto e o gradil; são 4 pessoas"></label>
-      <div class="linha"><button class="bt" id="btFalar" type="button" hidden>Falar</button><button class="bt" id="btObs" type="button">Salvar observação</button><button class="bt" id="btMarcar" type="button" hidden aria-pressed="false">Marcar o erro na foto</button></div>
-      <span class="nota" id="detObsTxt" role="status"></span>
-      <button class="bt forte" id="btObsNum" type="button" hidden></button>
+      <label class="campo"><span>O que está errado nesta imagem?</span><input id="detObs" type="text" maxlength="300" autocomplete="off" placeholder="são 12 pessoas · faltaram 5 · as da direita não são gente"></label>
+      <div class="linha"><button class="bt" id="btFalar" type="button" hidden>Falar</button><button class="bt forte" id="btObs" type="button">Salvar e corrigir</button><button class="bt" id="btRevisar" type="button" hidden>Ver uma a uma: é gente?</button><button class="bt" id="btMarcar" type="button" hidden aria-pressed="false">Marcar o erro na foto</button></div>
+      <p class="obs-res" id="detObsTxt" role="status"></p>
+      <div class="linha" id="obsBts" hidden></div>
+      <div class="nota" id="obsJa" hidden><span id="obsJaTxt"></span> <button class="lk" id="btObsApagar" type="button">Apagar o texto</button></div>
       <span class="nota" id="marcarTxt" role="status"></span>
     </div>
     <div class="corr" id="detCorr" hidden>
@@ -297,6 +314,16 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
   </div>
 
 </div>
+
+<dialog class="rev" id="revDlg" aria-labelledby="revTit">
+  <div class="rev-cab"><h2 id="revTit">É gente?</h2><b id="revN"></b></div>
+  <p class="nota" id="revMotivo"></p>
+  <div class="rev-img"><canvas id="revTela" title="Toque para ver mais longe"></canvas><span id="revMancha" hidden></span><span id="revEspera">Abrindo a foto</span></div>
+  <div class="rev-cab nota"><span id="revOnde"></span><b id="revTotal" role="status"></b></div>
+  <div class="rev-bts"><button class="bt sim" id="revGente" type="button">É gente <small>(S)</small></button><button class="bt nao" id="revNao" type="button">Não é gente <small>(N)</small></button></div>
+  <div class="rev-pe"><button class="bt" id="revVoltar" type="button">Voltar</button><button class="bt" id="revPular" type="button">Pular</button><button class="bt" id="revFim" type="button">Terminar</button></div>
+  <p class="nota" id="revNota"></p>
+</dialog>
 
 <!-- ============ CADASTRO ============ -->
 <div class="aba" id="aba-cadastro" hidden>

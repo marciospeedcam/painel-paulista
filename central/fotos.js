@@ -209,3 +209,19 @@ export function distanciaKm(lat1, lon1, lat2, lon2) {
   const a = Math.sin((lat2 - lat1) * rad / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin((lon2 - lon1) * rad / 2) ** 2;
   return 2 * R * Math.asin(Math.sqrt(a));
 }
+
+// O número da foto no nome do arquivo: DJI_20261226015536_0044_D.JPG é a 44; "foto 17 (1).jpg", uma cópia da 17. Data e hora no nome não são
+// número de foto: 2026-12-29 20.35.10.jpg devolve null.
+export function numeroDaFoto(nome) {
+  let t = String(nome || '').split(/[\\/]/).pop().replace(/\.[a-z]{3,4}$/i, '').trim();
+  for (let antes = ''; antes !== t;) { antes = t; t = t.replace(/\s*\(\d+\)$/, '').replace(/[\s_-]+(?:c[oó]pia|copy)(?:[\s_-]*\d+)?$/iu, '').trim(); }
+  t = t.replace(/(?:20\d{12}|20\d{6}[\s_T-]?\d{6})(?:\d{3})?(?!\d)/g, ' ').replace(/(?<!\d)(?:20\d\d[-_.]\d\d[-_.]\d\d|\d\d[-_.]\d\d[-_.]20\d\d)(?!\d)/g, ' ').replace(/(?<!\d)\d{1,2}[.:h-]\d\d[.:m-]\d\d(?!\d)/gi, ' ').replace(/(?<!\d)20\d\d(?:0\d|1[0-2])(?:[0-2]\d|3[01])(?!\d)/g, ' ');
+  const m = t.replace(/(?:[\s_-]+[a-z]+)+\s*$/i, '').match(/(\d+)\s*$/);
+  return m && m[1].length <= 6 ? Number(m[1]) : null;
+}
+const natural = new Intl.Collator('pt-BR', { numeric: true, sensitivity: 'base' });
+// Ordem das fotos: pelo número (17, 18, 100); sem número no nome, vão depois, em ordem natural do nome.
+export function porNumero(a, b) {
+  const x = numeroDaFoto(a), y = numeroDaFoto(b);
+  return (x === null) - (y === null) || (x !== null ? x - y : 0) || natural.compare(a, b);
+}

@@ -25,7 +25,8 @@ export class Motor {
   tentar(opcoes) {
     return new Promise((ok, falha) => {
       this.operario = new Worker(new URL('./motor-worker.js', import.meta.url), { type: 'module' });
-      this.operario.onerror = e => falha(new Error(e.message || 'erro ao carregar'));
+      const este = this.operario;
+      this.operario.onerror = e => { const erro = new Error(e.message || 'erro ao carregar'); falha(erro); if (this.operario === este) this.soltar(erro); };
       this.operario.onmessage = e => {
         const m = e.data;
         if (m.tipo === 'baixando') this.muda({ fase: 'baixando', baixado: m.feito, total: m.total, texto: `Baixando o motor: ${Math.round(m.feito / 1048576)} de ${Math.round(m.total / 1048576)} MB` });
@@ -38,6 +39,7 @@ export class Motor {
         } else if (m.tipo === 'erro' && !m.id) falha(new Error(m.texto));
         else if (m.id && this.espera.has(m.id)) {
           const t = this.espera.get(m.id);
+          t.parado = 0;
           if (m.tipo === 'andamento') t.andamento && t.andamento(m);
           else { this.espera.delete(m.id); m.tipo === 'contada' ? t.ok(m) : t.falha(new Error(m.tipo === 'parado' ? 'parado' : m.texto)); }
         }
@@ -52,10 +54,20 @@ export class Motor {
   async contar(id, imagem, opcoes, andamento) {
     await this.ligar();
     return new Promise((ok, falha) => {
-      this.espera.set(id, { ok, falha, andamento });
+      const t = { andamento, parado: 0 };
+      // 5 minutos sem terminar nenhum ladrilho: o motor travou (conta só o tempo com o computador acordado)
+      const guarda = setInterval(() => { if ((t.parado += 5) >= 300) { this.espera.delete(id); t.falha(new Error('o motor parou de responder')); } }, 5000);
+      t.ok = v => { clearInterval(guarda); ok(v); }; t.falha = e => { clearInterval(guarda); falha(e); };
+      this.espera.set(id, t);
       this.operario.postMessage({ tipo: 'contar', id, imagem, opcoes: opcoes || {} }, [imagem]);
     });
   }
+
+  // Recusa o que estava sendo contado: o operário caiu.
+  soltar(erro) { const l = [...this.espera.values()]; this.espera.clear(); for (const t of l) t.falha(erro); }
+
+  // Desliga o operário e deixa pronto para ligar de novo no próximo pedido.
+  religar() { this.operario && this.operario.terminate(); this.soltar(new Error('motor religado')); this.pronto = null; }
 
   parar() { this.operario && this.operario.postMessage({ tipo: 'parar' }); }
 }
