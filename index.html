@@ -458,7 +458,7 @@ function preparar() {
   $("nFaixa").textContent = String(Dd.config.faixa).replace(".", ",");
   const s = $("rodada"); s.textContent = "";
   for (let i = Dd.rodadas.length - 1; i >= 0; i--) {
-    const o = H("option", null, "Rodada " + Dd.rodadas[i].n + " · " + HM(Dd.rodadas[i].hora), s); o.value = i;
+    const o = H("option", null, "Rodada " + Dd.rodadas[i].n + (Dd.rodadas[i].piloto ? " · " + Dd.rodadas[i].piloto : "") + " · " + HM(Dd.rodadas[i].hora), s); o.value = i;
   }
 }
 
@@ -508,13 +508,15 @@ function resumoDoLado(L, r) {
 // Divisão por trecho: cada drone cobre os dois lados da avenida no trecho dele. Devolve os dois trechos da rodada, com o piloto de cada
 // um, ou null se a rodada é da divisão por lado (um piloto em cada lado).
 function trechosDe(r) {
-  if (!r || r.divisao !== "trecho" || !Array.isArray(r.trechos)) return null;
+  if (!r || (r.divisao !== "trecho" && r.divisao !== "solo") || !Array.isArray(r.trechos)) return null;
   const op = Dd.operacao || {};
   return r.trechos.map((x, i) => { const p = (op.pilotos || []).find(q => q.trecho === x.id), e = (op.equipe || []).filter(q => /piloto/i.test(q.funcao))[i]; return Object.assign({}, x, { piloto: x.piloto || (p && p.piloto) || (e && e.nome) || "" }); });
 }
 const HMS = h => h ? h.slice(0, 2) + "h" + h.slice(3, 5) : "";          // "22:03:15" -> "22h03"
 function lacunaEntre(a, b) { return (Dd.lacunas || []).find(l => T(l.ini) >= T(a) && T(l.fim) <= T(b)); }
 
+// Um piloto por vez: a rodada anterior é a do mesmo piloto. A do outro mede a mesma avenida: não é aumento nem queda de público.
+function anteriorDe(i) { const R = Dd.rodadas; for (let j = i - 1; j >= 0; j--) if ((R[j].pil ?? -1) === (R[i].pil ?? -1)) return R[j]; return null; }
 function ir(i) { sel = Math.max(0, Math.min(Dd.rodadas.length - 1, i)); seguir = sel === Dd.rodadas.length - 1; desenhar(); }
 $("ant").onclick = () => ir(sel - 1);
 $("seg").onclick = () => ir(sel + 1);
@@ -596,7 +598,7 @@ function relogioDaMedicao() {                          // há quanto tempo é a 
   $("cfVelha").textContent = "Esta medição tem mais de " + limite + " minutos. A avenida pode ter mudado: confira no local antes de decidir.";
 }
 function cheios(r) {
-  const ult = sel === Dd.rodadas.length - 1, ant = sel > 0 ? Dd.rodadas[sel - 1] : null, t = r.total;
+  const ult = sel === Dd.rodadas.length - 1, ant = anteriorDe(sel), t = r.total;
   naTela = r; naTelaUlt = ult;
   const med = {}; for (const m of r.medicoes || []) med[m.setor] = m;
   $("cfTit").textContent = ult ? "Onde está mais cheio agora" : "Onde estava mais cheio às " + HM(r.hora);
@@ -666,12 +668,13 @@ function heroi(r) {
   $("hSit").textContent = r.situacao === "revisado" ? "Revisado" + (r.revisao ? " · revisão " + r.revisao.k + (r.original ? " (antes: " + C100(r.original.total.central) + ")" : "") : "") : "Preliminar · revisão por amostragem";
   $("hNum").textContent = C100(t.central);
   $("hFaixa").textContent = "entre " + C100(t.min) + " e " + C100(t.max) + " pessoas";
-  if (sel > 0 && Math.abs(t.cobertura - Dd.rodadas[sel - 1].total.cobertura) > 0.05) $("hDelta").textContent = "Sem comparação com as " + HM(Dd.rodadas[sel - 1].hora) + ": a área medida foi diferente.";
-  else if (sel > 0) {
-    const a = Dd.rodadas[sel - 1], d = t.central - a.total.central, p = a.total.central ? d / a.total.central * 100 : 0;
+  const ant = anteriorDe(sel);
+  if (ant && Math.abs(t.cobertura - ant.total.cobertura) > 0.05) $("hDelta").textContent = "Sem comparação com as " + HM(ant.hora) + ": a área medida foi diferente.";
+  else if (ant) {
+    const a = ant, d = t.central - a.total.central, p = a.total.central ? d / a.total.central * 100 : 0;
     const lac = lacunaEntre(a.hora, r.hora);
     $("hDelta").textContent = (d >= 0 ? "▲ " : "▼ ") + C100(Math.abs(d)) + " (" + (d >= 0 ? "+" : "−") + D1(Math.abs(p)) + "%) em relação às " + HM(a.hora) + (lac ? ". Houve lacuna de medição no intervalo." : "");
-  } else $("hDelta").textContent = "Primeira medição do dia.";
+  } else $("hDelta").textContent = r.piloto ? "Primeira medição de " + r.piloto + "." : "Primeira medição do dia.";
   const parte = t.cobertura > 0 && t.cobertura < 0.95, oc = t.central / (lotTotal * (parte ? t.cobertura : 1));          // avenida medida em parte: a lotação é a da parte medida
   $("hMedF").style.width = Math.min(100, oc * 100) + "%";
   $("hMed").setAttribute("aria-label", "Ocupação da avenida: " + P(oc));
@@ -708,12 +711,12 @@ function alertas(r) {
 function setoresPorLado(r) {
   const T2 = trechosDe(r), ulP = $("sPil"); ulP.textContent = ""; ulP.hidden = !T2;
   $("sTit").textContent = T2 ? "Os 18 setores, dos dois lados da avenida" : "Os 18 setores, por piloto";
-  $("sComo").textContent = T2 ? "Cada drone cobre os dois lados da avenida no trecho dele, e cada pedaço da avenida entra na conta uma vez só." : "Cada lado da avenida é medido por um piloto, com o seu drone. O total da rodada é a soma dos dois lados, e cada pedaço da avenida entra na conta uma vez só.";
+  $("sComo").textContent = r.divisao === "solo" ? "Medição de um piloto só, na avenida inteira. Cada pedaço da avenida entra na conta uma vez só." : T2 ? "Cada drone cobre os dois lados da avenida no trecho dele, e cada pedaço da avenida entra na conta uma vez só." : "Cada lado da avenida é medido por um piloto, com o seu drone. O total da rodada é a soma dos dois lados, e cada pedaço da avenida entra na conta uma vez só.";
   for (const x of T2 || []) {
     const li = H("li", null, null, ulP); H("b", null, (x.piloto || "Piloto a cadastrar") + " · " + x.drone, li); H("br", null, null, li);
     H("span", null, x.ruas.charAt(0).toUpperCase() + x.ruas.slice(1) + ": " + x.medidos + " de " + x.setores.length + " setores medidos" + (x.cobertura < 0.005 ? "" : ", " + C100(x.central) + " pessoas") + (x.pendentes.length ? ". Pendentes: " + x.pendentes.join(", ") : ""), li);
   }
-  $("nDiv").textContent = T2 ? "São 18 setores, pela planta do evento: 10 do lado MASP e 8 do lado Alameda Santos. Dois drones medem a avenida ao mesmo tempo, cada um nos dois lados do trecho dele, com fotos verticais seguidas que se sobrepõem. Cada pedaço da avenida usa uma foto só, a que passou mais perto dele. Setor com menos de 90% da área medida fica como pendente, e a parte sem foto não entra na soma."
+  $("nDiv").textContent = T2 ? "São 18 setores, pela planta do evento: 10 do lado MASP e 8 do lado Alameda Santos. " + (r.divisao === "solo" ? "Cada rodada é de um piloto, que mede a avenida inteira com fotos verticais seguidas." : "Dois drones medem a avenida ao mesmo tempo, cada um nos dois lados do trecho dele, com fotos verticais seguidas que se sobrepõem.") + " Cada pedaço da avenida usa uma foto só, a que passou mais perto dele. Setor com menos de 90% da área medida fica como pendente, e a parte sem foto não entra na soma."
     : "São 18 setores, pela planta do evento: 10 do lado MASP, medidos com o Drone 01, e 8 do lado Alameda Santos, medidos com o Drone 02. Cada rodada completa tem 18 fotos, uma por setor. O lado de cada piloto é medido pelas fotos dele; a foto do outro piloto só entra no pedaço que as dele não alcançam. O total é a soma dos dois lados, sem sobreposição. Setor sem foto fica como pendente e não entra na soma.";
   const med = {}; for (const m of r.medicoes || []) med[m.setor] = m;
   for (const L of LADOS) {
@@ -861,8 +864,8 @@ function curva() {
   }
   S("line", { x1: mg.e, x2: W - mg.d, y1: Y(lotTotal), y2: Y(lotTotal), class: "rf" }, sv);
   S("text", { x: W - mg.d, y: Y(lotTotal) - 6, "text-anchor": "end" }, sv).textContent = "Lotação dos 18 setores: " + N(lotTotal);
-  const trechos = [[]];
-  R.forEach((r, i) => { if (i && lacunaEntre(R[i - 1].hora, r.hora)) trechos.push([]); trechos[trechos.length - 1].push(r); });
+  const trechos = [];                                   // uma linha por piloto; a lacuna corta a linha
+  for (const pil of new Set(R.map(r => r.pil ?? -1))) R.filter(r => (r.pil ?? -1) === pil).forEach((r, i, X) => { if (!i || lacunaEntre(X[i - 1].hora, r.hora)) trechos.push([]); trechos[trechos.length - 1].push(r); });
   for (const tr of trechos) {
     if (tr.length > 1) {
       const sup = tr.map(r => X(T(r.hora)) + "," + Y(r.total.max)), inf = tr.slice().reverse().map(r => X(T(r.hora)) + "," + Y(r.total.min));
@@ -877,7 +880,7 @@ function curva() {
   S("text", { x: ux, y: Y(u.total.max) - 8, "text-anchor": ux > W - 70 ? "end" : "middle", class: "fim" }, sv).textContent = C100(u.total.central);
   const perto = ev => { const b = sv.getBoundingClientRect(), x = (ev.clientX - b.left) / b.width * W; let m = 0, dm = 1e9; R.forEach((r, i) => { const d = Math.abs(X(T(r.hora)) - x); if (d < dm) { dm = d; m = i; } }); return m; };
   const passa = ev => { const i = perto(ev), r = R[i]; cxl.setAttribute("x1", X(T(r.hora))); cxl.setAttribute("x2", X(T(r.hora))); cxl.setAttribute("visibility", "visible");
-    mostrar(ev, [C100(r.total.central) + " pessoas", "entre " + C100(r.total.min) + " e " + C100(r.total.max), "Rodada " + r.n + " · " + HM(r.hora)]); };
+    mostrar(ev, [C100(r.total.central) + " pessoas", "entre " + C100(r.total.min) + " e " + C100(r.total.max), "Rodada " + r.n + (r.piloto ? " · " + r.piloto : "") + " · " + HM(r.hora)]); };
   sv.addEventListener("pointermove", passa);
   sv.addEventListener("pointerleave", () => { cxl.setAttribute("visibility", "hidden"); esconder(); });
   sv.addEventListener("click", ev => ir(perto(ev)));
@@ -889,9 +892,10 @@ function historico() {
     const r = R[i], t = r.total, tr = H("tr", i === sel ? "atual" : "", null, tb);
     tr.dataset.i = i; tr.tabIndex = 0;
     let v = "–";
-    if (i && Math.abs(t.cobertura - R[i - 1].total.cobertura) > 0.05) v = "área diferente";
-    else if (i) { const d = t.central - R[i - 1].total.central, p = R[i - 1].total.central ? d / R[i - 1].total.central * 100 : 0; v = (d >= 0 ? "+" : "−") + C100(Math.abs(d)) + " (" + (d >= 0 ? "+" : "−") + D1(Math.abs(p)) + "%)"; }
-    [r.n, HM(r.hora), C100(t.central), C100(t.min), C100(t.max), v, typeof r.pendentes === "number" ? (N_SETORES - r.pendentes) + " de " + N_SETORES : "–", D1(t.cobertura * 100) + "%", t.criticos].forEach(x => H("td", null, x, tr));
+    const a = anteriorDe(i);
+    if (a && Math.abs(t.cobertura - a.total.cobertura) > 0.05) v = "área diferente";
+    else if (a) { const d = t.central - a.total.central, p = a.total.central ? d / a.total.central * 100 : 0; v = (d >= 0 ? "+" : "−") + C100(Math.abs(d)) + " (" + (d >= 0 ? "+" : "−") + D1(Math.abs(p)) + "%)"; }
+    [r.n + (r.piloto ? " · " + r.piloto : ""), HM(r.hora), C100(t.central), C100(t.min), C100(t.max), v, typeof r.pendentes === "number" ? (N_SETORES - r.pendentes) + " de " + N_SETORES : "–", D1(t.cobertura * 100) + "%", t.criticos].forEach(x => H("td", null, x, tr));
     H("td", "e", r.situacao === "revisado" ? "Revisado" : "Preliminar", tr);
     const lac = i ? lacunaEntre(R[i - 1].hora, r.hora) : null;
     if (lac) { const l = H("tr", "lac", null, tb), td = H("td", null, "Lacuna de medição das " + HM(lac.ini) + " às " + HM(lac.fim) + ". " + lac.motivo + ". Sem estimativa nesse período.", l); td.colSpan = 10; }

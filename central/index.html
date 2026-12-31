@@ -71,6 +71,10 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 
 <style>
 .importar{display:grid;gap:12px}
+.pil-cx{display:grid;gap:10px}.pil-cx[hidden]{display:none}.pil-cx.falta{border-color:var(--crit)}
+.pil-bts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.pil{display:grid;gap:2px;text-align:left;padding:12px 14px;min-height:60px;border:2px solid var(--eixo);border-radius:10px;background:var(--sup)}.pil b{font-size:18px}.pil span{font-size:12.5px;color:var(--tinta2);overflow-wrap:anywhere}
+.pil:hover{background:var(--sup2)}.pil[aria-pressed="true"]{border-color:var(--acento);background:color-mix(in srgb,var(--acento) 14%,var(--sup))}.pil[aria-pressed="true"] b::after{content:" ✓";color:var(--acento)}
 .solte{border:2px dashed var(--eixo);border-radius:12px;padding:22px 16px;display:grid;gap:12px;justify-items:center;text-align:center;background:var(--sup2)}
 .solte.sobre{border-color:var(--acento);background:color-mix(in srgb,var(--acento) 10%,var(--sup))}
 .grande{background:var(--acento);color:#fff;border:0;border-radius:10px;padding:14px 26px 14px 20px;font-size:17px;font-weight:650;min-height:54px;display:inline-flex;align-items:center;gap:10px}
@@ -86,8 +90,14 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .aviso{border:1px solid var(--aten);background:color-mix(in srgb,var(--aten) 14%,var(--sup));border-radius:10px;padding:10px 14px;font-size:14px}.aviso[hidden]{display:none}
 .aviso.bom{border-color:color-mix(in srgb,var(--bom) 60%,var(--fio));background:color-mix(in srgb,var(--bom) 9%,var(--sup))}
 .reset{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;border-top:1px solid var(--fio);padding-top:12px}
+.importar.tem .sub{display:none}.importar.tem .solte{display:flex;flex-wrap:wrap;justify-content:center;padding:10px 16px}
 .forte-nota{color:var(--tinta);font-weight:650}
 </style>
+<section class="cartao pil-cx" id="pilCx" aria-labelledby="tPil">
+  <h2 id="tPil">De qual piloto são as fotos?</h2>
+  <div class="pil-bts" id="pilBts" role="group" aria-labelledby="tPil"></div>
+  <p class="nota forte-nota" id="pilAviso" hidden role="alert">Escolha o piloto antes de importar as fotos.</p>
+</section>
 <section class="cartao importar" aria-labelledby="tImp">
   <div>
     <h2 id="tImp">Carregar o cartão do drone</h2>
@@ -126,11 +136,6 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
     <button class="bt" id="btInstalar" type="button" hidden>Instalar neste aparelho</button>
     <span class="nota" id="instalarTxt"></span>
   </div>
-  <div class="reset" id="resetCx" hidden>
-    <button class="bt" id="btReset" type="button">Zerar o teste</button>
-    <span class="nota">Apaga as fotos e as contagens deste aparelho e tira do link de resultados as rodadas de teste. O cadastro fica.</span>
-    <span class="nota forte-nota" id="resetTxt" role="status"></span>
-  </div>
 </section>
 
 <style>
@@ -147,16 +152,19 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .lado-sub{margin-left:auto;font-variant-numeric:tabular-nums}.lado-sub b{font-size:19px}
 .lado-cab .bt{min-height:32px;padding:3px 10px;font-size:13px}
 .prog{height:6px;border-radius:3px;background:var(--sup2);overflow:hidden}.prog i{display:block;height:100%;background:var(--cor);border-radius:3px;transition:width .25s}
+.auto-txt{margin:8px 0 0}.auto-txt:empty{display:none}
+.quebra{grid-column:1/-1;border-top:1px solid var(--fio);margin:4px 0}
+.quadro{border:1px solid var(--fio);border-radius:10px;padding:12px}
 .setores{display:grid;grid-template-columns:repeat(auto-fill,minmax(126px,1fr));gap:6px}
 .st{border:1px solid var(--fio);border-radius:8px;padding:6px 6px 7px;text-align:center;background:var(--sup);min-height:68px;display:grid;align-content:center;gap:1px;font-variant-numeric:tabular-nums;width:100%}
 .st small{font-size:11.5px;color:var(--tinta2);font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.st b{font-size:17px;line-height:1.15}.st span{font-size:11.5px;color:var(--tinta2)}
 .st:hover{border-color:var(--eixo)}
 .st.ok{border-color:color-mix(in srgb,var(--bom) 55%,var(--fio));background:color-mix(in srgb,var(--bom) 10%,var(--sup))}
-.st.ok span::before,.st.parcial span::before{content:"✓ ";color:var(--bom);font-weight:700}
+.st.ok span::before{content:"✓ ";color:var(--bom);font-weight:700}
 .st.parcial{border-color:var(--aten);background:color-mix(in srgb,var(--aten) 12%,var(--sup))}
 .st.indo{border-color:var(--acento);background:color-mix(in srgb,var(--acento) 10%,var(--sup))}
 .st.falta{border:1px dashed var(--crit);background:color-mix(in srgb,var(--crit) 8%,var(--sup));cursor:pointer}
-.st.falta b{font-size:13.5px;font-weight:650}.st.falta:hover{background:color-mix(in srgb,var(--crit) 15%,var(--sup))}
+.st.parcial span{color:var(--tinta);font-weight:650}.st.falta b{font-size:13.5px;font-weight:650}.st.falta:hover{background:color-mix(in srgb,var(--crit) 15%,var(--sup))}
 .pend{border-left:3px solid var(--crit);padding:2px 0 2px 10px;font-size:13.5px}.pend .bt{min-height:30px;padding:2px 9px;font-size:12.5px;margin:2px 0}
 .rodada .nota .bt{min-height:30px;padding:2px 9px;font-size:12.5px;margin:2px 0}
 .s-ok{background:color-mix(in srgb,var(--bom) 16%,var(--sup));color:var(--tinta)}.s-falta{background:color-mix(in srgb,var(--crit) 16%,var(--sup));color:var(--tinta)}
@@ -183,6 +191,8 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .duas{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
 @media (min-width:980px){.duas{grid-template-columns:minmax(0,5fr) minmax(0,6fr)}}
 .lista{display:grid;gap:8px;margin-top:12px}
+.foto-linha{display:grid;grid-template-columns:24px minmax(0,1fr);gap:8px;align-items:center}.foto-linha input,.lote-tudo input{width:20px;height:20px;margin:0}
+.lote{display:grid;gap:8px;margin-top:12px}.lote[hidden]{display:none}.lote-tudo{display:flex;gap:8px;align-items:center;font-size:14px;min-height:32px}.lote-acoes{display:grid;gap:8px;justify-items:start;border:1px solid var(--fio);border-radius:10px;padding:10px}.lote-acoes[hidden]{display:none}.lote-acoes .campo{width:100%}.lote .nota:empty{display:none}
 .foto{display:grid;grid-template-columns:76px minmax(0,1fr) auto;gap:10px;align-items:center;border:1px solid var(--fio);border-radius:10px;padding:8px;background:var(--sup);text-align:left;width:100%}
 .foto:hover{background:var(--sup2)}.foto.sel{border-color:var(--acento);box-shadow:0 0 0 1px var(--acento)}
 .foto img,.foto .sem{width:76px;height:54px;border-radius:6px;object-fit:cover;background:var(--sup2);display:block}
@@ -217,6 +227,15 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
   <section class="cartao" aria-labelledby="tFotos">
     <div><h2 id="tFotos">Fotos</h2><p class="sub" id="fotosSub">Toque numa foto para ver os dados dela.</p></div>
     <div class="aviso" id="avisoMotorAntigo" hidden style="margin-top:12px"><span id="motorAntigoTxt"></span> <button class="bt" id="btRecontarAntigas" type="button">Contar de novo com o motor atual</button></div>
+    <div class="lote" id="loteCx" hidden>
+      <label class="lote-tudo"><input id="loteTudo" type="checkbox"><span id="loteN">Marcar todas</span></label>
+      <div class="lote-acoes" id="loteAcoes" hidden>
+        <button class="bt forte" id="loteAuto" type="button">Corrigir automaticamente</button>
+        <label class="campo"><span>Observação para as fotos marcadas</span><input id="loteObs" type="text" maxlength="300" autocomplete="off"></label>
+        <button class="bt" id="loteSalvar" type="button">Salvar nas marcadas</button>
+      </div>
+      <span class="nota" id="loteTxt" role="status"></span>
+    </div>
     <div class="lista" id="lista"><p class="vazio">As fotos aparecem aqui assim que você importar.</p></div>
   </section>
   <section class="cartao" aria-labelledby="tDet">
@@ -233,6 +252,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
         <button class="bt" id="btDescartar" type="button" hidden>Descartar esta foto</button>
       </div>
     </div>
+    <p class="nota forte-nota auto-txt" id="autoTxt" role="status"></p>
     <div class="palco" id="palco" hidden><canvas id="tela"></canvas></div>
     <p class="nota legenda" id="palcoLegenda" hidden></p>
     <div class="campos">
@@ -241,7 +261,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
     </div>
     <div class="obs" id="detObsCx" hidden>
       <label class="campo"><span>O que está errado nesta imagem?</span><input id="detObs" type="text" maxlength="300" autocomplete="off" placeholder="Por exemplo: contou a moto e o gradil; são 4 pessoas"></label>
-      <div class="linha"><button class="bt" id="btFalar" type="button" hidden>Falar</button><button class="bt forte" id="btObs" type="button">Analisar de novo</button><button class="bt" id="btMarcar" type="button" hidden aria-pressed="false">Marcar o erro na foto</button></div>
+      <div class="linha"><button class="bt" id="btFalar" type="button" hidden>Falar</button><button class="bt" id="btObs" type="button">Salvar observação</button><button class="bt" id="btMarcar" type="button" hidden aria-pressed="false">Marcar o erro na foto</button></div>
       <span class="nota" id="detObsTxt" role="status"></span>
       <button class="bt forte" id="btObsNum" type="button" hidden></button>
       <span class="nota" id="marcarTxt" role="status"></span>
@@ -250,7 +270,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
       <div class="corr-cab">
         <div><b id="corrTit">Contagem desta foto</b><div class="nota" id="corrTxt"></div></div>
         <div class="linha">
-          <button class="bt forte" id="btCorrigir" type="button">Corrigir contagem manualmente</button>
+          <button class="bt" id="btCorrigir" type="button">Digitar o número certo</button>
           <button class="bt" id="btRestaurar" type="button" hidden>Restaurar a contagem automática</button>
         </div>
       </div>
@@ -270,6 +290,11 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
     <table class="dados" id="detDados"></table>
   </section>
 </div>
+  <div class="reset" id="resetCx" hidden>
+    <button class="bt" id="btReset" type="button">Zerar o teste</button>
+    <span class="nota">Apaga as fotos e as contagens deste aparelho e tira do link de resultados as rodadas de teste. O cadastro fica.</span>
+    <span class="nota forte-nota" id="resetTxt" role="status"></span>
+  </div>
 
 </div>
 
@@ -318,7 +343,8 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
   <h2 id="tRotaS">Pontos de foto: um por setor</h2>
   <p class="sub" id="rotaTxt"></p>
   <div class="aviso" id="rotaAviso" hidden style="margin-top:10px"></div>
-  <div class="campos"><label class="campo">Como os dois drones dividem a avenida <select id="cadDivisao"><option value="trecho">Por trecho: cada um cobre os dois lados do seu pedaço</option><option value="lado">Por lado: um em cada lado, uma foto por setor</option></select></label>
+  <div class="campos"><label class="campo">Como os dois drones dividem a avenida <select id="cadDivisao"><option value="solo">Um piloto por vez: cada um cobre os 18 setores</option><option value="trecho">Por trecho: cada um cobre os dois lados do seu pedaço</option><option value="lado">Por lado: um em cada lado, uma foto por setor</option></select></label>
+    <label class="campo" id="cadFotosCx">Fotos por volta, com um piloto por vez <input id="cadFotosRodada" type="number" min="6" max="40" step="1" inputmode="numeric"></label>
     <label class="campo">Altura de voo planejada, em metros <input id="cadAlturaRota" type="number" min="30" max="150" step="5" inputmode="numeric"></label>
     <label class="campo"><span id="cadCameraTxt0">Drone 01</span><select id="cadCamera0"><option value="mavic4">Mavic 4 Pro (lente de 28 mm)</option><option value="mavic3">Mavic 3 Pro (lente de 24 mm)</option><option value="mavic2">Mavic 2 Pro (lente de 28 mm)</option></select></label>
     <label class="campo"><span id="cadCameraTxt1">Drone 02</span><select id="cadCamera1"><option value="mavic4">Mavic 4 Pro (lente de 28 mm)</option><option value="mavic3">Mavic 3 Pro (lente de 24 mm)</option><option value="mavic2">Mavic 2 Pro (lente de 28 mm)</option></select></label></div>

@@ -378,12 +378,13 @@ function medidaDaFoto(c, altura) {
 // grupos: [{ id, setores, camera }], na ordem da avenida, do palco para o fim. sobre: sobreposição mínima entre fotos seguidas
 // (o contrato pede 20%; a conta usa 25%, para o erro de posição do drone não furar os 20%). Na emenda entre os dois trechos as
 // fotos dos dois drones também se sobrepõem.
-export function rotaPorTrecho(planta, altura, grupos, sobre = 0.25) {
+// nFixo: quantidade de fotos decidida de antemão (a sobreposição passa a ser a que der).
+export function rotaPorTrecho(planta, altura, grupos, sobre = 0.25, nFixo = 0) {
   const PONTA = 3, m = grupos.map(g => medidaDaFoto(g.camera, altura)), emenda = Math.max(...m.map(x => x.ladoMaior)) * sobre / 2;
   const trechos = grupos.map((g, k) => {
     const st = planta.setores.filter(x => g.setores.includes(x.id)), s0 = Math.min(...st.map(x => x.s_ini)), s1 = Math.max(...st.map(x => x.s_fim));
     const d0 = planta.dDeS(s0) - (k ? emenda : PONTA), d1 = planta.dDeS(s1) + (k < grupos.length - 1 ? emenda : PONTA), W = m[k].ladoMaior;
-    const n = Math.max(1, Math.ceil((d1 - d0 - W) / (W * (1 - sobre)) - 1e-9) + 1), passo = n > 1 ? (d1 - d0 - W) / (n - 1) : 0, pontos = [];
+    const n = nFixo || Math.max(1, Math.ceil((d1 - d0 - W) / (W * (1 - sobre)) - 1e-9) + 1), passo = n > 1 ? (d1 - d0 - W) / (n - 1) : 0, pontos = [];
     for (let i = 0; i < n; i++) {
       const d = n > 1 ? d0 + W / 2 + i * passo : (d0 + d1) / 2, [x, y] = planta.eixoParaXY(d, 0), [lat, lon] = planta.paraGps(x, y);
       // o pedaço da avenida pelo qual este ponto responde: até o meio do caminho para os vizinhos
