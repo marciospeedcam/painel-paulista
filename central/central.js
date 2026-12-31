@@ -9,7 +9,7 @@ import { interpretar, fraseDaAcao } from './observacao.js';
 import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.12.1';
+const VERSAO = '0.12.2';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -2251,7 +2251,8 @@ async function baixarRecorte() {
 
 // ---------- segunda opinião (SkyeBrowse)
 // Uma foto por vez, só quando o operador pede. O número só passa a valer se ele tocar em "Usar", e entra como correção manual.
-const segundas = new Map();                    // id da foto -> { fase, passo, n, img, lugar, erro }
+const segundas = new Map();                    // id da foto -> { fase, passo, n, img, blob, lugar, erro }
+let limiteAte = 0;                             // o limite sem conta acabou: por uma hora não manda a foto à toa
 const lugarDaSegunda = f => { const r = regiaoDaFoto(f); return [r.tipo, r.setor || '', f.pose ? [Math.round(f.pose.s), Math.round(f.pose.t)] : ''].join('|'); };
 function esquecerSegunda(id) { const s = segundas.get(id); if (s && s.img) URL.revokeObjectURL(s.img); segundas.delete(id); }
 function esquecerSegundas() { for (const id of [...segundas.keys()]) esquecerSegunda(id); }
@@ -2269,14 +2270,21 @@ function desenharSegunda() {
   const reg = regiaoDaFoto(f), mudou = s.fase === 'pronta' && s.lugar !== lugarDaSegunda(f);
   $('segFig').hidden = !s.img; if (s.img && $('segImg').getAttribute('src') !== s.img) { $('segImg').src = s.img; $('segZoom').href = s.img; }
   $('segIndo').hidden = s.fase !== 'indo'; $('segPasso').textContent = s.passo || '';
-  $('segNum').hidden = s.fase !== 'pronta';
+  $('segNum').hidden = s.fase !== 'pronta'; $('segForm').hidden = s.fase !== 'site';
   const botoes = [];
   if (s.fase === 'avisar') {
     $('segTxt').textContent = 'A foto vai sair deste computador. O SkyeBrowse guarda uma cópia e, pelos termos deles, pode usar e repassar a imagem. Só vai a área de público, sem o GPS e sem os dados do drone.';
     botoes.push(['Entendi, enviar esta foto', () => { try { localStorage.setItem('central-segunda', '1'); } catch { /* pergunta de novo na próxima */ } pedirSegunda(f); }, 1], ['Não enviar', fecharSegunda]);
   } else if (s.fase === 'indo') $('segTxt').textContent = 'Pode continuar em outra foto: o resultado fica guardado aqui.';
   else if (s.fase === 'erro') { $('segTxt').textContent = s.erro + ' O número da Central continua valendo.'; botoes.push(['Tentar de novo', () => pedirSegunda(f), 1], ['Abrir o site do SkyeBrowse', () => window.open(SITE_SKYE, '_blank', 'noopener')], ['Fechar', fecharSegunda]); }
-  else {
+  else if (s.fase === 'limite') {
+    $('segTxt').textContent = 'Sem conta, o SkyeBrowse só deixa contar poucas fotos, e o limite acabou por agora. O número da Central continua valendo. Para contar esta foto, use o site deles com a sua conta: um toque salva a foto já recortada e abre o site.';
+    if (s.blob) botoes.push(['Salvar a foto e abrir o site', () => contarNoSite(f), 1]);
+    botoes.push(['Tentar de novo aqui', () => { limiteAte = 0; pedirSegunda(f); }], ['Fechar', fecharSegunda]);
+  } else if (s.fase === 'site') {
+    $('segTxt').textContent = s.erro || `A foto está na pasta Downloads, com o nome ${s.nome}. Arraste ela para o site, mande contar e digite aqui o número que aparecer.`;
+    botoes.push(['Abrir o site de novo', () => contarNoSite(f)], ['Fechar', fecharSegunda]);
+  } else {
     const naMao = manualVale(f) && !(pelaPlanta(f) && f.manual.setor), aqui = Math.round(naMao ? f.manual.valor : reg.pessoas), usado = naMao && f.manual.origem === 'SkyeBrowse' && f.manual.valor === s.n;
     const dif = s.n - aqui, p = aqui ? Math.round(100 * Math.abs(dif) / aqui) : null;
     $('segNum').innerHTML = `<div><span>SkyeBrowse</span><b>${int(s.n)}</b></div>` + (usado ? '' : `<div><span>${naMao ? 'Vale agora (digitado)' : 'Central'}</span><b>${int(aqui)}</b></div><div><span>Diferença</span><b>${dif > 0 ? '+' : dif < 0 ? '−' : ''}${int(Math.abs(dif))}${p !== null && dif ? ` (${p}%)` : ''}</b></div>`);
@@ -2298,11 +2306,32 @@ async function pedirSegunda(f) {
   if (s.fase === 'avisar') return;
   try {
     const blob = await fotoSoComPublico(f, pelaPlanta(f) ? null : f.pose && f.proj ? f.setor : null, true);
-    if (!mudaSegunda(f, s, { img: URL.createObjectURL(blob) })) return;
+    if (!mudaSegunda(f, s, { img: URL.createObjectURL(blob), blob })) return;
+    if (Date.now() < limiteAte) { mudaSegunda(f, s, { fase: 'limite' }); return; }
     const r = await contarNoSkye(blob, passo => mudaSegunda(f, s, { passo }));
     const antes = s.img, img = r.pontos ? URL.createObjectURL(r.pontos) : antes;
     if (mudaSegunda(f, s, { fase: 'pronta', n: r.n, img })) { if (img !== antes) URL.revokeObjectURL(antes); } else if (img !== antes) URL.revokeObjectURL(img);
-  } catch (e) { mudaSegunda(f, s, { fase: 'erro', erro: String(e && e.message || e) }); }
+  } catch (e) {
+    if (e && e.limite) { limiteAte = Date.now() + 3600000; mudaSegunda(f, s, { fase: 'limite' }); }
+    else mudaSegunda(f, s, { fase: 'erro', erro: String(e && e.message || e) });
+  }
+}
+// Sem limite à vista só com a conta da pessoa, no site deles: salva a foto recortada, abre o site e espera o número.
+function contarNoSite(f) {
+  const s = segundas.get(f.id); if (!s || !s.blob) return;
+  if (s.fase !== 'site') {
+    const nome = f.d.arquivo.replace(/\.[^.]+$/, '') + '_segunda_opiniao.jpg', a = document.createElement('a'), url = URL.createObjectURL(s.blob);
+    a.href = url; a.download = nome; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
+    $('segValor').value = ''; mudaSegunda(f, s, { fase: 'site', nome, erro: '' });
+  }
+  window.open(SITE_SKYE, '_blank', 'noopener');
+}
+function numeroDoSite(f) {
+  const s = segundas.get(f.id), txt = $('segValor').value.trim(), v = Number(txt);
+  if (!s || s.fase !== 'site') return;
+  if (txt === '' || !Number.isInteger(v) || v < 0 || v > 500000) { mudaSegunda(f, s, { erro: 'Digite um número inteiro de pessoas, de 0 a 500.000.' }); $('segValor').focus(); return; }
+  if (s.lugar !== lugarDaSegunda(f)) { mudaSegunda(f, s, { fase: 'pronta', n: v }); return; }
+  mudaSegunda(f, s, { fase: 'pronta', n: v, erro: '' }); usarSegunda(f);
 }
 function usarSegunda(f) {
   const s = segundas.get(f.id);
@@ -2929,6 +2958,7 @@ $('corrForm').onsubmit = e => { e.preventDefault(); salvarCorrecao(); };
 $('btRestaurar').onclick = restaurarAutomatica;
 $('btRecorte').onclick = baixarRecorte;
 $('btSegunda').onclick = () => { if (selecionada) pedirSegunda(selecionada); };
+$('segForm').onsubmit = e => { e.preventDefault(); if (selecionada) numeroDoSite(selecionada); };
 $('btRecontar').onclick = () => recontarFoto(selecionada, false);
 $('btAuto').onclick = () => recontarFoto(selecionada, true);
 $('selPiloto').onchange = e => { if (selecionada) trocarPiloto(selecionada, e.target.value); };

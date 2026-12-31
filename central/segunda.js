@@ -13,7 +13,9 @@ export function lerResposta(txt) {                // a última mensagem "complet
   }
   if (!fim) throw new Error('resposta');
   if (fim.ev === 'error') throw new Error('recusou');
-  const d = JSON.parse(fim.dado), m = typeof d[1] === 'number' ? String(d[1]) : (String(d[1] ?? '').match(/\d[\d.,\s]*/) || [''])[0], n = m.replace(/\D/g, '');
+  const d = JSON.parse(fim.dado);
+  if (/limit|sign in|log ?in/i.test(String(d[1] ?? ''))) throw new Error('limite');          // sem conta eles só deixam contar poucas fotos
+  const m = typeof d[1] === 'number' ? String(d[1]) : (String(d[1] ?? '').match(/\d[\d.,\s]*/) || [''])[0], n = m.replace(/\D/g, '');
   if (n === '') throw new Error('resposta');
   return { n: Number(n), url: d[0] && typeof d[0].url === 'string' && d[0].url.startsWith(new URL(BASE).origin + '/') ? d[0].url : null };
 }
@@ -39,7 +41,8 @@ export async function contarNoSkye(blob, passo = () => {}) {
     return { n: r.n, pontos };
   } catch (e) {
     const c = e && e.name === 'AbortError' ? 'demorou' : String(e && e.message);
-    throw new Error({ demorou: 'O SkyeBrowse demorou demais para responder.', limite: 'O SkyeBrowse atingiu o limite de uso grátis. Tente daqui a alguns minutos.', recusou: 'O SkyeBrowse não conseguiu contar esta foto agora (pode ser o limite de uso grátis).' }[c]
+    const erro = new Error({ demorou: 'O SkyeBrowse demorou demais para responder.', limite: 'O limite do SkyeBrowse sem conta acabou por agora.', recusou: 'O SkyeBrowse não conseguiu contar esta foto agora.' }[c]
       || (navigator.onLine === false ? 'Sem internet: a segunda opinião precisa dela.' : 'O SkyeBrowse não respondeu.'));
+    erro.limite = c === 'limite'; throw erro;
   } finally { clearTimeout(t); }
 }
