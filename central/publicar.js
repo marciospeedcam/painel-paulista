@@ -15,7 +15,7 @@ async function pedir(caminho, opcoes) {
   const r = await fetch(API + caminho, {
     ...opcoes,
     headers: { Authorization: 'Bearer ' + lerChave(), Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', ...(opcoes && opcoes.headers) },
-    cache: 'no-store',
+    cache: 'no-store', signal: AbortSignal.timeout(30000),          // internet presa: desiste em 30 segundos, em vez de travar o botão
   });
   return r;
 }
@@ -113,6 +113,6 @@ export async function gravarArquivos(lista, mensagem) {
     }
     return { ok: false, texto: 'Outra publicação chegou ao mesmo tempo. Tente de novo.' };
   } catch {
-    return { ok: false, texto: 'Sem internet, ou o GitHub não respondeu. Nada foi publicado.' };
+    return { ok: false, texto: 'Sem resposta do GitHub. Tente publicar de novo: se a rodada já tiver entrado, o aplicativo avisa e não duplica.' };
   }
 }

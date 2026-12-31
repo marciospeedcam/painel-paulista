@@ -193,6 +193,23 @@ function marcar(dens, w, h, cel) {
   return new Float32Array(pts);
 }
 
+// Espelha o ladrilho na horizontal, no próprio lugar.
+function virar(px, w, h) {
+  const u = new Uint32Array(px.buffer, px.byteOffset, w * h);
+  for (let y = 0; y < h; y++) u.subarray(y * w, (y + 1) * w).reverse();
+}
+// Recontagem conferida (op.conferir): cada ladrilho é contado duas vezes, a segunda espelhado, e vale a média. Gente isolada que o motor
+// deixa passar numa vez costuma aparecer na outra, e o objeto que só engana de um lado cai pela metade. Marcação que só uma das vezes
+// viu sai como dúvida, para o operador olhar. Medido em 30/12: gente espalhada à noite, 12 de 19 vistas passam a 17; multidão, muda menos de 1%.
+function duvidosas(pts, a, b, w, h, cel) {
+  const r = new Uint8Array(pts.length / 3), Sa = somaJanela(a, w, h, 9), Sb = somaJanela(b, w, h, 9);
+  for (let i = 0; i < r.length; i++) {
+    const x = Math.min(w - 1, Math.floor(pts[3 * i] / cel)), y = Math.min(h - 1, Math.floor(pts[3 * i + 1] / cel)), o = y * w + x;
+    r[i] = Math.min(Sa[o], Sb[o]) < 0.15 ? 1 : 0;
+  }
+  return r;
+}
+
 // op.fator: quantos pontos da foto original viram um ponto na escala padrão (maior que 1 reduz a foto; menor que 1 amplia).
 async function contar(id, imagem, op) {
   const W = imagem.width, H = imagem.height;
@@ -204,11 +221,12 @@ async function contar(id, imagem, op) {
   const wd = Math.ceil(Wc / CEL), hd = Math.ceil(Hc / CEL);
   const dens = new Float32Array(wd * hd);
   const temFiltro = Boolean(manifesto.saida && manifesto.saida !== 'mu') && !(op && op.semFiltro);
+  const conf = Boolean(op && op.conferir), dens1 = conf ? new Float32Array(wd * hd) : null, dens2 = conf ? new Float32Array(wd * hd) : null;
   const densB = temFiltro ? new Float32Array(wd * hd) : null;            // a contagem sem o filtro, só para dizer quanto ele tirou
   const nx = Math.ceil(Wc / NUCLEO), ny = Math.ceil(Hc / NUCLEO);
   if (usar && usar.length !== nx * ny) throw new Error('a lista de ladrilhos não bate com o tamanho da foto');
   let total = 0;
-  for (let i = 0; i < nx * ny; i++) if (!usar || usar[i]) total++;
+  for (let i = 0; i < nx * ny; i++) if (!usar || usar[i]) total += conf ? 2 : 1;
   const tela = new OffscreenCanvas(NUCLEO + 2 * MARGEM, NUCLEO + 2 * MARGEM);
   const ctx = tela.getContext('2d', { willReadFrequently: true });
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
@@ -235,6 +253,21 @@ async function contar(id, imagem, op) {
         for (let xx = 0; xx < cwd; xx++) { const v = r.dados[d + xx]; dens[o + xx] = v; soma += v; }
         if (densB) for (let xx = 0; xx < cwd; xx++) densB[o + xx] = r.bruto[d + xx];
       }
+      if (conf) {
+        feito++;
+        diga({ tipo: 'andamento', id, feito, total, soma, ms: performance.now() - t0 });
+        if (parar) { imagem.close && imagem.close(); diga({ tipo: 'parado', id }); return; }
+        virar(px, tw, th);
+        const v = await rodar(sessao, tensor(px, tw, th), !temFiltro);
+        for (let yy = 0; yy < chd; yy++) {
+          const o = (y0 / CEL + yy) * wd + x0 / CEL, d = (m + yy) * v.largura + v.largura - 1 - m;
+          for (let xx = 0; xx < cwd; xx++) {
+            const a = dens[o + xx], b = v.dados[d - xx], media = (a + b) / 2;
+            dens1[o + xx] = a; dens2[o + xx] = b; dens[o + xx] = media; soma += media - a;
+            if (densB) densB[o + xx] = (densB[o + xx] + v.bruto[d - xx]) / 2;
+          }
+        }
+      }
       feito++;
       diga({ tipo: 'andamento', id, feito, total, soma, ms: performance.now() - t0 });
     }
@@ -244,7 +277,8 @@ async function contar(id, imagem, op) {
   soma = aplicarPiso(dens, wd, hd, k, manifesto.piso);
   const semFiltro = densB ? aplicarPiso(densB, wd, hd, k, manifesto.piso) : soma;      // o que a contagem daria sem o filtro de presença
   const pts = marcar(dens, wd, hd, CEL * fx);
-  diga({ tipo: 'contada', id, soma, bruta, semFiltro, filtro: temFiltro, wd, hd, cel: CEL * fx, fator: fx, nx, ny, ladrilhos: total, dens, pts, modo, v: manifesto.v, ms: performance.now() - t0 }, [dens.buffer, pts.buffer]);
+  const duv = conf ? duvidosas(pts, dens1, dens2, wd, hd, CEL * fx) : null;
+  diga({ tipo: 'contada', id, conferida: conf, duv, soma, bruta, semFiltro, filtro: temFiltro, wd, hd, cel: CEL * fx, fator: fx, nx, ny, ladrilhos: conf ? total / 2 : total, dens, pts, modo, v: manifesto.v, ms: performance.now() - t0 }, [dens.buffer, pts.buffer]);
 }
 
 self.onmessage = async e => {

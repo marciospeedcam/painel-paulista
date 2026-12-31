@@ -117,6 +117,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
     <div class="nota" id="motorTxt">Ligando o motor de contagem</div>
     <div class="barra" id="motorBarra" aria-hidden="true"><i></i></div>
   </div>
+  <div class="aviso" id="avisoJanela" hidden role="alert"><b>A Central já está aberta em outra janela.</b> Use uma só: a outra pode apagar o que você fizer nesta. Feche uma das duas.</div>
   <div class="aviso" id="avisoLento" hidden></div>
 <div class="aviso" id="avisoTempo" hidden></div>
   <div class="aviso" id="avisoPlanta" hidden></div>
@@ -205,6 +206,7 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
 .corr-cab{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}.corr-cab>div:first-child{flex:1 1 260px}
 .corr-form{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));align-items:end}.corr-form[hidden]{display:none}
 .corr-form .linha,.corr-form .nota{grid-column:1/-1}.corr-form input,.corr-form select{width:100%}
+.obs{display:grid;gap:8px;margin-top:12px;justify-items:start}.obs .campo{width:100%}.palco canvas.marcando{cursor:crosshair;touch-action:manipulation}.obs[hidden]{display:none}.obs .nota:empty{display:none}
 .corr-hist summary{cursor:pointer;font-size:13.5px;color:var(--tinta2)}.corr-hist[hidden]{display:none}
 .s-man{background:color-mix(in srgb,var(--manual) 16%,var(--sup));color:var(--manual)}
 .st.man{border-color:var(--manual);box-shadow:inset 0 0 0 1px var(--manual)}
@@ -224,7 +226,8 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
         <button class="bt" id="btCalor" type="button" hidden aria-pressed="true">Mapa de calor: ligado</button>
         <button class="bt" id="btPontos" type="button" hidden aria-pressed="true">Marcações: ligadas</button>
         <button class="bt" id="btGrade" type="button" hidden aria-pressed="true">Planta sobre a foto: ligada</button>
-        <button class="bt forte" id="btCorrigirTopo" type="button" hidden>Corrigir contagem</button>
+        <button class="bt forte" id="btAuto" type="button" hidden>Corrigir automaticamente</button>
+        <button class="bt" id="btCorrigirTopo" type="button" hidden>Corrigir contagem</button>
         <button class="bt forte" id="btContarSobra" type="button" hidden>Contar esta foto assim mesmo</button>
         <button class="bt" id="btTrocar" type="button" hidden>Trocar a foto deste setor</button>
         <button class="bt" id="btDescartar" type="button" hidden>Descartar esta foto</button>
@@ -232,6 +235,17 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
     </div>
     <div class="palco" id="palco" hidden><canvas id="tela"></canvas></div>
     <p class="nota legenda" id="palcoLegenda" hidden></p>
+    <div class="campos">
+      <label class="campo" id="detPiloto" hidden><span>Piloto desta foto</span><select id="selPiloto"></select></label>
+      <label class="campo" id="detSetor" hidden><span id="detSetorTxt">Local da foto</span><select id="selSetor"></select></label>
+    </div>
+    <div class="obs" id="detObsCx" hidden>
+      <label class="campo"><span>O que está errado nesta imagem?</span><input id="detObs" type="text" maxlength="300" autocomplete="off" placeholder="Por exemplo: contou a moto e o gradil; são 4 pessoas"></label>
+      <div class="linha"><button class="bt" id="btFalar" type="button" hidden>Falar</button><button class="bt forte" id="btObs" type="button">Analisar de novo</button><button class="bt" id="btMarcar" type="button" hidden aria-pressed="false">Marcar o erro na foto</button></div>
+      <span class="nota" id="detObsTxt" role="status"></span>
+      <button class="bt forte" id="btObsNum" type="button" hidden></button>
+      <span class="nota" id="marcarTxt" role="status"></span>
+    </div>
     <div class="corr" id="detCorr" hidden>
       <div class="corr-cab">
         <div><b id="corrTit">Contagem desta foto</b><div class="nota" id="corrTxt"></div></div>
@@ -252,7 +266,6 @@ button,input,select{font:inherit;color:inherit}button{cursor:pointer}button:focu
       <details class="corr-hist" id="corrHist" hidden><summary>Histórico de correções desta foto</summary><table class="dados" id="corrHistTab"></table></details>
       <div class="linha"><button class="bt" id="btRecontar" type="button" hidden>Contar esta foto de novo</button><span class="nota" id="recontarTxt"></span></div>
     </div>
-    <label class="campo" id="detSetor" hidden style="margin-top:12px"><span id="detSetorTxt">Esta foto vale por qual setor?</span><select id="selSetor"></select></label>
     <ul class="listaAvisos" id="detAvisos"></ul>
     <table class="dados" id="detDados"></table>
   </section>
