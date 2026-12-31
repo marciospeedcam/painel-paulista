@@ -9,7 +9,7 @@ import { interpretar, entender, fraseDaAcao, perguntaFalta } from './observacao.
 import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.16.0';
+const VERSAO = '0.16.1';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -27,7 +27,7 @@ const CELULAR = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const int = n => Math.round(n).toLocaleString('pt-BR');
-const cem = n => n >= 10000 ? (Math.round(n / 100) * 100).toLocaleString('pt-BR') : n >= 1000 ? (Math.round(n / 10) * 10).toLocaleString('pt-BR') : int(n);   // mesmo arredondamento do link de resultados
+const cem = n => int(n);   // número cheio, sem arredondar, igual ao link de resultados (pedido do operador em 31/12)
 const pct = x => (x >= 1.0005 ? String(Math.floor(100 * x + 1e-9)) : x >= 0.9995 ? '100' : (100 * x).toFixed(x < 0.995 ? 1 : 0).replace('.', ',')) + '%';
 const dec = (x, casas = 1) => x.toFixed(casas).replace('.', ',');
 const doisDig = n => String(n).padStart(2, '0');
@@ -458,8 +458,10 @@ function carga(e) {
 
 // ---------- encaixe da foto na planta
 const assinatura = () => { const e = cfg.encaixe; return ['p3', planta ? planta.geo.versao : '', e.decolagem, e.ao_longo, e.atraves, e.giro, e.folga].join('|'); };   // p3: projeção no plano das cabeças, com a conta de geometria (int)
-// Na ponta do palco o centro da foto cai fora da planta, com a multidão toda num dos lados: vale se a foto mede pelo menos 500 m² da área de público.
-function vePublico(p) { const v = partesVistas(planta, p); let area = 0; for (let k = 0; k < v.idx.length; k++) area += planta.partes[v.idx[k]].area * Math.min(1, v.vis[k]); return area >= 500; }
+// Na ponta do palco o centro da foto cai fora da planta, com a multidão toda num dos lados: vale se a foto mede pelo menos 120 m² da área de público (a 60 m a última foto pega só a grade, e é onde está mais cheio).
+// Foto de noite: ISO alto ou céu escuro. Conferido em 31/12, 19h31: num pedaço escuro e tremido o motor viu 31 de umas 90 pessoas.
+const fotoNoturna = f => (f.d.iso || 0) >= 800;
+function vePublico(p) { const v = partesVistas(planta, p); let area = 0; for (let k = 0; k < v.idx.length; k++) area += planta.partes[v.idx[k]].area * Math.min(1, v.vis[k]); return area >= 120; }
 function situar(f) {                           // posição da foto na planta, pelos dados gravados nela
   f.pose = null; f.semLugar = '';
   if (!planta) { f.semLugar = 'a planta ainda não foi carregada'; return null; }
@@ -1697,6 +1699,7 @@ async function desenharDetalhe() {
   if (f.situacao === 'contada' && f.filtro && (f.semFiltro || 0) >= 30 && (f.semFiltro - f.pessoas) >= 0.25 * f.semFiltro) avisos.push(`O filtro de presença tirou ${int(f.semFiltro - f.pessoas)} de ${int(f.semFiltro)} nesta foto: é o que o motor contava em sombra, árvore, telhado ou chão. Se nesta foto havia mesmo esse tanto de gente, corrija o número à mão (ou desligue o filtro no Cadastro e conte de novo).`);
   if (f.situacao === 'contada' && f.escala && f.escala.origem === 'cadastro') avisos.push(`A foto não traz a altura de voo: a contagem usou a altura do Cadastro (${int(f.escala.h)} m). Se ela foi tirada de outra altura, acerte a altura no Cadastro e conte de novo.`);
   if (f.situacao === 'contada' && f.escala && f.escala.rapida) avisos.push('Contada no modo de contagem rápida: com menos detalhe, o motor deixa passar mais gente isolada. No teste com multidão o total saiu 13% menor. Se der tempo, use a contagem completa.');
+  if (f.situacao === 'contada' && fotoNoturna(f)) avisos.push(`Foto de noite${f.d.exposicao_s > 1 / 90 ? `, com exposição lenta (1/${Math.round(1 / f.d.exposicao_s)} s)` : ''}: onde está escuro, apertado ou tremido a contagem pode ficar muito a menos. Olhe a frente do palco: se estiver cheio e o mapa quase não marcar gente, toque em "Riscar uma área" e escolha a lotação.`);
   if (f.situacao === 'contada' && f.escala && f.escala.cm >= 2.3) avisos.push(`Pouco detalhe para contar gente espalhada: cada ponto desta foto cobre ${dec(f.escala.cm)} cm de chão (o motor trabalha bem até 2 cm), e uma pessoa ocupa poucos pontos. Nessa escala o motor deixa passar gente isolada e pode tomar luz ou enfeite por gente. ${poucosPontos(f) ? 'Esta foto saiu em 12 MP: ponha a câmera do Mini 5 Pro em 50 MP.' : `Voe a ${int(cfg.altura_rota)} m e importe o arquivo original do cartão, não uma cópia reduzida.`} Confira as marcações.`);
   $('detAvisos').innerHTML = avisos.map(a => `<li>${esc(a)}</li>`).join('');
   const expo = d.exposicao_s ? (d.exposicao_s >= 1 ? d.exposicao_s + ' s' : '1/' + Math.round(1 / d.exposicao_s) + ' s') : '';
@@ -2211,7 +2214,10 @@ async function areaRiscada(f, a, b, ctx) {
   const lado = red.lado || 8 * red.p, W = f.d.largura, H = f.d.altura; let soma = 0;
   for (let j = Math.floor(y[0] * H / lado); j < Math.min(red.h, Math.ceil(y[1] * H / lado)); j++) for (let i = Math.floor(x[0] * W / lado); i < Math.min(red.w, Math.ceil(x[1] * W / lado)); i++) soma += red.dados[j * red.w + i];
   const n = Math.round(soma), acao = q => ({ acoes: [{ t: 'area', x, y, n: q, nome: 'na área riscada' }], entendeu: true });
-  f.fala = { txt: `Na área riscada a contagem está em ${pessoasTxt(n)}. O que há ali?`, ctx, opcoes: [{ rotulo: 'Não é gente: tirar da conta', r: acao(0) }, { rotulo: 'É gente: dizer quantas', pede: { n, acao } }, { rotulo: 'Riscar de novo', r: { acoes: [], entendeu: true, area: 'Arraste sobre a foto, em volta da parte errada.' } }] };
+  // pela lotação, como no método de Jacobs: a pessoa olha a foto e diz quanto está cheio; a área sai da altura do voo
+  const m2 = (x[1] - x[0]) * W * (y[1] - y[0]) * H * ((f.pose && f.pose.gsd) || (f.escala && f.escala.cm / 100) || 0) ** 2, porArea = d => Math.max(1, Math.round(d * m2));
+  const cheio = m2 >= 4 && m2 < 20000 ? [[2, 'Dá para andar'], [3, 'Cheio'], [4, 'Apertado'], [5, 'Lotado']].map(([d, nome]) => ({ rotulo: `${nome}, ${d} por m²: ${int(porArea(d))}`, r: acao(porArea(d)) })) : [];
+  f.fala = { txt: `Na área riscada (${int(m2)} m²) a contagem está em ${pessoasTxt(n)}${m2 >= 4 ? `, ou ${dec(n / m2)} por m²` : ''}. O que há ali?`, ctx, opcoes: [...cheio, { rotulo: 'Não é gente: tirar da conta', r: acao(0) }, { rotulo: 'É gente: dizer quantas', pede: { n, acao } }, { rotulo: 'Riscar de novo', r: { acoes: [], entendeu: true, area: 'Arraste sobre a foto, em volta da parte errada.' } }] };
   desenharObs(f); $('detObsTxt').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 async function pedirNumero(f, p, ctx) {

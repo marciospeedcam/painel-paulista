@@ -148,6 +148,7 @@ html.geral #hist tr.atual{background:none}
     <h2 id="cfTit">Onde está mais cheio agora</h2>
     <p class="sub" id="cfSub">&nbsp;</p>
     <div class="velha" id="cfVelha" role="alert" hidden></div>
+    <div class="semm" id="cfNoite" hidden><b>Medição à noite: o número pode estar abaixo do real onde está escuro e apertado, como na frente do palco. Confira no local antes de liberar acesso.</b></div>
     <div class="resumo" id="cfResumo"></div>
     <div class="semm" id="cfSem" hidden></div>
     <ol id="cfLista"></ol>
@@ -312,7 +313,7 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
   <ul class="rev" id="revs"></ul>
   <div class="notas">
     <p>O número é o público presente ao mesmo tempo no momento de cada medição. Não é o total de pessoas que passaram pelo evento.</p>
-    <p>Cálculo: método de Jacobs. Público = soma de área útil × densidade em cada quadrante. Mínimo e máximo: <span id="nFaixa">0,5</span> pessoa por m² para menos e para mais nos quadrantes com gente. Totais arredondados na centena, setores na dezena.</p>
+    <p>Cálculo: método de Jacobs. Público = soma de área útil × densidade em cada quadrante. Mínimo e máximo: <span id="nFaixa">0,5</span> pessoa por m² para menos e para mais nos quadrantes com gente. Os números aparecem sem arredondar, mas continuam sendo estimativas, com a margem indicada.</p>
     <p id="nDiv"></p>
     <p>Onde a multidão está apertada (mais de umas 2 pessoas por m²), a contagem automática recebe um acréscimo, medido em fotos deste evento contadas a olho. À noite esse acréscimo ainda não foi conferido.</p>
     <p>Quadrante sem imagem válida fica como “sem medição” e não entra na soma.</p>
@@ -361,8 +362,8 @@ th{font-weight:650;color:var(--tinta2);font-size:12px}th:first-child,td:first-ch
 const $ = id => document.getElementById(id);
 const nf = new Intl.NumberFormat("pt-BR");
 const N = x => nf.format(Math.round(x));
-const C100 = x => nf.format(x >= 10000 ? Math.round(x / 100) * 100 : x >= 1000 ? Math.round(x / 10) * 10 : Math.round(x));
-const C10 = x => nf.format(x >= 1000 ? Math.round(x / 10) * 10 : Math.round(x));
+const C100 = x => nf.format(Math.round(x));          // número cheio, sem arredondar (pedido do operador em 31/12)
+const C10 = C100;
 const P = x => Math.round(x * 100) + "%";
 const PS = x => x > 0 && x < 0.01 ? "<1%" : Math.floor(x * 100 + 1e-6) + "%";     // ocupação de setor: 99,7% não vira 100%, porque 100% fecha o acesso; com gente, nunca "0%"
 const D1 = x => x.toFixed(1).replace(".", ",");
@@ -609,7 +610,7 @@ function resumoGeral() {
 
 // ---------- onde está mais cheio: os setores em ordem de lotação, para quem decide fechar ou abrir uma entrada
 // Setor com menos da metade da área medida não entra na ordem: aparece à parte, como "sem medição". Nunca como vazio.
-const MEDIDO_MIN = 0.5, TOPO = 5, CE = x => (x >= 1000 ? C100(x) : nf.format(Math.round(x / 10) * 10));
+const MEDIDO_MIN = 0.5, TOPO = 5, CE = x => C100(x);
 let destaque = null, naTela = null, naTelaUlt = false;
 const ruasDoSetor = s => "entre " + s.trecho.replace(/\s*\(.*?\)/g, "").split(" – ").map(x => (/^Av\. |^Al\. |^R\. /.test(x) ? "a " : "") + x).join(" e ");
 function minutosDesde(iso) { return Math.floor((Date.now() - T(iso)) / 60000); }
@@ -638,6 +639,7 @@ function cheios(r) {
   const ondeTot = "pessoas na avenida" + (t.cobertura < 0.95 ? " (só na parte medida)" : ", " + PS(t.central / (lotTotal * t.cobertura)) + " da lotação");
   H("span", null, C100(t.central) + " " + ondeTot + ".", sub).id = "cfTot";
   $("tcNum").textContent = C100(t.central); $("tcNumTxt").textContent = ondeTot + (Dd.simulado ? " (simulado)" : Dd.teste ? " (teste)" : ""); $("tcHora").textContent = HM(r.hora); $("tcHoraTxt").textContent = "horário da medição · " + r.hora.slice(8, 10) + "/" + r.hora.slice(5, 7);
+  const hh = +r.hora.slice(11, 13); $("cfNoite").hidden = hh >= 6 && hh < 19;
   const todos = r.setores.map((v, i) => ({ id: i + 1, v, s: setor[i + 1], cob: v[5], oc: v[4] }));
   const lista = todos.filter(x => x.cob >= MEDIDO_MIN).sort((a, b) => b.oc - a.oc || b.v[9] - a.v[9]), sem = todos.filter(x => x.cob < MEDIDO_MIN);
   for (const x of lista) x.outra = outraMedicao(x.id, r, x.v[8]);
@@ -763,7 +765,7 @@ function heroi(r) {
   else if (ant) {
     const a = ant, d = t.central - a.total.central, p = a.total.central ? d / a.total.central * 100 : 0;
     const lac = lacunaEntre(a.hora, r.hora);
-    $("hDelta").textContent = Math.abs(d) < 5 ? "Igual à medição das " + HM(a.hora) + "." + (lac ? " Houve lacuna de medição no intervalo." : "") : (d >= 0 ? "▲ " : "▼ ") + C100(Math.abs(d)) + " (" + (d >= 0 ? "+" : "−") + D1(Math.abs(p)) + "%) em relação às " + HM(a.hora) + (lac ? ". Houve lacuna de medição no intervalo." : "");
+    $("hDelta").textContent = Math.abs(d) < 0.5 ? "Igual à medição das " + HM(a.hora) + "." + (lac ? " Houve lacuna de medição no intervalo." : "") : (d >= 0 ? "▲ " : "▼ ") + C100(Math.abs(d)) + " (" + (d >= 0 ? "+" : "−") + D1(Math.abs(p)) + "%) em relação às " + HM(a.hora) + (lac ? ". Houve lacuna de medição no intervalo." : "");
   } else $("hDelta").textContent = r.piloto ? "Primeira medição de " + r.piloto + "." : "Primeira medição do dia.";
   const parte = t.cobertura > 0 && t.cobertura < 0.95, oc = t.cobertura > 0 ? t.central / (lotTotal * t.cobertura) : 0;          // avenida medida em parte: a lotação é a da parte medida
   $("hMedF").style.width = Math.min(100, oc * 100) + "%";
