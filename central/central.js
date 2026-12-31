@@ -9,7 +9,7 @@ import { interpretar, entender, fraseDaAcao } from './observacao.js';
 import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.14.8';
+const VERSAO = '0.14.9';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -83,7 +83,7 @@ const PADRAO = {
   tipo: 'teste',                 // 'teste' ou 'oficial': vai junto com cada rodada publicada
   sozinho: false,                // publicar sozinho quando a rodada estiver completa
   piloto_atual: null,            // de qual piloto são as fotos que vão ser importadas (0 ou 1): quem opera escolhe antes
-  fotos_rodada: 20,              // um piloto por vez: fotos de uma volta na avenida inteira (pedido do operador em 31/12, 17h56; antes, 16)
+  fotos_piloto: [23, 20],        // um piloto por vez: fotos de uma volta na avenida inteira, do Miqueias e do Yugor (decisão do operador em 31/12, 18h13)
   divisao: 'solo',               // 'solo': um piloto por vez, cada um cobre os 18 setores; 'trecho': cada drone cobre os dois lados do trecho dele; 'lado': um drone em cada lado, uma foto por setor
   altura_rota: 60,               // altura de voo usada na tabela de pontos (60 m: pedido do operador em 31/12, 17h56; antes, 92). A contagem usa sempre a altura gravada na foto
   tempo_rodada: 5,               // minutos: tempo máximo combinado para contar as fotos de uma rodada
@@ -117,9 +117,9 @@ function arrumarCfg(c) {
   n.sozinho = c.sozinho === true;
   n.divisao = c.v >= 9 && (c.divisao === 'lado' || c.divisao === 'trecho') ? c.divisao : 'solo';
   n.piloto_atual = c.piloto_atual === 0 || c.piloto_atual === 1 ? c.piloto_atual : null;
-  n.fotos_rodada = Math.round(numero(c.fotos_rodada, [6, 40], PADRAO.fotos_rodada));
+  n.fotos_piloto = [0, 1].map(i => Math.round(numero((c.fotos_piloto || [])[i], [6, 40], PADRAO.fotos_piloto[i])));
   n.altura_rota = numero(c.altura_rota, [30, 150], PADRAO.altura_rota);
-  if (!(c.v >= 15)) { n.fotos_rodada = PADRAO.fotos_rodada; n.altura_rota = PADRAO.altura_rota; }          // 31/12, 17h56: 20 fotos a 60 m para todos; o que for posto à mão depois disso fica
+  if (!(c.v >= 15)) n.altura_rota = PADRAO.altura_rota;          // 31/12, 17h56: 60 m para os dois; o que for posto à mão depois disso fica
   for (const k of Object.keys(LIMITES)) n.encaixe[k] = numero((c.encaixe || {})[k], LIMITES[k], PADRAO.encaixe[k]);
   n.equipe.forEach((p, i) => { const v = (c.equipe || [])[i] || {}; p.nome = String(v.nome || p.nome || ''); p.obs = String(v.obs || ''); });   // piloto sem nome gravado fica com o da escala
   n.aeronaves.forEach((a, i) => { const v = (c.aeronaves || [])[i] || {}; if (typeof v.modelo === 'string' && !(!(c.v >= 6) && i < 2 && v.modelo === MODELO_ANTIGO)) a.modelo = v.modelo; a.serie = String(v.serie || ''); });
@@ -340,18 +340,11 @@ const motor = new Motor(e => {
 // ---------- pontos de foto da rodada, para a altura e os drones do Cadastro
 // Por trecho: os pontos de cada drone, em cima do eixo. Por lado: um ponto no meio de cada setor.
 let memoRota = null;
-// Um piloto por vez: a volta de cada drone. Quando a foto atravessada não alcança as duas calçadas nessa altura (Mavic 4 Pro a 60 m pega 48 m
-// de largura, a mesma da avenida), o drone voa com o bico ao longo da avenida: a foto fica com o lado maior na largura e a volta leva mais fotos.
-const LARGURA_BASTA = 54;                        // metros: a avenida (48 m) e 3 m de sobra de cada lado
-function rotaSolo(i, altura) {
-  const g = SOLO[i], base = { id: g.id, setores: g.setores, camera: cameraDoGrupo(g.id) }, normal = rotaPorTrecho(planta, altura, [base], 0.25, cfg.fotos_rodada).trechos[0];
-  if (normal.ladoMenor >= LARGURA_BASTA || normal.ladoMaior < LARGURA_BASTA) return normal;
-  const n = Math.max(cfg.fotos_rodada, rotaPorTrecho(planta, altura, [{ ...base, comprido: true }], 0.18).total);
-  return rotaPorTrecho(planta, altura, [{ ...base, comprido: true, n }], 0.18).trechos[0];
-}
+// Um piloto por vez: a volta de cada drone, com a quantidade de fotos combinada com cada piloto.
+const rotaSolo = (i, altura) => rotaPorTrecho(planta, altura, [{ id: SOLO[i].id, setores: SOLO[i].setores, camera: cameraDoGrupo(SOLO[i].id) }], 0.25, cfg.fotos_piloto[i]).trechos[0];
 function rotaAtual(altura = cfg.altura_rota) {
   if (!planta || !porTrecho()) return null;
-  const chave = [cfg.divisao, cfg.fotos_rodada, altura, ...grupos().map(g => cameraDoGrupo(g.id).modelo), planta.geo.versao].join('|');
+  const chave = [cfg.divisao, ...cfg.fotos_piloto, altura, ...grupos().map(g => cameraDoGrupo(g.id).modelo), planta.geo.versao].join('|');
   if (!memoRota || memoRota.chave !== chave) {
     const gs = grupos().map(g => ({ id: g.id, setores: g.setores, camera: cameraDoGrupo(g.id) }));
     memoRota = { chave, ...(solo() ? { trechos: SOLO.map((g, i) => rotaSolo(i, altura)) } : rotaPorTrecho(planta, altura, gs)) };
@@ -359,13 +352,11 @@ function rotaAtual(altura = cfg.altura_rota) {
   }
   return memoRota;
 }
-const fotosPorRodada = () => { const r = rotaAtual(); return r && solo() && cfg.piloto_atual !== null ? r.trechos[cfg.piloto_atual].pontos.length : r ? r.total : solo() ? cfg.fotos_rodada : porTrecho() ? 22 : N_SETORES; };
-// "Uma volta completa, a 60 m, tem 20 fotos e mede os 18 setores."
+const fotosPorRodada = () => { const r = rotaAtual(); return r && solo() && cfg.piloto_atual !== null ? r.trechos[cfg.piloto_atual].pontos.length : r ? r.total : solo() ? cfg.fotos_piloto[cfg.piloto_atual || 0] : porTrecho() ? 22 : N_SETORES; };
+// "Uma volta completa, a 60 m, tem 23 fotos."
 function voltaTxt() {
-  const r = rotaAtual(), i = cfg.piloto_atual, h = int(cfg.altura_rota);
-  if (!r) return `Uma volta completa tem ${cfg.fotos_rodada} fotos e mede os 18 setores.`;
-  const de = x => `${x.pontos.length} fotos${x.comprido ? ', com o bico do drone ao longo da avenida' : ''}`;
-  return i === null && r.trechos.some(x => x.comprido) ? `Uma volta completa, a ${h} m: ${r.trechos.map(x => `${esc(piloto(x.id))}, ${de(x)}`).join('; ')}.` : `Uma volta completa, a ${h} m, tem ${de(r.trechos[i || 0])}, e mede os 18 setores.`;
+  const i = cfg.piloto_atual, h = int(cfg.altura_rota);
+  return i === null ? `Uma volta completa, a ${h} m: ${SOLO.map((g, k) => `${cfg.fotos_piloto[k]} fotos do ${esc(piloto(g.id))}`).join(' e ')}.` : `Uma volta completa, a ${h} m, tem ${cfg.fotos_piloto[i]} fotos.`;
 }
 // Fotos imaginárias nos pontos da rota: servem para saber a cobertura e quantos ladrilhos cada foto leva.
 function posesDaRota(altura) {
@@ -378,7 +369,7 @@ function posesDaRota(altura) {
 // e de quantos ladrilhos as fotos da rodada levam, contando só os que tocam a área de público, como na operação.
 const memoLadrilhos = new Map();
 function ladrilhosPorFoto(altura, padrao) {
-  const chave = [cfg.fotos_rodada, altura, padrao, cfg.divisao, ...grupos().map(g => cameraDoGrupo(g.id).modelo), cfg.encaixe.folga, Boolean(planta), SEM_ATALHO].join('|');
+  const chave = [...cfg.fotos_piloto, altura, padrao, cfg.divisao, ...grupos().map(g => cameraDoGrupo(g.id).modelo), cfg.encaixe.folga, Boolean(planta), SEM_ATALHO].join('|');
   if (memoLadrilhos.has(chave)) return memoLadrilhos.get(chave);
   const fatorDe = c => fatorDaFoto(c.largura, c.altura, padrao / (altura * aberturaDaLente(c) / c.largura));
   const lista = planta && !SEM_ATALHO ? posesDaRota(altura) : grupos().map(g => ({ c: cameraDoGrupo(g.id), pose: null }));
@@ -2567,7 +2558,7 @@ function marcarSalvo(ok) {
 }
 function desenharCadastro() {
   $('cadEmpresa').value = cfg.empresa; $('cadEvento').value = cfg.evento; $('cadContratante').value = cfg.contratante;
-  $('cadTipo').value = cfg.tipo; $('cadSozinho').checked = cfg.sozinho; $('cadAlturaRota').value = cfg.altura_rota; $('cadFotosRodada').value = cfg.fotos_rodada; $('cadDivisao').value = cfg.divisao; grupos().forEach((g, i) => { $('cadCamera' + i).value = cameraDoModelo(cfg.aeronaves[i].modelo); }); $('cadRapida').checked = cfg.rapida; $('cadFiltro').checked = cfg.filtro;
+  $('cadTipo').value = cfg.tipo; $('cadSozinho').checked = cfg.sozinho; $('cadAlturaRota').value = cfg.altura_rota; $('cadFotosRodada').value = cfg.fotos_piloto[0]; $('cadFotosRodada2').value = cfg.fotos_piloto[1]; $('cadDivisao').value = cfg.divisao; grupos().forEach((g, i) => { $('cadCamera' + i).value = cameraDoModelo(cfg.aeronaves[i].modelo); }); $('cadRapida').checked = cfg.rapida; $('cadFiltro').checked = cfg.filtro;
   for (const k of Object.keys(LIMITES)) $('enc-' + k).value = String(cfg.encaixe[k]).replace('.', ',');
   $('cadEquipe').innerHTML = '<tr><th>Função</th><th>Nome completo</th><th>Registro ou observação (opcional)</th></tr>' + cfg.equipe.map((p, i) =>
     `<tr><td>${esc(p.funcao)}</td><td><input type="text" data-eq="${i}|nome" value="${esc(p.nome)}" aria-label="Nome: ${esc(p.funcao)}" autocomplete="off"></td>
@@ -2609,7 +2600,7 @@ function desenharRota() {
   $('tRotaS').textContent = porTrecho() ? 'Pontos de foto de cada drone' : 'Pontos de foto: um por setor';
   if (!planta) { $('rotaTxt').textContent = 'A planta ainda não foi carregada.'; $('rotaTab').innerHTML = ''; return; }
   $('rotaFonte').textContent = `Encaixe ${planta.geo.versao} (${planta.geo.situacao}). ${planta.geo.fonte}`;
-  $('cadFotosCx').hidden = !solo();
+  $('cadFotosCx').hidden = $('cadFotosCx2').hidden = !solo();
   if (solo()) { desenharRotaSolo(); return; }
   if (porTrecho()) { desenharRotaDoTrecho(); return; }
   const h = cfg.altura_rota, r = rotaPorSetor(planta, h, cameraDoGrupo), cob = coberturaPorSetor(h, r);
@@ -2643,14 +2634,10 @@ function coberturaSolo(i, altura) {
 }
 function desenharRotaSolo() {
   const h = cfg.altura_rota, r = rotaAtual(), cob = [0, 1].map(i => coberturaSolo(i, h));
-  $('rotaTxt').textContent = `Cada piloto faz a avenida inteira, a ${int(h)} m, em cima do canteiro central. ` + r.trechos.map((x, i) => {
-    const anda = x.comprido ? x.ladoMenor : x.ladoMaior, larg = x.comprido ? x.ladoMaior : x.ladoMenor;
-    return `${piloto(x.id)} (${cameraDoGrupo(x.id).nome}): ${x.pontos.length} fotos, com ${x.comprido ? 'o bico apontado ao longo da avenida' : 'a aeronave atravessada na avenida'}, uma a cada ${int(x.passo)} m; cada foto pega ${int(larg)} m na largura e ${int(anda)} m no comprimento da avenida; ${pct(cob[i])} da área medida, ${x.sobreposicao >= 0 ? pct(x.sobreposicao) + ' de sobreposição' : 'com um vão de ' + dec(-x.sobreposicao * anda) + ' m entre as fotos'}`;
-  }).join('. ') + '.';
-  const curtos = r.trechos.filter(x => x.sobreposicao < 0.18), virados = r.trechos.filter(x => x.comprido);
-  $('rotaAviso').hidden = !curtos.length && !virados.length;
-  $('rotaAviso').textContent = [...virados.map(x => `${piloto(x.id)}: a ${int(h)} m a foto atravessada do ${cameraDoGrupo(x.id).nome} pega só ${int(x.ladoMenor)} m, a largura da avenida. Voe com o bico ao longo dela, uma foto a cada ${int(x.passo)} m: são ${x.pontos.length} fotos.`),
-    ...curtos.map(x => `${piloto(x.id)}: só ${pct(Math.max(0, x.sobreposicao))} de sobreposição entre as fotos. Qualquer desvio deixa um pedaço sem medição; aumente a quantidade de fotos ou a altura.`)].join(' ');
+  $('rotaTxt').textContent = `Cada piloto faz a avenida inteira, a ${int(h)} m, em cima do canteiro central e com a aeronave atravessada na avenida. ` + r.trechos.map((x, i) => `${piloto(x.id)} (${cameraDoGrupo(x.id).nome}): ${x.pontos.length} fotos, uma a cada ${int(x.passo)} m; cada foto pega ${int(x.ladoMaior)} × ${int(x.ladoMenor)} m; ${pct(cob[i])} da área medida, ${x.sobreposicao >= 0 ? pct(x.sobreposicao) + ' de sobreposição' : 'com um vão de ' + dec(-x.sobreposicao * x.ladoMaior) + ' m entre as fotos'}`).join('. ') + '.';
+  const justas = r.trechos.filter(x => x.ladoMenor < 54), curtas = r.trechos.filter(x => x.ladoMenor >= 54 && x.sobreposicao < 0.18);
+  $('rotaAviso').hidden = !justas.length && !curtas.length;
+  $('rotaAviso').textContent = [...justas.map(x => `${piloto(x.id)}: a ${int(h)} m a foto pega ${int(x.ladoMenor)} m, quase a largura da avenida. Voe bem no meio do canteiro central: fora do centro, a beirada de um lado fica sem medição.`), ...curtas.map(x => `${piloto(x.id)}: só ${pct(Math.max(0, x.sobreposicao))} de sobreposição entre as fotos.`)].join(' ');
   $('rotaResumo').textContent = 'Quem voa à mão pode disparar mais fotos: o programa conta só as que fazem falta.';
   $('rotaTab').innerHTML = '<tr><th>Ponto</th><th>Piloto</th><th>Setores na foto</th><th class="n">Metros do começo</th><th class="n">Latitude</th><th class="n">Longitude</th><th class="n">Proa</th></tr>' +
     r.trechos.map(x => x.pontos.map(p => `<tr><td>${ladoDe(x.id).drone} · ${p.n} de ${x.pontos.length}</td><td>${esc(piloto(x.id))}</td><td>${esc(listaSetores(p.setores))}</td><td class="n">${int(p.s)}</td><td class="n">${p.lat.toFixed(6)}</td><td class="n">${p.lon.toFixed(6)}</td><td class="n">${Math.round(p.proa)}°</td></tr>`).join('')).join('');
@@ -3390,7 +3377,7 @@ $('cadDivisao').onchange = e => {                // muda quem cobre o quê: as r
   desenharCadastro(); mudouCadastro(); organizar(); desenhar(); desenharDetalhe();
 };
 [0, 1].forEach(i => { $('cadCamera' + i).onchange = e => { cfg.aeronaves[i].modelo = 'DJI ' + CAMERAS[e.target.value].nome; desenharCadastro(); mudouCadastro(); if (motor.estado.fase === 'pronto') motor.muda({}); }; });
-$('cadFotosRodada').onchange = e => { cfg.fotos_rodada = Math.round(numero(e.target.value, [6, 40], PADRAO.fotos_rodada)); e.target.value = cfg.fotos_rodada; mudouCadastro(); if (motor.estado.fase === 'pronto') motor.muda({}); };
+['cadFotosRodada', 'cadFotosRodada2'].forEach((id, i) => { $(id).onchange = e => { cfg.fotos_piloto[i] = Math.round(numero(e.target.value, [6, 40], PADRAO.fotos_piloto[i])); e.target.value = cfg.fotos_piloto[i]; mudouCadastro(); if (motor.estado.fase === 'pronto') motor.muda({}); }; });
 $('cadAlturaRota').onchange = e => { cfg.altura_rota = numero(e.target.value, [30, 150], PADRAO.altura_rota); e.target.value = cfg.altura_rota; mudouCadastro(); if (motor.estado.fase === 'pronto') motor.muda({}); };
 for (const k of Object.keys(LIMITES)) $('enc-' + k).onchange = e => { cfg.encaixe[k] = numero(e.target.value, LIMITES[k], PADRAO.encaixe[k]); e.target.value = String(cfg.encaixe[k]).replace('.', ','); mudouCadastro(true); };
 $('btSalvarCad').onclick = () => marcarSalvo(salvarCfg());
