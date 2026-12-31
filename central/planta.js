@@ -12,6 +12,7 @@ export const CAMERAS = {
   mavic3: { nome: 'Mavic 3 Pro', lente: 24, largura: 5280, altura: 3956, focal_35mm: 24, modelo: 'L2D-20c' },
   mavic4: { nome: 'Mavic 4 Pro', lente: 28, largura: 6144, altura: 4096, focal_35mm: 28, modelo: 'L3D-100c' },
   mavic2: { nome: 'Mavic 2 Pro', lente: 28, largura: 5472, altura: 3648, focal_35mm: 28, modelo: 'L1D-20c' },
+  mini5: { nome: 'Mini 5 Pro', lente: 24, largura: 8192, altura: 6144, focal_35mm: 24, modelo: 'FC9313' },          // em 50 MP; em 12 MP a foto tem metade do detalhe
 };
 // O quanto a câmera abre: metros de chão que o lado maior da foto cobre para cada metro de altura.
 // Mavic 4 Pro (câmera L3D-100c, foto 3:2): vale o ângulo do fabricante (72° na diagonal) e a lente gravada na foto (14,45 mm num sensor

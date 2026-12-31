@@ -9,7 +9,7 @@ import { interpretar, fraseDaAcao } from './observacao.js';
 import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.12.2';
+const VERSAO = '0.13.0';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -70,7 +70,8 @@ const nomeGrupo = g => g.nome + (g.ruas ? ', ' + g.ruas : '');
 // "MASP 01 a 05 e Alameda Santos 01 a 05"
 const faixaSetores = ids => LADOS.map(L => ids.filter(id => L.setores.includes(id))).filter(x => x.length).map(x => nomeSetor(x[0]) + (x.length > 1 ? ' a ' + nomeSetor(x.at(-1)).slice(-2) : '')).join(' e ');
 // A câmera de cada drone sai do modelo escrito no Cadastro: Drone 01 é o do primeiro grupo; Drone 02, o do segundo.
-const cameraDoModelo = nome => Object.keys(CAMERAS).find(k => new RegExp('mavic\\s*' + k.slice(-1), 'i').test(nome || '')) || 'mavic3';
+const ehModelo = (k, nome) => new RegExp((k.startsWith('mini') ? 'mini' : 'mavic') + '\\s*' + k.slice(-1), 'i').test(nome || '');          // "DJI Mavic 4 Pro", "DJI Mini 5 Pro"
+const cameraDoModelo = nome => Object.keys(CAMERAS).find(k => ehModelo(k, nome)) || 'mavic3';
 const cameraDoGrupo = id => CAMERAS[cameraDoModelo(cfg.aeronaves[Math.max(0, grupos().findIndex(g => g.id === id))].modelo)];
 const nomeSetor = id => (id <= 10 ? 'MASP ' + doisDig(id) : 'Alameda Santos ' + doisDig(id - 10));
 // "MASP 03, 04 · Alameda Santos 13" (o setor vai com o número dele dentro do lado)
@@ -97,8 +98,8 @@ const PADRAO = {
     { funcao: 'Analista de processamento', nome: '', obs: '' }, { funcao: 'Analista de processamento', nome: '', obs: '' },
   ],
   aeronaves: [
-    { apelido: 'Drone 01', modelo: 'DJI Mavic 2 Pro', serie: '98JFN6P5S022X1', funcao: 'principal' },
-    { apelido: 'Drone 02', modelo: 'DJI Mavic 4 Pro', serie: '75MQN637AF00KF', funcao: 'principal' },
+    { apelido: 'Drone 01', modelo: 'DJI Mavic 4 Pro', serie: '75MQN637AF00KF', funcao: 'principal' },          // Miqueias; decisão do Márcio em 31/12
+    { apelido: 'Drone 02', modelo: 'DJI Mini 5 Pro', serie: '', funcao: 'principal' },                          // Igor; a série entra sozinha com a primeira foto dele
     { apelido: 'Reserva', modelo: 'DJI Mavic 3 Pro', serie: '', funcao: 'reserva técnica, pronta no local' },
   ],
 };
@@ -123,11 +124,12 @@ function arrumarCfg(c) {
   n.equipe.forEach((p, i) => { const v = (c.equipe || [])[i] || {}; p.nome = String(v.nome || p.nome || ''); p.obs = String(v.obs || ''); });   // piloto sem nome gravado fica com o da escala
   n.aeronaves.forEach((a, i) => { const v = (c.aeronaves || [])[i] || {}; if (typeof v.modelo === 'string' && !(!(c.v >= 6) && i < 2 && v.modelo === MODELO_ANTIGO)) a.modelo = v.modelo; a.serie = String(v.serie || ''); });
   if (!(c.v >= 8)) [0, 1].forEach(i => { n.aeronaves[i].modelo = PADRAO.aeronaves[i].modelo; n.aeronaves[i].serie = PADRAO.aeronaves[i].serie; });      // séries definidas pelo Márcio em 30/12: 98JFN6P5S022X1 com o Miqueias, 75MQN637AF00KF (Mavic 4 Pro) com o Igor
+  if (!(c.v >= 11) && (igual(n.aeronaves[0].serie, '98JFN6P5S022X1') || igual(n.aeronaves[1].serie, '75MQN637AF00KF'))) [0, 1].forEach(i => { n.aeronaves[i].modelo = PADRAO.aeronaves[i].modelo; n.aeronaves[i].serie = PADRAO.aeronaves[i].serie; });      // a combinação de 30/12 deixou de valer em 31/12
   n.tempo_rodada = numero(c.tempo_rodada, [1, 60], 5);
   n.rapida = c.rapida === true;
   n.filtro = c.filtro !== false;
   if (igual(n.aeronaves[2].serie, n.aeronaves[0].serie) || igual(n.aeronaves[2].serie, n.aeronaves[1].serie)) n.aeronaves[2].serie = '';
-  n.v = 10;
+  n.v = 11;
   return n;
 }
 const cfg = arrumarCfg(ler('central-cfg'));
@@ -592,10 +594,10 @@ function nomeDrone(chave) {
   if (a) return a.apelido;
   return temSerie(chave) ? 'Série ' + chave : 'Sem série (' + chave.slice(7) + ')';
 }
-// Drone sem o número de série no cadastro: os dois são de modelos diferentes, e o modelo da câmera diz qual é (Mavic 4 Pro ou Mavic 2 Pro).
+// Drone sem o número de série no cadastro: os dois são de modelos diferentes, e o modelo da câmera diz qual é (Mavic 4 Pro ou Mini 5 Pro).
 // Só vale quando um único drone do cadastro tem esse modelo e ainda está sem série.
 function ladoPeloModelo(f) {
-  const k = cameraDe(f.d), com = k ? cfg.aeronaves.map((a, i) => [a, i]).filter(([a]) => new RegExp('mavic\\s*' + k.slice(-1), 'i').test(a.modelo || '')) : [];
+  const k = cameraDe(f.d), com = k ? cfg.aeronaves.map((a, i) => [a, i]).filter(([a]) => ehModelo(k, a.modelo)) : [];
   return com.length === 1 && com[0][1] < 2 && (!com[0][0].serie.trim() || !temSerie(chaveDrone(f))) ? grupos()[com[0][1]].id : null;
 }
 function ladoPeloCadastro(chave) {             // Drone 01 é o do primeiro piloto (Trecho 1, ou lado MASP); Drone 02, o do segundo
@@ -618,7 +620,7 @@ function pilDe(f) {
 }
 const doAtual = f => !solo() || cfg.piloto_atual === null || pilDe(f) === cfg.piloto_atual;          // a tela mostra o piloto escolhido
 // O drone que tirou a foto é o do outro piloto, pelo número de série do Cadastro.
-const droneTrocado = f => { if (!solo() || f.descartada) return false; const d = ladoPeloCadastro(chaveDrone(f)); return Boolean(d) && d !== SOLO[pilDe(f)].id; };
+const droneTrocado = f => { if (!solo() || f.descartada) return false; const d = ladoPeloCadastro(chaveDrone(f)) || ladoPeloModelo(f); return Boolean(d) && d !== SOLO[pilDe(f)].id; };
 const mesmoPil = (x, r) => !solo() || x.pil === undefined || x.pil === null || x.pil === r.pil;
 const antesPeloNumero = (a, b) => porNumero(a.d.arquivo, b.d.arquivo) || a.id - b.id;
 // As fotos de uma rodada, da menor para a maior. Se o contador da câmera virou no meio (9999 e depois 0001), vale a hora gravada.
@@ -1147,7 +1149,7 @@ async function lerCartao(lista, origem, destino, pilotoDaHora) {
   cartaoPreso = !cartaoLivre && semCopia > 0;
   if (antiga) lote.resumo = mesma ? 'a foto escolhida é a mesma que já está na rodada: nada mudou' : trocada ? `${destino.setor ? 'foto do setor ' + nomeSetor(destino.setor) + ' trocada' : 'foto trocada (' + destino.onde + ')'}: saiu ${antiga.d.arquivo}, entrou ${trocada.d.arquivo}` : lote.resumo;
   $('fotosSub').textContent = lote.resumo + '. Toque numa foto para ver os dados dela.';
-  salvarHist(); organizar(); desenhar(); desenharDetalhe(); desenharCadastroAchadas(); fazerMiniaturas();
+  seriePelaFoto(); salvarHist(); organizar(); desenhar(); desenharDetalhe(); desenharCadastroAchadas(); fazerMiniaturas();
   const paraContar = naFila().length > 0;
   if (!paraContar) {
     lote.fim = lote.fim || Date.now(); salvarHist(); desenharCartoes(); publicarSozinho();
@@ -1156,6 +1158,18 @@ async function lerCartao(lista, origem, destino, pilotoDaHora) {
 }
 
 const cameraDe = d => Object.keys(CAMERAS).find(k => (d.modelo || '').toUpperCase() === CAMERAS[k].modelo.toUpperCase()) || '';          // a câmera que tirou a foto
+
+// Drone do cadastro ainda sem número de série: a primeira foto da câmera dele preenche (só quando um único drone tem aquele modelo).
+function seriePelaFoto() {
+  let mudou = false;
+  for (const f of fotos) {
+    const s = chaveDrone(f); if (!temSerie(s) || deTeste(s) || cadastrada(s)) continue;
+    const lado = ladoPeloModelo(f), i = lado ? grupos().findIndex(g => g.id === lado) : -1;
+    if (i >= 0 && !cfg.aeronaves[i].serie.trim()) { cfg.aeronaves[i].serie = s; mudou = true; }
+  }
+  if (mudou) { salvarCfg(); desenharCadastro(); }
+}
+const poucosPontos = f => cameraDe(f.d) === 'mini5' && Math.max(f.d.largura || 0, f.d.altura || 0) < 6000;          // Mini 5 Pro em 12 MP
 
 async function fazerMiniaturas() {
   for (const f of fotos) {
@@ -1372,6 +1386,7 @@ function conferencia(r) {
       .sort((a, b) => Math.abs(b.para - b.de) - Math.abs(a.para - a.de));
     for (const x of saltos) foto(estadoSetor(r, x.id).fotos[0], `${nomeSetor(x.id)}: eram ${cem(x.de)} às ${hora(antes.ini)}, agora ${cem(x.para)}`);
   }
+  const doze = validas.filter(poucosPontos); if (doze.length) foto(doze[0], `${plural(doze.length, 'foto saiu', 'fotos saíram')} em 12 MP: ponha a câmera do Mini 5 Pro em 50 MP no próximo voo`);
   for (const f of validas) { const a = f.d.avisos.find(t => AVISO_CONFERIR.test(t)); if (a) foto(f, a); }
   return { grave: graves.length > 0 || trocados.length > 0, trocado: trocados.length > 0, graves, itens, pendentes: r.pendentes.length, antes };
 }
@@ -1557,7 +1572,7 @@ async function desenharDetalhe() {
   if (f.situacao === 'contada' && f.filtro && (f.semFiltro || 0) >= 30 && (f.semFiltro - f.pessoas) >= 0.25 * f.semFiltro) avisos.push(`O filtro de presença tirou ${int(f.semFiltro - f.pessoas)} de ${int(f.semFiltro)} nesta foto: é o que o motor contava em sombra, árvore, telhado ou chão. Se nesta foto havia mesmo esse tanto de gente, corrija o número à mão (ou desligue o filtro no Cadastro e conte de novo).`);
   if (f.situacao === 'contada' && f.escala && f.escala.origem === 'cadastro') avisos.push(`A foto não traz a altura de voo: a contagem usou a altura do Cadastro (${int(f.escala.h)} m). Se ela foi tirada de outra altura, acerte a altura no Cadastro e conte de novo.`);
   if (f.situacao === 'contada' && f.escala && f.escala.rapida) avisos.push('Contada no modo de contagem rápida: com menos detalhe, o motor deixa passar mais gente isolada. No teste com multidão o total saiu 13% menor. Se der tempo, use a contagem completa.');
-  if (f.situacao === 'contada' && f.escala && f.escala.cm >= 2.3) avisos.push(`Pouco detalhe para contar gente espalhada: cada ponto desta foto cobre ${dec(f.escala.cm)} cm de chão (o motor trabalha bem até 2 cm), e uma pessoa ocupa poucos pontos. Nessa escala o motor deixa passar gente isolada e pode tomar luz ou enfeite por gente. Voe entre 70 e 92 m e importe o arquivo original do cartão, não uma cópia reduzida. Confira as marcações.`);
+  if (f.situacao === 'contada' && f.escala && f.escala.cm >= 2.3) avisos.push(`Pouco detalhe para contar gente espalhada: cada ponto desta foto cobre ${dec(f.escala.cm)} cm de chão (o motor trabalha bem até 2 cm), e uma pessoa ocupa poucos pontos. Nessa escala o motor deixa passar gente isolada e pode tomar luz ou enfeite por gente. ${poucosPontos(f) ? 'Esta foto saiu em 12 MP: ponha a câmera do Mini 5 Pro em 50 MP.' : 'Voe entre 70 e 92 m e importe o arquivo original do cartão, não uma cópia reduzida.'} Confira as marcações.`);
   $('detAvisos').innerHTML = avisos.map(a => `<li>${esc(a)}</li>`).join('');
   const expo = d.exposicao_s ? (d.exposicao_s >= 1 ? d.exposicao_s + ' s' : '1/' + Math.round(1 / d.exposicao_s) + ' s') : '';
   const chave = chaveDrone(f);
@@ -2359,7 +2374,7 @@ function desenharCadastro() {
 // Modelo que as fotos daquela série mostram, quando é diferente do que está no cadastro.
 function modeloDasFotos(a) {
   const s = a.serie.trim(), f = s && fotos.find(f => chaveDrone(f) === s && cameraDe(f.d)), k = f ? cameraDe(f.d) : '';
-  return k && !new RegExp('mavic\\s*' + k.slice(-1), 'i').test(a.modelo) ? 'DJI ' + CAMERAS[k].nome : '';
+  return k && !ehModelo(k, a.modelo) ? 'DJI ' + CAMERAS[k].nome : '';
 }
 function desenharCadastroAchadas() {
   const vistas = [...new Set(fotos.map(chaveDrone).filter(k => temSerie(k) && !cadastrada(k) && !deTeste(k)))];
