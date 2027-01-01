@@ -140,7 +140,7 @@ html.geral #hist tr.atual{background:none}
 @media screen and (max-width:820px){.topo-cel{display:grid;grid-template-columns:minmax(0,max-content) max-content;gap:0 14px;margin:0 0 12px;padding:0 0 12px;border-bottom:1px solid var(--fio)}.topo-cel>div+div{border-left:3px solid var(--acento);padding-left:14px}
 .topo-cel b{display:block;font-size:clamp(34px,10.5vw,56px);font-weight:700;line-height:1.05;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}.topo-cel span{display:block;font-size:13.5px;font-weight:650;color:var(--tinta2);margin-top:2px}.topo-cel>div:last-child span{width:min-content;min-width:100%}.cheio #cfTot{display:none}}
 @media screen and (max-width:560px){.heroi .dest{flex-wrap:nowrap;gap:8px 14px}.heroi .dest .num{font-size:clamp(34px,10.5vw,46px);white-space:nowrap}.heroi .dhora{padding-left:14px}}
-.cheio .resumo{display:flex;flex-wrap:wrap;gap:6px 8px;margin-top:8px}.cheio .nt{margin:12px 0 0;font-size:12.5px;color:var(--tinta2)}
+.cheio .resumo{display:flex;flex-wrap:wrap;gap:6px 8px;margin-top:8px}.cf.fx{cursor:default}#pfTab .forte{font-weight:700}.pf th{white-space:normal;vertical-align:bottom}#pfTab td:nth-child(3){white-space:normal;min-width:150px}@media screen and (max-width:640px){.pf th:nth-child(3),#pfTab td:nth-child(3),.pf th:nth-child(2),#pfTab td:nth-child(2){display:none}.pf th,.pf td{padding:6px 5px}}#pfTab .soma td{font-weight:700;border-top:2px solid var(--fio)}.cheio .nt{margin:12px 0 0;font-size:12.5px;color:var(--tinta2)}
 </style>
 <div class="duo">
   <section class="cartao cheio" aria-labelledby="cfTit">
@@ -152,7 +152,7 @@ html.geral #hist tr.atual{background:none}
     <div class="resumo" id="cfResumo"></div>
     <div class="semm" id="cfSem" hidden></div>
     <ol id="cfLista"></ol>
-    <details id="cfMais"><summary>Ver os outros setores em ordem</summary><ol id="cfResto"></ol></details>
+    <details id="cfMais"><summary id="cfMaisTxt">Ver os outros setores em ordem</summary><ol id="cfResto"></ol></details>
     <p class="nt" id="cfNota"></p>
   </section>
   <div class="col">
@@ -166,7 +166,7 @@ html.geral #hist tr.atual{background:none}
     <dl>
       <div><dt>Por lado</dt><dd id="hLados">–</dd></div>
       <div id="hPilCx" hidden><dt>Por piloto</dt><dd id="hPil">–</dd></div>
-      <div><dt>Setores</dt><dd id="hSet">–</dd></div>
+      <div><dt id="hSetRot">Setores</dt><dd id="hSet">–</dd></div>
       <div><dt>Área medida</dt><dd id="hArea">–</dd></div>
       <div><dt>Aeronaves</dt><dd id="hAero">–</dd></div>
     </dl>
@@ -204,14 +204,22 @@ html.geral #hist tr.atual{background:none}
 .pils li{padding:8px 10px;background:var(--sup2);border-radius:8px}.pils b{font-weight:650}.pils span{color:var(--tinta2)}
 .st .obs{grid-column:2/4;display:flex;flex-wrap:wrap;gap:5px;font-size:12px;color:var(--tinta2)}.st .obs:empty{display:none}
 </style>
+<section class="cartao" id="pfCx" aria-labelledby="pfTit" hidden>
+  <h2 id="pfTit">Contagem foto por foto</h2>
+  <p class="sub">Do palco para o fim da avenida. Quem aparece em duas fotos entra uma vez só. O total da medição é a soma da coluna “Entram na soma”.</p>
+  <div class="rol pf"><table><thead><tr><th class="e">Foto</th><th>Hora</th><th class="e">Onde</th><th>Pessoas na foto</th><th>Repetidas em outra foto</th><th>Entram na soma</th><th>Por m²</th></tr></thead><tbody id="pfTab"></tbody></table></div>
+</section>
+
 <section class="cartao" aria-labelledby="sTit">
   <h2 id="sTit">Os 18 setores</h2>
+  <details id="sDet"><summary>Ver por setor</summary>
   <ul class="pils" id="sPil" hidden></ul>
   <p class="sub"><span id="sComo"></span> Em cada setor: pessoas estimadas e porcentagem da lotação (4 pessoas por m², pela planta); o traço marca 75%. Os setores vão do palco para a Al. Joaquim Eugênio de Lima.</p>
   <div class="lados">
     <div class="l-masp"><div class="lcab" id="lMasp"></div><ol id="sMasp"></ol></div>
     <div class="l-santos"><div class="lcab" id="lSantos"></div><ol id="sSantos"></ol></div>
   </div>
+  </details>
 </section>
 
 <style>
@@ -566,7 +574,7 @@ function desenhar() {
   $("imprimir").hidden = noClaude;
   if (noClaude) $("prox").textContent += (($("prox").textContent ? " · " : "") + "Para imprimir ou baixar o PDF, abra o painel pelo link direto.");
   if (r.pdf && !noClaude) $("baixarPdf").setAttribute("download", emp + "-rodada-" + String(r.n).padStart(2, "0") + "-" + HM(r.hora) + ".pdf");
-  cheios(r); heroi(r); alertas(r); setoresPorLado(r); mapa(r); curva(); historico(); tabelaQuadrantes(r); fotos(r); operacao(r);
+  cheios(r); tabelaPorFoto(r); heroi(r); alertas(r); setoresPorLado(r); mapa(r); curva(); historico(); tabelaQuadrantes(r); fotos(r); operacao(r);
   $("nSelo").textContent = r.selo;
   if (geral) {                                          // relatório geral: todas as rodadas num documento só
     const g = Dd.relatorio_geral_pdf;
@@ -630,6 +638,33 @@ function relogioDaMedicao() {                          // há quanto tempo é a 
   $("cfVelha").hidden = !(vale && m > limite);
   $("cfVelha").textContent = "Esta medição tem mais de " + limite + " minutos. A avenida pode ter mudado: confira no local antes de decidir.";
 }
+// Rodada contada foto por foto: o quadro principal mostra as fotos, da mais cheia para a mais vazia.
+const porFoto = r => r.conta === "foto";
+const fotosDaConta = r => (r.fotos || []).filter(f => f.na_foto !== undefined && f.situacao === "usada").sort((a, b) => a.m - b.m);
+const numFoto = f => (/_(\d{4})_D/i.exec(f.arq) || [0, f.arq])[1];
+const densFoto = f => (f.area >= 25 ? f.cabecas / f.area : 0);
+const ruasFoto = f => "entre a " + String(f.onde || "").split(" – ").join(" e a ") + ", a " + N(Math.max(0, f.m)) + " m do palco";
+function cheiosPorFoto(r) {
+  const L = [...fotosDaConta(r)].sort((a, b) => densFoto(b) - densFoto(a) || b.cabecas - a.cabecas), res = $("cfResumo"); res.textContent = "";
+  const q = r.total.criticos || 0, c = H("span", "selo " + (q ? "crit" : "neutro"), null, res); if (q) c.innerHTML = ICO.crit;
+  c.appendChild(document.createTextNode(q ? N(q) + (q === 1 ? " pedaço" : " pedaços") + " de 10 m × 10 m com 4 ou mais pessoas por m²" : "Nenhum pedaço de 10 m × 10 m com 4 ou mais pessoas por m²"));
+  $("cfLista").textContent = ""; $("cfResto").textContent = "";
+  L.forEach((f, k) => {
+    const d = densFoto(f), bt = H("div", "cf fx " + (d >= 4 ? "crit" : d >= 3 ? "aten" : ""), null, H("li", null, null, $(k < TOPO ? "cfLista" : "cfResto")));
+    H("span", "pos", k + 1, bt); H("span", "nome", N(f.cabecas) + " pessoas", bt); H("span", "pc", D1(d) + "/m²", bt); H("span", "ruas", ruasFoto(f), bt);
+    const tr = H("span", "tr", null, bt); H("span", null, null, tr).style.width = Math.min(100, d / 4 * 100) + "%"; H("i", null, null, tr);
+    const a = H("span", "inf", null, bt); H("span", null, "foto " + numFoto(f) + " · " + String(f.hora).slice(0, 5).replace(":", "h") + (f.repetidas ? " · " + N(f.repetidas) + " repetidas em outra foto, já fora da conta" : ""), a);
+  });
+  $("cfMais").hidden = L.length <= TOPO; $("cfMaisTxt").textContent = "Ver as outras fotos"; $("cfSem").hidden = r.total.cobertura >= 0.97;
+  if (r.total.cobertura < 0.97) $("cfSem").textContent = PS(1 - r.total.cobertura) + " da avenida não apareceu em nenhuma foto. Quem estava ali não está na soma. Isso não quer dizer que está vazio.";
+  $("cfNota").textContent = "Cada foto é contada sozinha, e quem aparece em duas fotos entra uma vez só. A barra cheia é a lotação da planta: 4 pessoas por m²; o traço marca 3 por m². O número por m² é a média do chão da foto: dentro dela pode haver pontos bem mais cheios, que o mapa de calor mostra.";
+}
+function tabelaPorFoto(r) {
+  const L = porFoto(r) ? fotosDaConta(r) : [], cx = $("pfCx"); cx.hidden = !L.length; if (!L.length) return;
+  const tb = $("pfTab"), S = k => L.reduce((a, f) => a + f[k], 0); tb.textContent = "";
+  for (const f of L) { const tr = H("tr", null, null, tb); H("td", "e", numFoto(f), tr); H("td", null, String(f.hora).slice(0, 5).replace(":", "h"), tr); H("td", "e", ruasFoto(f), tr); H("td", null, N(f.na_foto), tr); H("td", null, f.repetidas ? "− " + N(f.repetidas) : "0", tr); H("td", "forte", N(f.cabecas), tr); H("td", null, f.area >= 25 ? D1(densFoto(f)) : "–", tr); }
+  const tr = H("tr", "soma", null, tb); H("td", "e", "Total", tr); H("td", null, "", tr); H("td", "e", L.length + " fotos", tr); H("td", null, N(S("na_foto")), tr); H("td", null, "− " + N(S("repetidas")), tr); H("td", "forte", N(S("cabecas")), tr); H("td", null, "", tr);
+}
 function cheios(r) {
   const ult = sel === Dd.rodadas.length - 1, ant = anteriorDe(sel), t = r.total;
   naTela = r; naTelaUlt = ult;
@@ -640,6 +675,8 @@ function cheios(r) {
   H("span", null, C100(t.central) + " " + ondeTot + ".", sub).id = "cfTot";
   $("tcNum").textContent = C100(t.central); $("tcNumTxt").textContent = ondeTot + (Dd.simulado ? " (simulado)" : Dd.teste ? " (teste)" : ""); $("tcHora").textContent = HM(r.hora); $("tcHoraTxt").textContent = "horário da medição · " + r.hora.slice(8, 10) + "/" + r.hora.slice(5, 7);
   const hh = +r.hora.slice(11, 13); $("cfNoite").hidden = hh >= 6 && hh < 19;
+  if (porFoto(r)) { cheiosPorFoto(r); relogioDaMedicao(); return; }
+  $("cfMaisTxt").textContent = "Ver os outros setores em ordem";
   const todos = r.setores.map((v, i) => ({ id: i + 1, v, s: setor[i + 1], cob: v[5], oc: v[4] }));
   const lista = todos.filter(x => x.cob >= MEDIDO_MIN).sort((a, b) => b.oc - a.oc || b.v[9] - a.v[9]), sem = todos.filter(x => x.cob < MEDIDO_MIN);
   for (const x of lista) x.outra = outraMedicao(x.id, r, x.v[8]);
@@ -744,13 +781,14 @@ function linhaCheio(ol, x, pos, r, ant, m) {
   if (Math.min(dif, 1440 - dif) > 5) H("b", null, "medido às " + HMS(m.hora), b);
   H("span", null, "margem da estimativa: de " + P(v[1] / lot) + " a " + P(v[2] / lot), b);
 }
+let jaPorFoto = null;
 function destacar(id) {                                // mostra no mapa de calor onde fica o setor
   destaque = destaque === id ? null : id;
   for (const e of document.querySelectorAll(".cf")) e.setAttribute("aria-pressed", +e.dataset.setor === destaque);
   mapa(naTela);
   if (destaque) document.querySelector(".cartao.mapa").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth", block: "start" });
 }
-for (const id of ["cfLista", "cfResto"]) $(id).addEventListener("click", e => { const b = e.target.closest(".cf"); if (b) destacar(+b.dataset.setor); });
+for (const id of ["cfLista", "cfResto"]) $(id).addEventListener("click", e => { const b = e.target.closest(".cf"); if (b && b.dataset.setor) destacar(+b.dataset.setor); });
 $("mDestX").onclick = () => { if (destaque) destacar(destaque); };
 
 function heroi(r) {
@@ -779,6 +817,8 @@ function heroi(r) {
   const pend = res.flatMap(([, x]) => x.pendentes), medidos = res.reduce((n, [, x]) => n + x.medidos, 0);
   const quase = r.setores.map((v, i) => (v[5] >= 0.9 && v[5] < 0.995 ? i + 1 : 0)).filter(Boolean);          // medido, mas não por inteiro
   $("hSet").textContent = medidos + " de " + N_SETORES + " medidos" + (pend.length ? " · medição incompleta, falta medir por inteiro: " + pend.join(", ") + (quase.length ? "; falta um pedaço pequeno em " + listaSetores(quase) : "") : quase.length ? " · falta um pedaço pequeno em " + listaSetores(quase) : " · avenida toda medida");
+  $("hSetRot").textContent = porFoto(r) ? "Fotos" : "Setores";
+  if (porFoto(r)) { const F = fotosDaConta(r), S = k => F.reduce((a, f) => a + f[k], 0); $("hSet").textContent = F.length + " fotos somadas: " + N(S("na_foto")) + " pessoas nas fotos, menos " + N(S("repetidas")) + " repetidas, dá " + N(S("cabecas")); }
   let a = D1(t.cobertura * 100) + "% da área";
   if (t.sem_medicao) a += ". " + t.sem_medicao + (t.sem_medicao === 1 ? " pedaço" : " pedaços") + " de 10 m × 10 m sem medição: " + r.motivos.join("; ") + ".";
   $("hArea").textContent = a;
@@ -805,6 +845,7 @@ function alertas(r) {
 }
 
 function setoresPorLado(r) {
+  if (jaPorFoto !== porFoto(r)) { jaPorFoto = porFoto(r); $("sDet").open = !jaPorFoto; }          // foto por foto: os setores ficam recolhidos
   const T2 = trechosDe(r), ulP = $("sPil"); ulP.textContent = ""; ulP.hidden = !T2;
   $("sTit").textContent = T2 ? "Os 18 setores, dos dois lados da avenida" : "Os 18 setores, por piloto";
   $("sComo").textContent = r.divisao === "solo" ? "Medição de um piloto só, na avenida inteira. Cada pedaço da avenida entra na conta uma vez só." : T2 ? "Cada drone cobre os dois lados da avenida no trecho dele, e cada pedaço da avenida entra na conta uma vez só." : "Cada lado da avenida é medido por um piloto, com o seu drone. O total da rodada é a soma dos dois lados, e cada pedaço da avenida entra na conta uma vez só.";

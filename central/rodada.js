@@ -7,6 +7,8 @@
 // - Quadrante sem imagem válida fica "sem medição". Nunca vira zero.
 // - Quadrante com 4 ou mais pessoas/m² gera alerta crítico.
 
+import { abrirCelulas } from './planta.js';
+
 export const CONFIG = {
   faixa: 0.5,            // +- pessoas/m² para mínimo e máximo (TR)
   critico: 4.0,          // densidade do quadrante que gera alerta crítico (TR)
@@ -48,8 +50,9 @@ export function resumir(medidas, setores, cfg = CONFIG) {
     const r = por[m.setor];
     r.area_total += m.area;
     if (!m.medido) continue;
-    r.central += m.central; r.minimo += m.minimo; r.maximo += m.maximo; r.cabecas += m.cabecas; r.area_medida += m.area;
-    if (m.area < cfg.area_min_alerta) continue;          // tira de borda: poucos m², densidade instável
+    const vista = m.areaVista ?? m.area;                 // na conta foto por foto, só o chão que apareceu em alguma foto
+    r.central += m.central; r.minimo += m.minimo; r.maximo += m.maximo; r.cabecas += m.cabecas; r.area_medida += vista;
+    if (vista < cfg.area_min_alerta) continue;          // tira de borda: poucos m², densidade instável
     if (m.densidade > r.dens_max) { r.dens_max = m.densidade; r.pior = m.quadrante; }
     if (m.densidade >= cfg.critico) r.criticos++;
     else if (m.densidade >= cfg.atencao) r.atencao++;
@@ -90,6 +93,7 @@ export function resumir(medidas, setores, cfg = CONFIG) {
 // a foto do mesmo piloto que vê mais da parte (pelo menos metade). A foto do outro piloto só entra onde as do piloto do lado
 // não conseguem medir. No empate, vale a que passou mais perto.
 export function calcular(planta, fotos, cfg = CONFIG, inteiras = [], opcoes = {}) {
+  if (opcoes.porFoto && opcoes.folga !== undefined && fotos.length && !inteiras.length && fotos.every(f => f.proj.g)) return calcularPorFoto(planta, fotos, cfg, opcoes);
   const n = planta.partes.length, ladoDoSetor = {};
   for (const s of planta.setores) ladoDoSetor[s.id] = opcoes.grupoDoSetor ? opcoes.grupoDoSetor[s.id] : s.lado;
   const porInteira = new Map();
@@ -148,6 +152,66 @@ export function calcular(planta, fotos, cfg = CONFIG, inteiras = [], opcoes = {}
   const setores = {}, doOutroPiloto = {};
   for (const s of planta.setores) { setores[s.id] = { lotacao: s.lotacao }; const o = outro[s.id]; doOutroPiloto[s.id] = o && o.medida ? o.deFora / o.medida : 0; }
   return { medidas, resumo: resumir(medidas, setores, cfg), porFoto, dono, inteiras: porInteira, comFoto, doOutroPiloto, manuais };
+}
+
+// Foto por foto (pedido do operador em 31/12, 22h18): conta as pessoas de cada foto, tira as que já aparecem em outra foto e soma as fotos.
+// A avenida é dividida em quadradinhos de 2 m. Cada um vale na foto que o mostra inteiro e mais perto do centro dela; nas outras fotos em que ele
+// também aparece, as mesmas pessoas entram como repetidas. Nada é estimado para chão que não apareceu em foto nenhuma.
+// Os quadrantes e os setores saem da mesma soma: total = soma das fotos = soma dos setores.
+function calcularPorFoto(planta, fotos, cfg, opcoes) {
+  const tol = opcoes.folga, C = planta.celulas(tol), nC = C.nc * C.nl, n = planta.partes.length, ladoDoSetor = {};
+  for (const s of planta.setores) ladoDoSetor[s.id] = opcoes.grupoDoSetor ? opcoes.grupoDoSetor[s.id] : s.lado;
+  const manuais = new Map(), F = fotos.map(f => {
+    const q = [], gente = [], vista = []; abrirCelulas(planta, f.proj.g, tol, (c, p, v) => { if (C.parte[c]) { q.push(c); gente.push(p); vista.push(v); } });
+    if (temManual(f) && regiaoManual(f) !== undefined) {          // número digitado: repartido como o motor repartiu; se ele viu pouca gente, por igual pela área
+      const R = q.map((c, k) => k).filter(k => corrige(f, planta.partes[C.parte[q[k]] - 1].setor) && vista[k] > 0);
+      let auto = 0, area = 0; for (const k of R) { auto += gente[k]; area += C.area[q[k]] * vista[k]; }
+      const peloMotor = auto >= 3 && auto >= 0.25 * f.manual;
+      for (const k of R) gente[k] = f.manual * (peloMotor ? gente[k] / auto : area ? C.area[q[k]] * vista[k] / area : 0);
+      manuais.set(f.id, { setor: regiaoManual(f), valor: f.manual, auto, partes: 0, area, usado: 0, reparticao: peloMotor ? 'motor' : 'area', aplicada: false });
+    }
+    return { f, q, gente, vista };
+  });
+  const dono = new Int16Array(nC).fill(-1), nota = new Float64Array(nC).fill(-Infinity), viu = new Float32Array(nC);
+  F.forEach((x, j) => x.q.forEach((c, k) => {
+    const v = x.vista[k]; if (!v) return;
+    const s = (c % C.nc + 0.5) * 2, t = (Math.floor(c / C.nc) + 0.5) * 2 - planta.tMax, setor = planta.partes[C.parte[c] - 1].setor;
+    const pontos = (corrige(x.f, setor) ? 4e6 : 0) + (v >= 0.99 ? 2e6 : v * 1e5) + (x.f.lado && x.f.lado === ladoDoSetor[setor] ? 1e6 : 0) - Math.hypot(s - x.f.s, t - x.f.t);
+    if (pontos > nota[c]) { nota[c] = pontos; dono[c] = j; viu[c] = v; }
+  }));
+  const cab = new Float64Array(n), area = new Float64Array(n), deFora = new Float64Array(n), quem = planta.partes.map(() => new Map());
+  const porFoto = new Map();
+  F.forEach((x, j) => {
+    const u = { cabecas: 0, partes: 0, setores: new Set(), vistas: 0, repetidas: 0, area: 0, s: x.f.s }, minhas = new Set(), m = manuais.get(x.f.id);
+    x.q.forEach((c, k) => {
+      u.vistas += x.gente[k];
+      if (dono[c] !== j) return;
+      const i = C.parte[c] - 1, a = C.area[c] * viu[c];
+      u.cabecas += x.gente[k]; u.area += a; cab[i] += x.gente[k]; area[i] += a; minhas.add(i); quem[i].set(j, (quem[i].get(j) || 0) + a + 1e-6);
+      if (x.f.lado && x.f.lado !== ladoDoSetor[planta.partes[i].setor]) deFora[i] += a;
+      if (m && corrige(x.f, planta.partes[i].setor)) m.usado += x.gente[k];
+    });
+    u.repetidas = Math.max(0, u.vistas - u.cabecas); u.partes = minhas.size;
+    for (const i of minhas) u.setores.add(planta.partes[i].setor);
+    if (m) { m.partes = minhas.size; m.aplicada = minhas.size > 0; }
+    porFoto.set(x.f.id, u);
+  });
+  // números inteiros de cada foto, para a soma da tabela dar exatamente o total
+  const us = [...porFoto.values()], total = Math.round(us.reduce((a, u) => a + u.cabecas, 0)); let falta = total - us.reduce((a, u) => a + (u.entram = Math.floor(u.cabecas)), 0);
+  for (const u of [...us].sort((a, b) => (b.cabecas % 1) - (a.cabecas % 1))) { if (falta <= 0) break; u.entram++; falta--; }
+  for (const u of us) { u.naFoto = Math.max(u.entram, Math.round(u.vistas)); u.outras = u.naFoto - u.entram; }
+  const donoParte = quem.map(m => { let b = -1, v = 0; for (const [j, a] of m) if (a > v) { v = a; b = j; } return b < 0 ? null : F[b].f; });
+  const outro = {}, medidas = planta.partes.map((p, i) => {
+    const a = Math.min(p.area, area[i] * p.area / Math.max(planta.areaGrade[i], 1e-9)), m = { quadrante: p.quadrante, setor: p.setor, area: p.area, cabecas: null, visivel: a / p.area, medido: false, densidade: 0, central: 0, minimo: 0, maximo: 0, motivo: '' };
+    if (!donoParte[i] || (a < 0.02 * p.area && !(cab[i] > 0))) { m.motivo = 'não apareceu em nenhuma foto'; return m; }
+    m.medido = true; m.cabecas = m.central = cab[i]; m.areaVista = a; m.densidade = a >= 4 ? cab[i] / a : Math.min(cfg.critico - 0.1, cab[i] / Math.max(a, 1));
+    if (cab[i] > 0) { m.minimo = Math.max(0, cab[i] - cfg.faixa * a); m.maximo = cab[i] + cfg.faixa * a; }
+    const o = outro[p.setor] || (outro[p.setor] = { deFora: 0, medida: 0 }); o.medida += area[i]; o.deFora += deFora[i];
+    return m;
+  });
+  const setores = {}, doOutroPiloto = {};
+  for (const s of planta.setores) { setores[s.id] = { lotacao: s.lotacao }; const o = outro[s.id]; doOutroPiloto[s.id] = o && o.medida ? o.deFora / o.medida : 0; }
+  return { medidas, resumo: resumir(medidas, setores, cfg), porFoto, dono: donoParte, inteiras: new Map(), comFoto: new Set(), doOutroPiloto, manuais, juntada: true };
 }
 
 const temManual = f => typeof f.manual === 'number' && f.manual >= 0;
@@ -227,6 +291,7 @@ export async function paraPainel(n, quandoMs, calc, anterior, extra) {
     total: { central: Math.round(t.central), min: Math.round(t.minimo), max: Math.round(t.maximo), cabecas: Math.round(t.cabecas), cobertura: r1(t.cobertura, 4),
       area_medida: Math.round(t.area_medida), sem_medicao: t.sem_medicao, criticos: t.criticos, atencao: t.atencao },
     setores: ids.map(s => { const v = calc.resumo.setores[s]; return [Math.round(v.central), Math.round(v.minimo), Math.round(v.maximo), r1(v.densidade, 2), r1(v.ocupacao, 4), r1(v.cobertura, 3), v.criticos, v.atencao, v.nivel, r1(v.dens_max, 1), v.pior]; }),
+    ...(calc.juntada ? { conta: 'foto' } : {}),          // o total é a soma das fotos, sem as pessoas repetidas
     // densidade de cada parte x10 (34 = 3,4 pessoas/m²); -1 = sem medição
     dens: calc.medidas.map(m => m.medido ? Math.round(m.densidade * 10) : -1),
     motivos: [...new Set(calc.medidas.filter(m => !m.medido && m.motivo).map(m => m.motivo))].sort(),

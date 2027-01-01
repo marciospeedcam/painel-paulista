@@ -9,7 +9,7 @@ import { interpretar, entender, fraseDaAcao, perguntaFalta } from './observacao.
 import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.17.2';
+const VERSAO = '0.18.0';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -27,6 +27,7 @@ const CELULAR = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const int = n => Math.round(n).toLocaleString('pt-BR');
+const num = (n, casas) => n.toLocaleString('pt-BR', { minimumFractionDigits: casas, maximumFractionDigits: casas });
 const cem = n => int(n);   // número cheio, sem arredondar, igual ao link de resultados (pedido do operador em 31/12)
 const pct = x => (x >= 1.0005 ? String(Math.floor(100 * x + 1e-9)) : x >= 0.9995 ? '100' : (100 * x).toFixed(x < 0.995 ? 1 : 0).replace('.', ',')) + '%';
 const dec = (x, casas = 1) => x.toFixed(casas).replace('.', ',');
@@ -462,7 +463,7 @@ const assinatura = () => { const e = cfg.encaixe; return ['p3', planta ? planta.
 // Foto de noite: ISO alto ou pouca luz (luz da cena pela abertura, tempo e ISO). Nelas o motor 6 mede também a lotação pela aparência da multidão (Jacobs).
 // Conferido em 31/12, 19h31: num pedaço escuro e tremido o motor 5 viu 51 de umas 90 pessoas; o 6, 89.
 const fotoNoturna = f => { const d = f.d || {}; return (d.iso || 0) >= 800 || Boolean(d.iso && d.exposicao_s && Math.log2((d.abertura || 2) ** 2 / d.exposicao_s) - Math.log2(d.iso / 100) <= 5); };
-const motorEmDia = f => f.motorV === MOTOR_V;
+const motorEmDia = f => f.motorV === MOTOR_V || MOTOR_V === 7 && f.motorV === 6 && !fotoNoturna(f);          // o motor 7 só muda foto de noite
 function vePublico(p) { const v = partesVistas(planta, p); let area = 0; for (let k = 0; k < v.idx.length; k++) area += planta.partes[v.idx[k]].area * Math.min(1, v.vis[k]); return area >= 120; }
 function situar(f) {                           // posição da foto na planta, pelos dados gravados nela
   f.pose = null; f.semLugar = '';
@@ -556,11 +557,13 @@ async function encaixar(f, red) {              // leva a contagem da foto para o
   }
   f.proj = projetar(planta, p, red, cfg.encaixe.folga); f.assin = assinatura(); f.semMapa = false;
 }
+const semCelulas = f => Boolean(f.proj) && !f.proj.g && f.assin === assinatura();          // medida antes da 0.18.0: o mapa dela ainda serve, falta só repartir em quadradinhos
 async function refazerEncaixe() {              // a planta chegou, ou um ajuste mudou: refaz a posição de todas as fotos (sem contar de novo)
   if (!planta) return;
   for (const f of fotos) {
     situar(f);
     if (!f.pose) f.proj = null;
+    else if (f.situacao === 'contada' && semCelulas(f)) { const antes = f.proj, sm = f.semMapa; await encaixar(f); if (!f.proj) { f.proj = antes; f.semMapa = sm; } }          // sem o mapa no banco, fica como estava
     else if (f.situacao === 'contada' && (!f.proj || f.assin !== assinatura())) await encaixar(f);
   }
   salvarHist(); organizar(); desenhar(); desenharDetalhe(); desenharRota();
@@ -847,9 +850,9 @@ function porLadoNaRodada(r, validas) {
 // Público pela planta (método de Jacobs): cada pedaço de quadrante usa uma foto só. Foto sem GPS na avenida vale pelo setor inteiro.
 function calcularRodada(r) {
   const inteiras = [...r.vaga].filter(([, f]) => f.situacao === 'contada' && !f.pose).map(([id, f]) => ({ id: f.id, setor: id, pessoas: oficial(f) }));
-  const naPlanta = r.contadas.filter(f => f.pose && f.proj && f.lado), trecho = porTrecho(), OP = trecho ? { grupoDoSetor: mapaDosGrupos(r) } : { soComFoto: true };
+  const naPlanta = r.contadas.filter(f => f.pose && f.proj && f.lado), trecho = porTrecho(), OP = trecho ? { grupoDoSetor: mapaDosGrupos(r) } : { soComFoto: true }, OPF = trecho ? { ...OP, porFoto: true, folga: cfg.encaixe.folga } : OP;
   const paraConta = (f, proj, manual) => ({ id: f.id, s: f.pose.s, t: f.pose.t, lado: f.lado, setor: trecho ? null : f.setor, proj, ...(manual && manualVale(f) ? { manual: f.manual.valor, ...(trecho ? { manualSetor: f.manual.setor || null } : {}) } : {}) });
-  const conta = manual => calcular(planta, naPlanta.map(f => paraConta(f, f.proj, manual)), CONFIG, inteiras, OP);
+  const conta = manual => calcular(planta, naPlanta.map(f => paraConta(f, f.proj, manual)), CONFIG, inteiras, OPF);
   r.calc = planta && r.ini !== null && (naPlanta.length || inteiras.length) ? conta(true) : null;
   // setores com a contagem corrigida à mão
   r.corrigidas = trecho ? r.contadas.filter(manualVale).map(f => ({ setor: f.pose ? f.manual.setor || null : f.setor, foto: f })) : [...r.vaga].filter(([, f]) => manualVale(f)).map(([id, f]) => ({ setor: id, foto: f }));
@@ -1536,6 +1539,24 @@ function celulaSetor(r, ri, id, f) {
   return `<button type="button" class="st ${parcial && v.cobertura < 0.9 ? 'parcial' : 'ok'}${man ? ' man' : ''}" data-abrir="${f.id}" data-setor-foto="${f.id}" aria-label="${nome}${man ? ': contagem corrigida manualmente' : ''}"><small>${nome}</small><b>${v ? (man ? int(v.central) : cem(v.central)) : int(oficial(f))}</b><span>${notas}</span></button>`;
 }
 
+// Foto por foto: as pessoas de cada foto, as que já estão na conta por outra foto e as que entram na soma. Do palco para o fim.
+const setoresAbertos = new Set();
+function ruasDaFoto(f) {
+  const st = f.pose && planta ? setorDoLado(planta, 'MASP', f.pose.s) : null; if (!st) return '';
+  return (st.trecho || '').split(' – ').map(x => x.trim()).join(' e ') + ` · a ${int(Math.max(0, f.pose.s))} m do palco`;
+}
+function linhasPorFoto(r) {
+  if (!r.calc || !r.calc.juntada) return [];
+  return r.contadas.filter(f => r.calc.porFoto.has(f.id)).map(f => ({ f, u: r.calc.porFoto.get(f.id) })).sort((a, b) => a.u.s - b.u.s);
+}
+const densFoto = u => (u.area >= 25 ? num(u.cabecas / u.area, 1) : '—');
+const numCurto = f => { const m = /_(\d{4})_D/i.exec(f.d.arquivo); return m ? m[1] : f.d.arquivo; };
+function tabelaPorFoto(r) {
+  const L = linhasPorFoto(r); if (!L.length) return '';
+  const S = k => L.reduce((a, x) => a + x.u[k], 0);
+  return `<div class="pf"><table><thead><tr><th>Foto</th><th class="lg">Onde</th><th class="n">Pessoas na foto</th><th class="n">Repetidas em outra foto</th><th class="n">Entram na soma</th><th class="n">Por m²</th></tr></thead><tbody>${L.map(({ f, u }) => `<tr data-abrir="${f.id}"><td><button type="button" class="nf" data-abrir="${f.id}" aria-label="Abrir a foto ${esc(numCurto(f))}">${esc(numCurto(f))}</button><small>${horaFoto(f) !== null ? hora(horaFoto(f)) : ''}${manualVale(f) ? ' · manual' : ''}</small></td><td class="lg">${esc(ruasDaFoto(f))}</td><td class="n">${int(u.naFoto)}</td><td class="n">${u.outras ? '− ' + int(u.outras) : '0'}</td><td class="n"><b>${int(u.entram)}</b></td><td class="n">${densFoto(u)}</td></tr>`).join('')}</tbody><tfoot><tr><td>Total</td><td class="lg">${plural(L.length, 'foto', 'fotos')}</td><td class="n">${int(S('naFoto'))}</td><td class="n">− ${int(S('outras'))}</td><td class="n"><b>${int(S('entram'))}</b></td><td></td></tr></tfoot></table></div>`;
+}
+
 // Por trecho: o setor é medido por todas as fotos que o alcançam. Tocar nele abre a foto que mede a maior parte.
 const falhou = e => e.fotos.some(x => x.situacao === 'erro' || x.situacao === 'sem-arquivo');          // tem foto, mas ela não foi contada: importar de novo, não voar de novo
 function celulaDoTrecho(r, ri, id, nome) {
@@ -1565,8 +1586,8 @@ function desenhar() {
     + ` O público sai pela planta do evento, sem contar ninguém duas vezes, e o total é a soma dos dois pilotos. Setor verde: medido. Setor tracejado: pendente; toque nele para escolher a foto à mão.`;
   if (solo()) {
     const quem = cfg.piloto_atual === null ? '' : piloto(SOLO[cfg.piloto_atual].id);
-    $('tRota').textContent = quem ? `Pessoas por setor · ${quem}` : 'Pessoas por setor'; $('pontosTxt').textContent = '';
-    $('tRotaSub').textContent = 'Os 18 setores, pelo lugar em que cada foto foi tirada. Verde: medido. Amarelo: medido só em parte. Tracejado: sem foto. Toque num setor para ver a foto.';
+    $('tRota').textContent = quem ? `Pessoas por foto · ${quem}` : 'Pessoas por foto'; $('pontosTxt').textContent = '';
+    $('tRotaSub').textContent = 'Cada foto é contada sozinha. Quem aparece em duas fotos entra uma vez só, e o total é a soma das fotos. Toque numa linha para abrir a foto.';
   } else $('tRota').textContent = 'Rodadas: os 18 setores e os dois pilotos';
   $('resetCx').hidden = !podeZerar(); document.querySelector('.importar').classList.toggle('tem', fotos.length > 0);
   const caixa = $('rodadas');
@@ -1591,7 +1612,7 @@ function desenhar() {
       (reaberta === r.ini ? '<div class="aviso bom" role="status">Rodada reaberta para edição. Toque num setor para trocar a foto ou corrigir a contagem dele; as outras fotos ficam como estão. Depois, gere o relatório de novo: ele sai como versão revisada.</div>' : '');
     const blocos = r.lados.map(L => {
       const fora = L.chaves.filter(k => temSerie(k) && !cadastrada(k) && !deTeste(k));
-      if (solo()) return (fora.length ? `<div class="pend">${fora.map(k => `Drone de série <b>${esc(k)}</b> fora do cadastro. ` + perguntaSerie(k)).join('<br>')}</div>` : '') + `<div class="quadro">${gradeSetores(r, ri, L)}</div>`;
+      if (solo()) return (fora.length ? `<div class="pend">${fora.map(k => `Drone de série <b>${esc(k)}</b> fora do cadastro. ` + perguntaSerie(k)).join('<br>')}</div>` : '') + (r.calc && r.calc.juntada ? tabelaPorFoto(r) + `<details class="porsetor" data-setores="${r.chave}"${setoresAbertos.has(String(r.chave)) ? ' open' : ''}><summary>Ver por setor</summary><div class="quadro">${gradeSetores(r, ri, L)}</div></details>` : `<div class="quadro">${gradeSetores(r, ri, L)}</div>`);
       return `<div class="lado ${L.classe}">
         <div class="lado-cab"><span class="lado-nome"><b>${esc(piloto(L.id))}</b> · ${esc(L.drones.join(', ') || L.drone)} · ${nomeGrupo(L)}</span>
           <span class="selo ${L.medidos === L.setores.length ? 's-ok' : 's-falta'}">${L.medidos} de ${L.setores.length} setores</span>
@@ -1601,7 +1622,10 @@ function desenhar() {
         ${gradeSetores(r, ri, L)}</div>`;
     }).join('');
     const avisos = [];
-    if (solo() && r.pendentes.length) {
+    if (solo() && r.calc && r.calc.juntada && !r.aContar) {
+      const t = r.calc.resumo.total, sem = t.area_total - t.area_medida;
+      if (t.cobertura < 0.97) avisos.push(`<div class="pend"><b>${pct(1 - t.cobertura)} da avenida não apareceu em nenhuma foto</b> (uns ${int(Math.round(sem / 100) * 100)} m²). Quem estava ali não está na soma.</div>`);
+    } else if (solo() && r.pendentes.length) {
       const pend = r.pendentes.filter(id => !estadoSetor(r, id).parcial), ruins = pend.filter(id => falhou(estadoSetor(r, id))), sem = pend.filter(id => !ruins.includes(id)), emParte = r.pendentes.filter(id => !pend.includes(id));
       avisos.push(`<div class="pend">${[ruins.length ? `<b>${plural(ruins.length, 'setor com foto que não contou', 'setores com foto que não contou')}:</b> ${esc(ruins.map(nomeSetor).join(', '))}. Importe o cartão de novo.` : '', sem.length ? `<b>${plural(sem.length, 'setor sem foto', 'setores sem foto')}:</b> ${esc(sem.map(nomeSetor).join(', '))}.` : '', emParte.length ? `<b>${plural(emParte.length, 'setor medido em parte', 'setores medidos em parte')}:</b> o número é só do pedaço que apareceu nas fotos.` : ''].filter(Boolean).join(' ')}</div>`);
     } else if (r.pendentes.length) avisos.push(`<div class="pend"><b>${plural(r.pendentes.length, 'setor pendente', 'setores pendentes')}.</b> ${esc(textoPendentes(r))}. ${tr && textoPontos(r) ? `Falta foto nos pontos da rota: ${esc(textoPontos(r))}. ` : ''}Toque no setor para escolher a foto.</div>`);
@@ -1641,7 +1665,7 @@ function desenhar() {
   const antigas = MOTOR_V ? fotos.filter(f => f.situacao === 'contada' && !f.descartada && desatualizada(f)) : [], abertas = antigas.filter(f => f.arq);
   $('avisoMotorAntigo').hidden = !antigas.length;
   const refazendoAgora = fotos.filter(f => f.recontando && f.pedidoRec && f.pedidoRec.refeita).length;
-  $('motorAntigoTxt').textContent = refazendoAgora ? `Refazendo todas as rodadas com a contagem corrigida, das mais novas para as mais antigas: faltam ${plural(refazendoAgora, 'foto', 'fotos')}. Cada rodada já publicada vai sozinha para o link quando fica pronta. Deixe esta página aberta. Pode importar voo novo: ele passa na frente.` : `${plural(antigas.length, 'foto foi contada', 'fotos foram contadas')} ${antigas.every(motorEmDia) ? 'com o filtro de presença ' + (cfg.filtro ? 'desligado' : 'ligado') + ', diferente do que está no Cadastro' : 'com o motor antigo'}.` + (abertas.length < antigas.length ? ` ${abertas.length ? 'Só ' + abertas.length + ' estão' : 'Nenhuma está'} com o arquivo aberto: importe as fotos de novo para poder contar.` : '');
+  $('motorAntigoTxt').textContent = refazendoAgora ? `Refazendo as rodadas com a contagem corrigida, das mais novas para as mais antigas: faltam ${plural(refazendoAgora, 'foto', 'fotos')}. Deixe esta página aberta. Pode importar voo novo: ele passa na frente.` : `${plural(antigas.length, 'foto foi contada', 'fotos foram contadas')} ${antigas.every(motorEmDia) ? 'com o filtro de presença ' + (cfg.filtro ? 'desligado' : 'ligado') + ', diferente do que está no Cadastro' : 'com o motor antigo'}.` + (abertas.length < antigas.length ? ` ${abertas.length ? 'Só ' + abertas.length + ' estão' : 'Nenhuma está'} com o arquivo aberto: importe as fotos de novo para poder contar.` : '');
   $('btRecontarAntigas').hidden = !abertas.length || refazendoAgora > 0; $('btRecontarAntigas').disabled = ocupado;
   desenharCartoes();
 }
@@ -1737,7 +1761,7 @@ async function desenharDetalhe() {
         naPlanta && reg.tipo === 'setor' ? linha('Em toda a área de público da foto', `${pessoasTxt(somaProj(f))}, em ${plural(f.proj.idx.length, 'pedaço de quadrante', 'pedaços de quadrante')}`) : '',
         naPlanta ? linha(f.ladr ? 'Nos trechos contados da foto' : 'Na foto inteira', `${pessoasTxt(f.pessoas)} (inclui o que está fora da área de público; não entra na conta)` + (f.ladr ? ` · contados ${f.ladr.usar.split('1').length - 1} de ${f.ladr.nx * f.ladr.ny} ladrilhos, os que tocam a área de público` : '')) : '',
         f.motorV >= 3 && f.filtro !== undefined ? linha('Filtro de presença', !f.filtro ? 'desligado no Cadastro: vale a contagem sem filtro' : (f.semFiltro || 0) - f.pessoas >= 0.5 ? `tirou ${pessoasTxt((f.semFiltro || 0) - f.pessoas)} ${f.ladr ? 'dos trechos contados' : 'da foto inteira'}: sem o filtro seriam ${int(f.semFiltro)}. É o que o motor tomava por gente em sombra, telhado, árvore ou chão` : 'ligado; não tirou nada nesta foto') : '',
-        f.escuro >= 1 ? linha('Lotação à noite (Jacobs)', `acrescentou ${pessoasTxt(f.escuro)} nesta foto: pessoas por m² medidas pela aparência da multidão, onde está escuro ou tremido`) : '',
+        f.escuro >= 1 ? linha('Acerto de noite (Jacobs)', `acrescentou ${pessoasTxt(f.escuro)} nesta foto: pessoas por m² medidas pela aparência da multidão, onde está escuro ou tremido`) : '',
         f.aperto >= 1 ? linha('Multidão apertada', `acrescentou ${pessoasTxt(f.aperto)} nesta foto: onde uma cabeça encosta na outra o motor vê menos gente do que há`) : '',
         linha('Motor de contagem', f.motorV >= 2 ? `versão ${f.motorV}` + (f.escala ? (f.escala.rapida ? ' · contagem rápida' : '') + ` · foto ${f.escala.fator > 1.04 ? 'reduzida ' + dec(f.escala.fator, 2) + ' vezes, para a escala ' + (f.escala.rapida ? 'da contagem rápida' : 'padrão') : 'contada no tamanho original'} (altura ${f.escala.origem === 'foto' ? 'gravada na foto' : 'do Cadastro'}: ${int(f.escala.h)} m; ${dec(f.escala.cm || 0)} cm de chão por ponto)` : '') : 'versão antiga'),
       ];
@@ -2818,7 +2842,7 @@ async function rodadaParaOLink(r, n, anterior, extra) {
     const situacao = f.descartada ? (f.troca ? 'substituída por ' + f.troca.por : 'descartada pelo operador') : f.sobra ? 'de sobra, as fotos vizinhas cobrem este pedaço' : f.situacao !== 'contada' ? 'não foi contada' : !f.setor && !f.pose ? 'sem setor' : !u || !u.partes ? 'coberta por outra foto melhor' : 'usada';
     return { arq: f.d.arquivo, aeronave: nomeDrone(chaveDrone(f)), ...(porTrecho() ? { trecho: f.lado || '' } : { lado: f.lado || '' }), piloto: f.lado ? nomePiloto(f.lado) : '', setor: ondeVale(f) || (f.extra ? 'a mais' : ''), hora: horaFoto(f) !== null ? horaSeg(horaFoto(f)) : '', camera: lente(f.d),
       altura: f.pose ? Math.round(f.pose.h) : (f.d.altura_rel_m !== null ? Math.round(f.d.altura_rel_m) : 0),
-      quadras: u ? [...u.setores].sort((a, b) => a - b) : [], cabecas: u ? Math.round(u.cabecas) : 0, situacao, selo: f.d.sha256 ? f.d.sha256.slice(0, 16) : '', ...(manualVale(f) ? { manual: f.manual.valor } : {}), ...(ajustesDaFoto(f, true).length ? { ajuste: ajustesDaFoto(f, true).join('; ') } : {}) };
+      quadras: u ? [...u.setores].sort((a, b) => a - b) : [], cabecas: u ? (u.entram ?? Math.round(u.cabecas)) : 0, ...(u && u.naFoto !== undefined ? { na_foto: u.naFoto, repetidas: u.outras, area: Math.round(u.area), m: Math.round(u.s), onde: ((setorDoLado(planta, 'MASP', u.s) || {}).trecho || '') } : {}), situacao, selo: f.d.sha256 ? f.d.sha256.slice(0, 16) : '', ...(manualVale(f) ? { manual: f.manual.valor } : {}), ...(ajustesDaFoto(f, true).length ? { ajuste: ajustesDaFoto(f, true).join('; ') } : {}) };
   });
   const aeronaves = r.lados.filter(L => L.chaves.length).map(L => {            // um registro por piloto que teve foto
     const todas = r.fotos.filter(f => f.lado === L.id);
@@ -2991,7 +3015,7 @@ const cabRelatorio = (titulo, agora) => `
     <div class="r-sub">Emitido em ${dia(agora)}, às ${hora(agora)}, pela Central de operação ${VERSAO}.</div>`;
 const metodoPorLado = () => `Cada foto entra no seu lugar pelo GPS, e o lado de cada piloto é medido pelas fotos dele: cada setor pela foto dele e, onde ela não alcança, pela foto vizinha do mesmo piloto. A foto do outro piloto só entra no pedaço que as dele não alcançam (setor comprido demais para uma foto), e isso fica escrito na situação do setor. Cada pedaço da avenida usa uma foto só: os setores não se sobrepõem nem são contados duas vezes. Setor sem foto fica pendente e não entra na soma. Foto sem GPS na avenida vale pela contagem da foto inteira no setor em que foi colocada. A coluna "Pessoas contadas" de cada foto traz as pessoas dentro do setor dela (ou a foto inteira, se ela está fora da planta).`;
 const metodoPorTrecho = () => `${solo() ? 'As fotos são de um piloto só, escolhido antes de importar, e cobrem os dois lados da avenida.' : 'Cada drone cobre os dois lados da avenida no trecho dele, com fotos seguidas que se sobrepõem.'} Cada foto entra no seu lugar pelo GPS, e cada pedaço da avenida usa uma foto só, a que passou mais perto dele: os setores não se sobrepõem e ninguém é contado duas vezes.${solo() ? '' : ' A foto do outro piloto só entra no pedaço que as do piloto do trecho não alcançam, e isso fica escrito na situação do setor.'} Setor com menos de 90% da área medida fica como pendente; a parte sem foto sai como "sem medição", nunca como zero, e não entra na soma. A lotação de um setor medido em parte é a da parte medida. Em cada foto, "Pessoas na foto" é a área de público que aparece nela, com a sobreposição; "Entrou na conta" é só o que ela mede para a rodada, e a soma dessa coluna é o público contado. Foto sem GPS na avenida vale pela contagem da foto inteira no setor em que foi colocada.`;
-const notaMetodo = () => `<div class="r-nota">Público pelo método de Jacobs sobre a planta do evento, em quadrantes de 10 m × 10 m. ${porTrecho() ? metodoPorTrecho() : metodoPorLado()} A contagem automática de uma foto pode ser corrigida à mão pelo operador: o número digitado passa a valer, e o setor sai marcado, com o número automático, a hora e a origem da correção. Se a rodada muda depois de o relatório ter sido emitido (foto trocada, contagem corrigida, rodada reiniciada), o relatório seguinte sai como versão revisada; as versões anteriores ficam guardadas.${cfg.tipo === 'teste' ? ' <b>Operação de teste:</b> não é a estimativa oficial de público do evento.' : ''}</div>`;
+const notaMetodo = () => `<div class="r-nota">Público pelo método de Jacobs: área de rua × pessoas por m², foto por foto, sem repetir quem aparece em duas fotos. ${porTrecho() ? metodoPorTrecho() : metodoPorLado()} A contagem automática de uma foto pode ser corrigida à mão pelo operador: o número digitado passa a valer, e o setor sai marcado, com o número automático, a hora e a origem da correção. Se a rodada muda depois de o relatório ter sido emitido (foto trocada, contagem corrigida, rodada reiniciada), o relatório seguinte sai como versão revisada; as versões anteriores ficam guardadas.${cfg.tipo === 'teste' ? ' <b>Operação de teste:</b> não é a estimativa oficial de público do evento.' : ''}</div>`;
 
 // O que foi ajustado nesta foto, em palavras. Vai para o relatório e para a lista do que mudou entre as versões.
 function ajustesDaFoto(f, paraOLink = false) {
@@ -3043,6 +3067,7 @@ function montarRelatorioRodada(r) {
       <div><b>${t ? pct(t.cobertura) : '—'}</b>da área de público medida</div>
       ${r.corrigidas.length ? `<div><b>${r.corrigidas.length}</b>${tr ? (r.corrigidas.length === 1 ? 'foto com a contagem corrigida à mão' : 'fotos com a contagem corrigida à mão') : r.corrigidas.length === 1 ? 'setor com a contagem corrigida à mão' : 'setores com a contagem corrigida à mão'}</div>` : ''}
     </div>
+    ${r.calc && r.calc.juntada ? `<div class="r-bloco livre"><h3>Contagem foto por foto</h3><div class="r-nota">Cada foto é contada sozinha. Quem aparece em duas fotos entra uma vez só. O total é a soma da coluna "Entram na soma".</div>${tabelaPorFoto(r).replace(/ data-abrir="\d+"/g, '').replace(/<button[^>]*>|<\/button>/g, '')}</div>` : ''}
     ${r.lados.map(L => `
     <div class="r-bloco${tr ? ' livre' : ''}"><h3>${esc(L.drones.join(', ') || L.drone)}${droneLido(r, L)} · Piloto: ${esc(piloto(L.id))} · ${nomeGrupo(L)} · ${L.medidos} de ${L.setores.length} setores</h3>
     <table><tr><th>Setor</th><th>${tr ? 'Entre as ruas' : 'Trecho'}</th><th>Hora da medição</th><th>${tr ? 'Fotos' : 'Foto'}</th><th class="n">Público</th><th class="n">Mínimo</th><th class="n">Máximo</th><th class="n">Pessoas por m²</th><th class="n">Lotação</th><th class="n">Área medida</th><th>Situação</th></tr>
@@ -3433,7 +3458,8 @@ async function publicarRefeitas() {
     }
   } finally { mandandoRefeitas = false; }
 }
-setInterval(() => publicarRefeitas().catch(() => {}), 8000);
+// Desligado na 0.18.0: as rodadas já foram refeitas com o motor 6 e mandadas. A soma por foto muda pouco os números, e mandar a revisão fica no botão.
+document.addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.dataset.setores) { if (d.open) setoresAbertos.add(d.dataset.setores); else setoresAbertos.delete(d.dataset.setores); } }, true);
 $('faltaPub').onclick = e => {
   const tudo = e.target.closest('[data-pub-revisoes]'); if (tudo) { publicarRevisoes(tudo); return; }
   const b = e.target.closest('[data-ver-rodada]'), r = b && rodadas[+b.dataset.verRodada];

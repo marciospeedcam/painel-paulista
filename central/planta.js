@@ -3,6 +3,7 @@
 // t através dela (positivo no lado MASP). O GPS de cada foto é levado para (s, t) pelo eixo real da avenida.
 
 const PASSO = 0.5;                 // metros por célula da grade de rótulos
+export const CELULA = 2;           // metros: o lado do quadradinho que decide qual foto vale em cada pedaço de chão
 const T_MAX = 30;                  // a malha de quadrantes vai de t = +30 a t = -30
 const RAD = Math.PI / 180;
 export const DIAG_35MM = 43.2666;         // diagonal do quadro de 35 mm, em milímetros
@@ -124,6 +125,24 @@ export function montarPlanta(mapa, geo) {
     return g;
   }
 
+  // Quadradinhos de 2 m, para juntar as fotos sem contar ninguém duas vezes: de cada um, a parte da planta a que pertence (com a folga) e a área de público.
+  const nc = Math.ceil(ns * PASSO / CELULA), nl = Math.round(2 * T_MAX / CELULA), porCelula = CELULA / PASSO, guardaCel = new Map();
+  function celulas(tol) {
+    const chaveC = Math.max(0, Math.round(tol / PASSO));
+    if (guardaCel.has(chaveC)) return guardaCel.get(chaveC);
+    const g = gradeComFolga(tol), parte = new Uint16Array(nc * nl), area = new Float32Array(nc * nl);
+    for (let l = 0; l < nl; l++) for (let c = 0; c < nc; c++) {
+      const votos = new Map(); let n = 0;
+      for (let b = 0; b < porCelula; b++) for (let a = 0; a < porCelula; a++) {
+        const i = c * porCelula + a, j = l * porCelula + b; if (i >= ns || j >= nt) continue;
+        const q = g[j * ns + i]; if (rotulo[j * ns + i]) n++; if (q) votos.set(q, (votos.get(q) || 0) + (rotulo[j * ns + i] ? 5 : 1));
+      }
+      let m = 0; for (const [q, v] of votos) if (v > m) { m = v; parte[l * nc + c] = q; }
+      area[l * nc + c] = n * PASSO * PASSO;
+    }
+    const x = { nc, nl, parte, area }; guardaCel.set(chaveC, x); return x;
+  }
+
   // ---- eixo real da avenida, em metros num plano local
   const lat0 = geo.eixo.reduce((a, p) => a + p[0], 0) / geo.eixo.length, lon0 = geo.eixo.reduce((a, p) => a + p[1], 0) / geo.eixo.length;
   const A = 6378137, F = 1 / 298.257223563, E2 = F * (2 - F), sen = Math.sin(lat0 * RAD);
@@ -192,7 +211,7 @@ export function montarPlanta(mapa, geo) {
   const plantaParaGps = (s, t) => { const [x, y] = eixoParaXY(dDeS(s), t); return paraGps(x, y); };
 
   return {
-    mapa, geo, partes, linhas, colunas, lado, comprimento, ns, nt, passo: PASSO, tMax: T_MAX, rotulo, areaGrade, gradeComFolga,
+    mapa, geo, partes, linhas, colunas, lado, comprimento, ns, nt, passo: PASSO, tMax: T_MAX, rotulo, areaGrade, gradeComFolga, celulas,
     paraXY, paraGps, xyParaEixo, eixoParaXY, sDeD, dDeS, azimuteEm, gpsParaPlanta, plantaParaGps,
     caixa, setores: mapa.setores,
   };
@@ -270,7 +289,7 @@ export function projetar(planta, pose, red, tolerancia) {
   }
   const { ns, nt, passo, tMax, rotulo } = planta, tol = tolerancia ?? TOLERANCIA_PADRAO, folga = planta.gradeComFolga(tol);
   const cab = new Float64Array(planta.partes.length), cob = new Float64Array(planta.partes.length);
-  const tocadas = [];
+  const tocadas = [], cel = new Map(), nc = Math.ceil(ns * passo / CELULA);
   for (let y = 0; y < red.h; y++) {
     const j = Math.floor(y / K), b = (y - j * K) / K;
     for (let x = 0; x < red.w; x++) {
@@ -284,7 +303,8 @@ export function projetar(planta, pose, red, tolerancia) {
       const g = gj * ns + gi, r = folga[g];
       if (!r) continue;
       if (cab[r - 1] === 0 && cob[r - 1] === 0) tocadas.push(r - 1);
-      cab[r - 1] += red.dados[y * red.w + x];
+      const gente = red.dados[y * red.w + x]; cab[r - 1] += gente;
+      if (gente) { const q = Math.floor((t + tMax) / CELULA) * nc + Math.floor(gi * passo / CELULA); cel.set(q, (cel.get(q) || 0) + gente); }
       // área do bloco na planta: a do quadrilátero da malha, repartida entre os blocos dele
       if (rotulo[g] === r && !naPonta) {
         const ax = S[o + 1] - S[o], ay = T[o + 1] - T[o], bx = S[o + nx] - S[o], by = T[o + nx] - T[o];
@@ -302,7 +322,31 @@ export function projetar(planta, pose, red, tolerancia) {
     cab: tocadas.map(i => Math.round(cab[i] * 100) / 100),
     vis: tocadas.map(i => Math.round(Math.min(1, cob[i] / planta.areaGrade[i]) * 1000) / 1000),
     int: tocadas.map(i => (cabe(i) ? 1 : 0)),
+    g: guardarCelulas(planta, pose, cel, tol, dentro),
   };
+}
+
+// As pessoas da foto em quadradinhos de 2 m, e quanto de cada um aparece nela (0 a 4 quartos), num texto curto: dois caracteres por quadradinho.
+const BASE = 90, NIVEIS = 5, FINO = 40;
+function guardarCelulas(planta, pose, cel, tol, dentro) {
+  const C = planta.celulas(tol), ss = pose.cantos.map(c => c[0]), c0 = Math.max(0, Math.floor(Math.min(...ss) / CELULA) - 2), c1 = Math.min(C.nc - 1, Math.ceil(Math.max(...ss) / CELULA) + 2);
+  if (c1 < c0) return { c0: 0, n: 0, x: '' };
+  let x = '', sobra = 0;
+  for (let l = 0; l < C.nl; l++) for (let c = c0; c <= c1; c++) {
+    let q = 0; const v = l * C.nc + c;
+    if (C.parte[v]) for (const a of [0.25, 0.75]) for (const b of [0.25, 0.75]) if (dentro((c + a) * CELULA, (l + b) * CELULA - planta.tMax)) q++;
+    const quer = (cel.get(v) || 0) * FINO + sobra, n = Math.max(0, Math.min(Math.floor((BASE * BASE - 1) / NIVEIS) - 1, Math.round(quer))); sobra = quer - n;          // o resto passa para o próximo: a soma fica exata
+    const k = n * NIVEIS + q; x += String.fromCharCode(35 + Math.floor(k / BASE), 35 + k % BASE);
+  }
+  return { c0, n: c1 - c0 + 1, x: x.replace(/\\/g, '~') };
+}
+// Devolve fazer(quadradinho, pessoas, parte vista de 0 a 1) para cada quadradinho que a foto mostra ou em que viu gente.
+export function abrirCelulas(planta, g, tol, fazer) {
+  const C = planta.celulas(tol);
+  for (let l = 0, i = 0; l < C.nl; l++) for (let c = 0; c < g.n; c++, i += 2) {
+    const a = g.x.charCodeAt(i), b = g.x.charCodeAt(i + 1), k = ((a === 126 ? 92 : a) - 35) * BASE + (b === 126 ? 92 : b) - 35;
+    if (k) fazer(l * C.nc + g.c0 + c, Math.floor(k / NIVEIS) / FINO, (k % NIVEIS) / 4);
+  }
 }
 
 // O que a foto alcança da área de público, só pela geometria, sem esperar a contagem: é o que diz, assim que o cartão é lido,

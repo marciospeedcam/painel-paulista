@@ -209,6 +209,20 @@ function acertarNoite(dens, w, h, metros, lot, wl, hl) {
   }
   return mais;
 }
+// Gente espalhada à noite: a rede perde uma parte de quem anda sozinho na rua e na faixa de pedestre. Conferido por cabeça em 31/12 em 14 pedaços das fotos
+// das 20h30: com menos de 1 pessoa por m² ela via 232 de 271. Acréscimo de 20% até 0,9 por m², que some em 1,9. Com ele, os 14 pedaços: 884 a olho, 870 aqui.
+function acertarEspalhada(dens, w, h, metros) {
+  const m = manifesto.espalhada; if (!m || !(metros > 0.02 && metros < 1)) return 0;
+  const k = Math.max(3, Math.round(4.5 / metros) | 1), r = (k - 1) >> 1, S = somaJanela(dens, w, h, k), a = metros * metros;
+  const vao = (i, n) => Math.min(n - 1, i + r) - Math.max(0, i - r) + 1;
+  let mais = 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x; if (dens[i] <= 0) continue;
+    const e = S[i] / (vao(y, h) * vao(x, w) * a); if (e < m.minimo || e >= m.ate) continue;
+    const c = m.ganho * Math.min(1, (m.ate - e) / (m.ate - m.cheio)); mais += dens[i] * c; dens[i] *= 1 + c;
+  }
+  return mais;
+}
 // Marcações: cada mancha separada do mapa (depois do piso) vira uma marcação no centro dela, com as pessoas que a mancha soma.
 // Gente espalhada dá manchas de cerca de uma pessoa; multidão fechada dá uma mancha grande, que a tela mostra só no mapa de calor.
 // Devolve [x, y, pessoas, ...] em pontos da foto original.
@@ -331,7 +345,7 @@ async function contar(id, imagem, op) {
   soma = aplicarPiso(dens, wd, hd, k, manifesto.piso);
   const semFiltro = densB ? aplicarPiso(densB, wd, hd, k, manifesto.piso) : soma;      // o que a contagem daria sem o filtro de presença
   const aperto = acertarAperto(dens, wd, hd, op && op.gsd > 0 ? op.gsd * CEL * fx : 0); soma += aperto;
-  const escuro = lot ? acertarNoite(dens, wd, hd, op.gsd > 0 ? op.gsd * CEL * fx : 0, lot, wl, hl) : 0; soma += escuro;
+  let escuro = lot ? acertarNoite(dens, wd, hd, op.gsd > 0 ? op.gsd * CEL * fx : 0, lot, wl, hl) : 0; if (lot) escuro += acertarEspalhada(dens, wd, hd, op.gsd > 0 ? op.gsd * CEL * fx : 0); soma += escuro;
   const pts = marcar(dens, wd, hd, CEL * fx);
   const duv = conf ? duvidosas(pts, mapas, wd, hd, CEL * fx) : null;
   diga({ tipo: 'contada', id, conferida: conf ? vezes : 0, duv, soma, bruta, aperto, escuro, semFiltro: semFiltro + aperto + escuro, filtro: temFiltro, wd, hd, cel: CEL * fx, fator: fx, nx, ny, ladrilhos: total / vezes, dens, pts, modo, v: manifesto.v, ms: performance.now() - t0 }, [dens.buffer, pts.buffer]);

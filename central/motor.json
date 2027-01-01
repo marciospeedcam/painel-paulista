@@ -1,5 +1,5 @@
 {
-  "v": 6,
+  "v": 7,
   "nome": "DM-Count (pesos NWPU) na escala padrão, com filtro de presença e piso de confiança, com acerto da multidão apertada e leitura de lotação à noite",
   "partes": [
     "dmcount_nwpu.1.bin",
@@ -26,5 +26,11 @@
     "minimo": 0.35,
     "teto": 3,
     "teto_lotacao": 5.5
+  },
+  "espalhada": {
+    "ganho": 0.2,
+    "minimo": 0.25,
+    "cheio": 0.9,
+    "ate": 1.9
   }
 }
