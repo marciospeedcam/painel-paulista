@@ -9,7 +9,7 @@ import { interpretar, entender, fraseDaAcao, perguntaFalta } from './observacao.
 import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.17.1';
+const VERSAO = '0.17.2';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -1641,7 +1641,7 @@ function desenhar() {
   const antigas = MOTOR_V ? fotos.filter(f => f.situacao === 'contada' && !f.descartada && desatualizada(f)) : [], abertas = antigas.filter(f => f.arq);
   $('avisoMotorAntigo').hidden = !antigas.length;
   const refazendoAgora = fotos.filter(f => f.recontando && f.pedidoRec && f.pedidoRec.refeita).length;
-  $('motorAntigoTxt').textContent = refazendoAgora ? `Refazendo todas as rodadas com a contagem corrigida, das mais novas para as mais antigas: faltam ${plural(refazendoAgora, 'foto', 'fotos')}. Pode importar voo novo: ele passa na frente.` : `${plural(antigas.length, 'foto foi contada', 'fotos foram contadas')} ${antigas.every(motorEmDia) ? 'com o filtro de presença ' + (cfg.filtro ? 'desligado' : 'ligado') + ', diferente do que está no Cadastro' : 'com o motor antigo'}.` + (abertas.length < antigas.length ? ` ${abertas.length ? 'Só ' + abertas.length + ' estão' : 'Nenhuma está'} com o arquivo aberto: importe as fotos de novo para poder contar.` : '');
+  $('motorAntigoTxt').textContent = refazendoAgora ? `Refazendo todas as rodadas com a contagem corrigida, das mais novas para as mais antigas: faltam ${plural(refazendoAgora, 'foto', 'fotos')}. Cada rodada já publicada vai sozinha para o link quando fica pronta. Deixe esta página aberta. Pode importar voo novo: ele passa na frente.` : `${plural(antigas.length, 'foto foi contada', 'fotos foram contadas')} ${antigas.every(motorEmDia) ? 'com o filtro de presença ' + (cfg.filtro ? 'desligado' : 'ligado') + ', diferente do que está no Cadastro' : 'com o motor antigo'}.` + (abertas.length < antigas.length ? ` ${abertas.length ? 'Só ' + abertas.length + ' estão' : 'Nenhuma está'} com o arquivo aberto: importe as fotos de novo para poder contar.` : '');
   $('btRecontarAntigas').hidden = !abertas.length || refazendoAgora > 0; $('btRecontarAntigas').disabled = ocupado;
   desenharCartoes();
 }
@@ -3416,6 +3416,24 @@ async function publicarRevisoes(bt) {
   $('pubAviso').hidden = false; $('pubAviso').className = 'aviso ' + (res && !res.ok ? 'confere grave' : 'bom');
   $('pubAviso').textContent = `${plural(n, 'rodada refeita publicada', 'rodadas refeitas publicadas')} no link de resultados.` + (res && !res.ok ? ' Parou aqui: ' + res.texto : ' As publicações anteriores continuam guardadas.');
 }
+// Pedido do operador em 31/12, 21h02: refazer todas as rodadas com a contagem nova e já mandar para o link. Cada rodada já publicada vai uma vez só, como
+// revisão, assim que todas as fotos dela estiverem refeitas, da mais nova para a mais antiga. Depois disso, mudança nova volta a depender do botão.
+const refeitasNoLink = new Set((v => Array.isArray(v) ? v : [])(ler('central-refeitas-6')));
+let mandandoRefeitas = false;
+async function publicarRefeitas() {
+  if (mandandoRefeitas || publicando || lendo || CELULAR || !ligada || MOTOR_V !== 6 || cfg.tipo !== 'oficial') return;
+  mandandoRefeitas = true;
+  try {
+    for (let v = 0; v < 40; v++) {
+      const r = revisoesProntas().filter(x => !refeitasNoLink.has(x.pub.n) && x.fotos.every(f => f.situacao !== 'contada' || f.descartada || f.motorV === MOTOR_V) && !x.fotos.some(droneTrocado) && !(conferencia(x) || {}).grave).at(-1);
+      if (!r) break;
+      const n = r.pub.n, res = await publicarRevisao(r);
+      if (!res || !res.ok) break;
+      refeitasNoLink.add(n); gravar('central-refeitas-6', [...refeitasNoLink]); organizar(); desenhar();
+    }
+  } finally { mandandoRefeitas = false; }
+}
+setInterval(() => publicarRefeitas().catch(() => {}), 8000);
 $('faltaPub').onclick = e => {
   const tudo = e.target.closest('[data-pub-revisoes]'); if (tudo) { publicarRevisoes(tudo); return; }
   const b = e.target.closest('[data-ver-rodada]'), r = b && rodadas[+b.dataset.verRodada];
