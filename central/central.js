@@ -9,7 +9,7 @@ import { interpretar, entender, fraseDaAcao, perguntaFalta } from './observacao.
 import { contarNoSkye, SITE as SITE_SKYE } from './segunda.js';
 import { CONFIG, calcular, subtotal, paraPainel, isoBrasilia, autoNoSetor, fotosDeSobra } from './rodada.js';
 
-const VERSAO = '0.18.0';
+const VERSAO = '0.18.1';
 let MOTOR_V = 0;                             // versão do motor de contagem em uso (vem de motor.json, quando o motor liga)
 const NUCLEO_MOTOR = 512;                    // lado de um ladrilho da contagem, em pontos na escala padrão
 const GSD_PADRAO = 0.018;                    // escala em que o motor conta: 1,8 cm de chão por ponto (uma pessoa com cerca de 28 pontos de largura)
@@ -1383,7 +1383,6 @@ async function processarFila() {
         f.conferida = Boolean(r.conferida);
         await encaixar(f, red);
         if (f.pedidoRec && f.pedidoRec.refeita) {   // refeita com o motor novo, igual em todas as rodadas
-          soltarManual(f, 'rodada refeita com a contagem corrigida');
           const depois = Math.round(autoDaFoto(f) || 0);
           f.recont = null; f.correcoes = [...(f.correcoes || []), { acao: 'recontada', quando: Date.now(), anterior: f.pedidoRec.antes, valor: depois, auto: depois, setor: null, regiao: regiaoDaFoto(f).tipo, origem: 'rodada refeita com a contagem corrigida', obs: '' }];
           f.pedidoRec = null;
@@ -2446,8 +2445,7 @@ function falar() {
   try { ditado.start(); } catch { ditado = null; $('btFalar').textContent = 'Falar'; }
 }
 // Refazer todas as rodadas do mesmo jeito: cada foto contada por uma versão antiga do motor é contada de novo, uma leitura cada, na mesma escala.
-// O número digitado à mão sai só quando a contagem nova fica pronta, e continua no histórico; o que foi marcado na foto (não é gente, área riscada)
-// continua valendo. Começa sozinho ao abrir a versão nova; voo importado enquanto isso passa na frente. Nada vai para o link sem o operador.
+// O número que o operador digitou continua valendo (até a 0.18.0 ele saía), e o que foi marcado na foto (não é gente, área riscada) também. Começa sozinho ao abrir a versão nova; voo importado enquanto isso passa na frente. Nada vai para o link sem o operador.
 function refazerTudo(pedido = false) {
   if (!MOTOR_V || CELULAR && !pedido) return 0;
   const fs = fotos.filter(f => f.arq && f.situacao === 'contada' && !f.descartada && !f.recontando && (f.motorV < MOTOR_V && !motorEmDia(f) || pedido && desatualizada(f)));
